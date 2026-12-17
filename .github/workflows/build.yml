@@ -402,6 +402,14 @@ jobs:
             -Architecture "${{ matrix.pe_arch }}"
           Write-Output "WINDOWS_BUILD_OK=$directory"
 
+      - name: Upload Mono Windows application artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mono-windows-${{ matrix.variant }}
+          path: apps/usque_gui/build/windows/${{ matrix.flutter_arch }}/runner/Release
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Preserve matching Windows Flutter symbols separately
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -612,6 +620,14 @@ jobs:
           path: ${{ runner.temp }}/flutter-symbol-archives
           if-no-files-found: error
           retention-days: 90
+
+      - name: Upload Mono Android APK artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mono-android-apks
+          path: apps/usque_gui/build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Remove ephemeral identity and compile output
         if: ${{ always() }}
