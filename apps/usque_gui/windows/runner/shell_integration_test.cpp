@@ -111,22 +111,22 @@ void ParsesOnlyFixedInternalCommands() {
 
 void PathsAndOwnershipAreStrict() {
   const std::wstring exe = L"C:\\Program Files\\Mono\\mono.exe";
-  Expect(SameExecutable(exe, L"c:/program files/usque/USQUE.EXE"),
+  Expect(SameExecutable(exe, L"c:/program files/usque/MONO.EXE"),
          "caseAndSeparatorNormalization");
-  Expect(SameExecutable(exe, L"C:\\Program Files\\Usque\\temp\\..\\usque.exe"),
+  Expect(SameExecutable(exe, L"C:\\Program Files\\Mono\\temp\\..\\mono.exe"),
          "parentSegmentNormalization");
-  Expect(!SameExecutable(exe, L"C:\\Program Files\\Other\\usque.exe"),
+  Expect(!SameExecutable(exe, L"C:\\Program Files\\Other\\mono.exe"),
          "differentInstallNotOwned");
   Expect(!SameExecutable(exe, L"mono.exe"), "relativePathNotOwned");
   Expect(!NormalizeAbsolutePath(L"C:mono.exe"), "driveRelativeRejected");
-  Expect(!NormalizeAbsolutePath(L"C:\\..\\usque.exe"), "rootEscapeRejected");
+  Expect(!NormalizeAbsolutePath(L"C:\\..\\mono.exe"), "rootEscapeRejected");
   Expect(!NormalizeAbsolutePath(L"C:\\Mono\\mono.exe:stream"), "adsRejected");
   Expect(!NormalizeAbsolutePath(L"\\\\?\\C:\\Mono\\mono.exe"), "devicePathRejected");
   Expect(!NormalizeAbsolutePath(L"C:\\Mono\\mono.exe "), "ambiguousSuffixRejected");
-  Expect(!NormalizeAbsolutePath(std::wstring(L"C:\\Usque\0\\usque.exe", 19)),
+  Expect(!NormalizeAbsolutePath(std::wstring(L"C:\\Mono\0\\mono.exe", 19)),
          "embeddedNullRejected");
   Expect(SameExecutable(L"\\\\server\\share\\Mono\\mono.exe",
-                        L"\\\\SERVER\\share\\usque\\usque.exe"), "uncPath");
+                        L"\\\\SERVER\\share\\usque\\mono.exe"), "uncPath");
   Expect(StartupCommandOwned(L"\"" + exe + L"\" --background", exe),
          "exactStartupOwned");
   Expect(!StartupCommandOwned(L"\"" + exe + L"\" --background --connect", exe),
@@ -270,7 +270,7 @@ void InstallerOptionsRestrictModeIdentityAndTarget() {
   }
   for (const auto* path : {L"", L"mono.exe", L"C:mono.exe",
                           L"C:\\Mono\\usque-setup.exe", L"C:\\Mono\\mono.exe.old",
-                          L"C:\\Mono\\mono.exe:stream", L"C:\\..\\usque.exe",
+                          L"C:\\Mono\\mono.exe:stream", L"C:\\..\\mono.exe",
                           L"\\\\?\\C:\\Mono\\mono.exe"}) {
     FakePlatform platform;
     platform.executable = path;
@@ -287,9 +287,9 @@ void InstallerOptionsRestrictModeIdentityAndTarget() {
          "installerRejectsAdministratorProxyBeforeSettingsAccess");
 
   FakePlatform query;
-  query.executable = L"C:/Program Files/Usque/./USQUE.EXE";
+  query.executable = L"C:/Program Files/Mono/./MONO.EXE";
   query.desktop = query.startup = EntryState::kOwned;
-  const std::wstring normalized = L"C:\\Program Files\\Usque\\USQUE.EXE";
+  const std::wstring normalized = L"C:\\Program Files\\Mono\\MONO.EXE";
   const auto current = ExecuteInstallerOptions(
       {CommandMode::kQuery, DesktopChoice::kCreate, StartupChoice::kDisable}, query);
   Expect(current.exit_code == 0 && current.startup.enabled == true &&
@@ -400,11 +400,11 @@ void NativeLinksStayInsideTemporaryDirectory() {
     Expect(false, "temporaryDirectoryCreated");
     return;
   }
-  const std::wstring installation = directory + L"\\Usque long installation path";
+  const std::wstring installation = directory + L"\\Mono long installation path";
   Expect(::CreateDirectoryW(installation.c_str(), nullptr) != FALSE,
          "longInstallationFixture");
-  const std::wstring executable = installation + L"\\usque.exe";
-  const std::wstring owned = directory + L"\\Usque.lnk";
+  const std::wstring executable = installation + L"\\mono.exe";
+  const std::wstring owned = directory + L"\\Mono.lnk";
   const std::wstring unmarked = directory + L"\\Unmarked.lnk";
   const std::wstring foreign = directory + L"\\Foreign.lnk";
   const std::wstring corrupt = directory + L"\\Corrupt.lnk";
@@ -465,7 +465,7 @@ void NativeLinksStayInsideTemporaryDirectory() {
   Expect(CreateShortcut(directory_link, executable).status == ItemStatus::kError &&
          RemoveShortcut(directory_link, executable).status == ItemStatus::kError,
          "directoryNeverChanged");
-  Expect(CreateShortcut(directory + L"\\missing\\Usque.lnk", executable).status ==
+  Expect(CreateShortcut(directory + L"\\missing\\Mono.lnk", executable).status ==
          ItemStatus::kError, "missingDesktopDoesNotCreateDirectories");
   for (const auto& path : {owned, unmarked, foreign, corrupt, executable}) {
     if (::GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {

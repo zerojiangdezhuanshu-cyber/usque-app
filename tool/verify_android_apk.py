@@ -12,6 +12,13 @@ from pathlib import Path
 
 ABI_MACHINES = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86_64": (2, 62)}
 REQUIRED_LIBRARIES = {"libapp.so", "libflutter.so", "libusque_android.so", "libsingbox.so", "libxray.so"}
+# Mono: Xray-core ships no android/arm32 build; its linux-arm32 binary is a
+# non-PIE ET_EXEC that Android cannot execute, so armeabi-v7a bundles only
+# sing-box (which covers every front-proxy protocol) and must not carry Xray.
+REQUIRED_LIBRARIES_BY_ABI = {
+    abi: (REQUIRED_LIBRARIES - {"libxray.so"} if abi == "armeabi-v7a" else REQUIRED_LIBRARIES)
+    for abi in ABI_MACHINES
+}
 # Mono: unmodified upstream Go PIE cores; machine/class still checked,
 # load-alignment and DWARF rules apply to Mono-built libraries only.
 CORE_LIBRARIES = {"libsingbox.so", "libxray.so"}
@@ -57,7 +64,7 @@ def verify_elf(data: bytes, abi: str, core: bool = False) -> None:
         raise ValueError(f"Wrong ELF class for {abi}")
     header_format = "<HHIIIIIHHHHHH" if elf_class == 1 else "<HHIQQQIHHHHHH"
     header = struct.unpack_from(header_format, data, 16)
-    if header[1] != machine or header[0] != 3:
+    if header[1] != machine or header[0] not in ((2, 3) if core else (3,)):
         raise ValueError(f"Wrong ELF machine or shared-object type for {abi}")
     program_offset, section_offset = header[4:6]
     program_stride, program_count, section_stride, section_count, names_index = header[8:13]
@@ -133,9 +140,12 @@ def verify_zip(apk: Path, expected_abis: set[str]) -> None:
             verify_elf(package.read(entry), match[1], core=match[2] in CORE_LIBRARIES)
             libraries.setdefault(match[1], set()).add(match[2])
         if libraries.keys() != expected_abis or any(
-            not REQUIRED_LIBRARIES <= names for names in libraries.values()
+            not REQUIRED_LIBRARIES_BY_ABI[abi] <= names
+            for abi, names in libraries.items()
         ):
             raise ValueError("APK ABI set or required native libraries mismatch")
+        if "libxray.so" in libraries.get("armeabi-v7a", set()):
+            raise ValueError("armeabi-v7a must not bundle the non-PIE linux-arm32 Xray binary")
         verify_no_dependency_info(apk, package.start_dir)
 
 
