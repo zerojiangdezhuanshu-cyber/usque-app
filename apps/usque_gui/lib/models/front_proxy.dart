@@ -539,7 +539,8 @@ FrontNode? _parseVmess(String text) {
     return null;
   }
   if (json is! Map) return null;
-  String str(String key) => '${json[key] ?? ''}'.trim();
+  final map = json;
+  String str(String key) => '${map[key] ?? ''}'.trim();
   final server = str('add');
   final port = int.tryParse(str('port')) ?? 443;
   final uuid = str('id');

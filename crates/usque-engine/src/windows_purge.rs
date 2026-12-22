@@ -178,15 +178,15 @@ mod tests {
     #[test]
     fn accepts_only_the_two_exact_current_user_locations() {
         let paths = validate_user_data_paths(
-            Path::new(r"C:\Users\Alice\AppData\Local\Usque\config.json"),
-            Path::new(r"C:\Users\Alice\AppData\Roaming\io.github.georgexie2333\Usque"),
+            Path::new(r"C:\Users\Alice\AppData\Local\Mono\config.json"),
+            Path::new(r"C:\Users\Alice\AppData\Roaming\io.github.georgexie2333\Mono"),
             Path::new(r"C:\Users\Alice\AppData\Local"),
             Path::new(r"C:\Users\Alice\AppData\Roaming"),
         )
         .expect("standard paths");
         assert_eq!(
             paths.engine_data_directory,
-            Path::new(r"C:\Users\Alice\AppData\Local\Usque")
+            Path::new(r"C:\Users\Alice\AppData\Local\Mono")
         );
         assert_eq!(
             paths.preferences_company_directory,
@@ -207,8 +207,8 @@ mod tests {
     #[test]
     fn rejects_parent_traversal_and_unrelated_directories() {
         let error = validate_user_data_paths(
-            Path::new(r"C:\Users\Alice\AppData\Local\Usque\..\Other\config.json"),
-            Path::new(r"C:\Users\Alice\AppData\Roaming\io.github.georgexie2333\Usque"),
+            Path::new(r"C:\Users\Alice\AppData\Local\Mono\..\Other\config.json"),
+            Path::new(r"C:\Users\Alice\AppData\Roaming\io.github.georgexie2333\Mono"),
             Path::new(r"C:\Users\Alice\AppData\Local"),
             Path::new(r"C:\Users\Alice\AppData\Roaming"),
         )

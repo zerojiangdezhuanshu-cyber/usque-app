@@ -617,9 +617,9 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
                   hint: '点选节点；测速为 TCP 连接计时，UDP 协议（hy2/tuic）不支持 TCP 测速。',
                   children: <Widget>[
                     if (_nodes.isEmpty)
-                      const ContentSection(
+                      ContentSection(
                         padding: RowInsets.row,
-                        child: Text('还没有节点，先在上方导入订阅。'),
+                        child: const Text('还没有节点，先在上方导入订阅。'),
                       )
                     else ...<Widget>[
                       ContentSection(
