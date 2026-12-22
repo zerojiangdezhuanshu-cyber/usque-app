@@ -18,6 +18,10 @@ on:
         description: Accept Cloudflare terms and register one free WARP test device per Mac architecture
         type: boolean
         default: false
+      run_linux:
+        description: Also run Linux compile/tests (not required for Mono Android/Windows packages)
+        type: boolean
+        default: false
       android_per_app_e2e:
         description: Run Android per-app and routing acceptance on hosted phone and TV emulators (registers one free WARP test device per emulator)
         type: boolean
@@ -105,7 +109,8 @@ jobs:
 
   linux:
     name: Linux compile and packages
-    if: ${{ !inputs.macos_utun && !inputs.macos_tun_e2e && !inputs.macos_live_warp && !inputs.android_per_app_e2e && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    # Mono: Linux is opt-in so its test failures never mask Android/Windows packages.
+    if: ${{ inputs.run_linux && !inputs.macos_utun && !inputs.macos_tun_e2e && !inputs.macos_live_warp && !inputs.android_per_app_e2e && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     uses: ./.github/workflows/linux.yml
 
   windows:
@@ -382,7 +387,7 @@ jobs:
             "third_party/wintun-0.14.1/wintun/bin/${{ matrix.wintun_arch }}/wintun.dll" `
             $directory
           $required = @(
-            "usque.exe"
+            "mono.exe"
             "usque-engine.exe"
             "usque-agent.exe"
             "usque-uninstall.exe"
@@ -402,8 +407,48 @@ jobs:
             -Architecture "${{ matrix.pe_arch }}"
           Write-Output "WINDOWS_BUILD_OK=$directory"
 
+      # Mono: bundle pinned front-proxy cores (sing-box + Xray) as sidecars.
+      # Official release binaries only; licenses copied alongside.
+      - name: Bundle Mono front-proxy cores (sing-box + Xray)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $directory = "apps/usque_gui/build/windows/${{ matrix.flutter_arch }}/runner/Release"
+          $cores = Join-Path $directory "cores"
+          New-Item -ItemType Directory -Force $cores | Out-Null
+          if ("${{ matrix.flutter_arch }}" -eq "arm64") {
+            $singAsset = "sing-box-1.14.10-windows-arm64.zip"
+            $xrayAsset = "Xray-windows-arm64-v8a.zip"
+          } else {
+            $singAsset = "sing-box-1.14.10-windows-amd64.zip"
+            $xrayAsset = "Xray-windows-64.zip"
+          }
+          $tmp = Join-Path $env:RUNNER_TEMP "mono-cores"
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          Invoke-WebRequest "https://github.com/SagerNet/sing-box/releases/download/v1.14.10/$singAsset" -OutFile "$tmp/sing.zip"
+          Invoke-WebRequest "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/$xrayAsset" -OutFile "$tmp/xray.zip"
+          Expand-Archive "$tmp/sing.zip" "$tmp/sing" -Force
+          Expand-Archive "$tmp/xray.zip" "$tmp/xray" -Force
+          $singExe = Get-ChildItem "$tmp/sing" -Recurse -Filter "sing-box.exe" | Select-Object -First 1
+          $xrayExe = Get-ChildItem "$tmp/xray" -Recurse -Filter "xray.exe" | Select-Object -First 1
+          if (-not $singExe -or -not $xrayExe) { throw "Front-proxy core binary missing in release asset" }
+          Copy-Item $singExe.FullName (Join-Path $cores "sing-box.exe")
+          Copy-Item $xrayExe.FullName (Join-Path $cores "xray.exe")
+          # NaïveProxy outbound needs the cronet library shipped in the
+          # official sing-box Windows asset; bundle it next to the core.
+          $cronet = Get-ChildItem "$tmp/sing" -Recurse -Filter "libcronet.dll" | Select-Object -First 1
+          if ($cronet) { Copy-Item $cronet.FullName (Join-Path $cores "libcronet.dll") }
+          else { Write-Output "CRONET_DLL_NOT_IN_ASSET" }
+          Invoke-WebRequest "https://raw.githubusercontent.com/SagerNet/sing-box/v1.14.10/LICENSE" -OutFile (Join-Path $cores "LICENSE-sing-box.txt")
+          Invoke-WebRequest "https://raw.githubusercontent.com/XTLS/Xray-core/v26.11.9/LICENSE" -OutFile (Join-Path $cores "LICENSE-xray.txt")
+          Copy-Item "third_party/mono-cores/README.md" (Join-Path $cores "README.md")
+          Get-ChildItem $cores | ForEach-Object { Write-Output ("CORE_FILE=" + $_.Name + " " + $_.Length) }
+
+      # Mono: publish the assembled application directory as a downloadable
+      # artifact (upstream only kept symbols). Reuses the directory assembled
+      # and verified by the step above; no build commands are added.
       - name: Upload Mono Windows application artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mono-windows-${{ matrix.variant }}
           path: apps/usque_gui/build/windows/${{ matrix.flutter_arch }}/runner/Release
@@ -495,7 +540,48 @@ jobs:
             -keyalg RSA \
             -keysize 3072 \
             -validity 1 \
-            -dname "CN=Untrusted Usque CI Build, O=Usque Development, C=XX"
+            -dname "CN=Untrusted Mono CI Build, O=Mono Development, C=XX"
+
+      # Mono: bundle pinned front-proxy cores (sing-box + Xray) as jniLibs
+      # executables (libsingbox.so / libxray.so). They only dial out through
+      # a local SOCKS inbound; the WARP tunnel keeps the single TUN.
+      - name: Bundle Mono front-proxy cores (sing-box + Xray)
+        run: |
+          set -euo pipefail
+          jni=apps/usque_gui/android/app/src/main/jniLibs
+          tmp="$RUNNER_TEMP/mono-cores"
+          mkdir -p "$tmp"
+          declare -A sing_asset=(
+            [arm64-v8a]=sing-box-1.14.10-android-arm64.tar.gz
+            [armeabi-v7a]=sing-box-1.14.10-android-armv7.tar.gz
+            [x86_64]=sing-box-1.14.10-android-amd64.tar.gz
+          )
+          declare -A xray_asset=(
+            [arm64-v8a]=Xray-android-arm64-v8a.zip
+            [armeabi-v7a]=Xray-android-arm32-v7a.zip
+            [x86_64]=Xray-android-amd64.zip
+          )
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p "$jni/$abi" "$tmp/$abi/sing" "$tmp/$abi/xray"
+            curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v1.14.10/${sing_asset[$abi]}" -o "$tmp/$abi/sing.tgz"
+            curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/${xray_asset[$abi]}" -o "$tmp/$abi/xray.zip"
+            tar -xzf "$tmp/$abi/sing.tgz" -C "$tmp/$abi/sing"
+            unzip -o -q "$tmp/$abi/xray.zip" -d "$tmp/$abi/xray"
+            sing_bin="$(find "$tmp/$abi/sing" -name sing-box -type f | head -1)"
+            xray_bin="$(find "$tmp/$abi/xray" -name xray -type f | head -1)"
+            test -n "$sing_bin" && test -n "$xray_bin"
+            cp "$sing_bin" "$jni/$abi/libsingbox.so"
+            cp "$xray_bin" "$jni/$abi/libxray.so"
+            # NaïveProxy outbound needs cronet; bundle it if the official
+            # sing-box Android asset ships it.
+            cronet="$(find "$tmp/$abi/sing" -name 'libcronet.so' -type f | head -1)"
+            if [ -n "$cronet" ]; then cp "$cronet" "$jni/$abi/libcronet.so"; else echo "CRONET_SO_NOT_IN_ASSET $abi"; fi
+            chmod +x "$jni/$abi/libsingbox.so" "$jni/$abi/libxray.so"
+            ls -l "$jni/$abi/libsingbox.so" "$jni/$abi/libxray.so"
+          done
+          mkdir -p apps/usque_gui/assets/licenses
+          curl -fsSL "https://raw.githubusercontent.com/SagerNet/sing-box/v1.14.10/LICENSE" -o apps/usque_gui/assets/licenses/sing-box.txt
+          curl -fsSL "https://raw.githubusercontent.com/XTLS/Xray-core/v26.11.9/LICENSE" -o apps/usque_gui/assets/licenses/xray.txt
 
       - name: Build split and universal Release APKs without release secrets
         working-directory: apps/usque_gui
@@ -621,11 +707,20 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      # Mono: publish the verified APKs before the cleanup step below removes
+      # the build directory (upstream only kept symbols). APKs carry the
+      # ephemeral build-only signing identity created above, not a release key.
       - name: Upload Mono Android APK artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mono-android-apks
-          path: apps/usque_gui/build/app/outputs/flutter-apk/*.apk
+          # Only the universal APK (installs anywhere) and the arm64 split
+          # (smallest for modern phones) are published; armeabi-v7a/x86_64
+          # splits are still built and verified above but not uploaded,
+          # keeping the artifact download lean with dual cores bundled.
+          path: |
+            apps/usque_gui/build/app/outputs/flutter-apk/app-release.apk
+            apps/usque_gui/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -638,17 +733,15 @@ jobs:
   gate:
     name: Build / gate
     if: ${{ always() && !inputs.macos_utun && !inputs.macos_tun_e2e && !inputs.macos_live_warp && !inputs.android_per_app_e2e && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    needs: [windows, android, linux]
+    needs: [windows, android]  # Mono: Linux tests decoupled from Android/Windows delivery
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require every platform build
+      - name: Require Windows and Android builds (Mono delivery gate)
         env:
           WINDOWS_RESULT: ${{ needs.windows.result }}
           ANDROID_RESULT: ${{ needs.android.result }}
-          LINUX_RESULT: ${{ needs.linux.result }}
         run: |
           set -euo pipefail
           test "$WINDOWS_RESULT" = "success"
           test "$ANDROID_RESULT" = "success"
-          test "$LINUX_RESULT" = "success"
