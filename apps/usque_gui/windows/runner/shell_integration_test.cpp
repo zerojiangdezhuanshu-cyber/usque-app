@@ -111,7 +111,7 @@ void ParsesOnlyFixedInternalCommands() {
 
 void PathsAndOwnershipAreStrict() {
   const std::wstring exe = L"C:\\Program Files\\Mono\\mono.exe";
-  Expect(SameExecutable(exe, L"c:/program files/usque/MONO.EXE"),
+  Expect(SameExecutable(exe, L"c:/program files/mono/MONO.EXE"),
          "caseAndSeparatorNormalization");
   Expect(SameExecutable(exe, L"C:\\Program Files\\Mono\\temp\\..\\mono.exe"),
          "parentSegmentNormalization");
@@ -126,7 +126,7 @@ void PathsAndOwnershipAreStrict() {
   Expect(!NormalizeAbsolutePath(std::wstring(L"C:\\Mono\0\\mono.exe", 19)),
          "embeddedNullRejected");
   Expect(SameExecutable(L"\\\\server\\share\\Mono\\mono.exe",
-                        L"\\\\SERVER\\share\\usque\\mono.exe"), "uncPath");
+                        L"\\\\SERVER\\share\\mono\\mono.exe"), "uncPath");
   Expect(StartupCommandOwned(L"\"" + exe + L"\" --background", exe),
          "exactStartupOwned");
   Expect(!StartupCommandOwned(L"\"" + exe + L"\" --background --connect", exe),
