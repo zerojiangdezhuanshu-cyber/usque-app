@@ -17,10 +17,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 const RELEASES_ENDPOINT: &str =
-    "https://api.github.com/repos/GeorgeXie2333/usque-app/releases/latest";
-const RELEASE_URL_PREFIX: &str = "https://github.com/GeorgeXie2333/usque-app/releases/";
+    "https://api.github.com/repos/zerojiangdezhuanshu-cyber/usque-app/releases/latest";
+const RELEASE_URL_PREFIX: &str = "https://github.com/zerojiangdezhuanshu-cyber/usque-app/releases/";
 const RELEASE_DOWNLOAD_PREFIX: &str =
-    "https://github.com/GeorgeXie2333/usque-app/releases/download/";
+    "https://github.com/zerojiangdezhuanshu-cyber/usque-app/releases/download/";
 const MAX_RELEASE_RESPONSE_BYTES: u64 = 512 * 1024;
 const MAX_RELEASE_MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_UPDATE_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
@@ -313,7 +313,7 @@ async fn resolve_release_package(
     target: UpdateTarget,
 ) -> Result<UpdatePackage, UpdateError> {
     let expected_name = format!(
-        "usque-{}-{}-{}.{}",
+        "mono-{}-{}-{}.{}",
         release.tag_name, target.platform, target.variant, target.extension
     );
     let package_asset = unique_asset(&release.assets, &expected_name)?;
@@ -408,7 +408,7 @@ async fn resolve_linux_package(
     package_asset: &GitHubAsset,
 ) -> Result<UpdatePackage, UpdateError> {
     let manifest_name = format!(
-        "usque-{}-linux-{}.manifest.json",
+        "mono-{}-linux-{}.manifest.json",
         release.tag_name, target.variant
     );
     let signature_name = format!("{manifest_name}.sig");
@@ -772,7 +772,7 @@ mod tests {
         invalid.push(release_json("not-semver"));
         for url in [
             "https://attacker.invalid/release",
-            "https://github.com/GeorgeXie2333/usque-app/releases/tag/v9.0.0",
+            "https://github.com/zerojiangdezhuanshu-cyber/usque-app/releases/tag/v9.0.0",
         ] {
             let mut release = release_json("v0.3.1");
             release["html_url"] = serde_json::json!(url);
@@ -859,7 +859,7 @@ mod tests {
             variant: "x64-v2",
             extension: "msi",
         };
-        let name = "usque-v0.2.2-windows-x64-v2.msi";
+        let name = "mono-v0.2.2-windows-x64-v2.msi";
         let digest = "a5".repeat(32);
         let asset = GitHubAsset {
             name: name.to_owned(),
@@ -905,15 +905,15 @@ mod tests {
             "tag": "v1.2.3",
             "signers": {"linux_ed25519_public_key": "a5".repeat(32)},
             "artifacts": [
-                {"name": "usque-v1.2.3-linux-amd64.deb", "platform": "linux",
+                {"name": "mono-v1.2.3-linux-amd64.deb", "platform": "linux",
                  "variant": "amd64", "install_format": "deb", "size": 99,
                  "sha256": "b6".repeat(32)},
-                {"name": "usque-v1.2.3-windows-x64-v2.msi", "platform": "windows",
+                {"name": "mono-v1.2.3-windows-x64-v2.msi", "platform": "windows",
                  "variant": "x64-v2", "size": 4096, "sha256": "a5".repeat(32)}
             ]
         }))
         .unwrap();
-        let name = "usque-v1.2.3-windows-x64-v2.msi";
+        let name = "mono-v1.2.3-windows-x64-v2.msi";
         let asset = GitHubAsset {
             name: name.into(),
             browser_download_url: format!("{RELEASE_DOWNLOAD_PREFIX}v1.2.3/{name}"),
@@ -991,11 +991,11 @@ mod tests {
 
     #[test]
     fn asset_selection_rejects_wrong_domains_duplicates_and_universal_fallbacks() {
-        let selected = "usque-v0.2.2-android-arm64-v8a.apk";
+        let selected = "mono-v0.2.2-android-arm64-v8a.apk";
         let universal = GitHubAsset {
-            name: "usque-v0.2.2-android-universal.apk".to_owned(),
+            name: "mono-v0.2.2-android-universal.apk".to_owned(),
             browser_download_url: format!(
-                "{RELEASE_DOWNLOAD_PREFIX}v0.2.2/usque-v0.2.2-android-universal.apk"
+                "{RELEASE_DOWNLOAD_PREFIX}v0.2.2/mono-v0.2.2-android-universal.apk"
             ),
             size: 1,
             digest: None,

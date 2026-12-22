@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/app_models.dart';
 import '../models/endpoint_subscriptions.dart';
+import '../models/front_proxy.dart';
 import '../state/app_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/context_help_button.dart';
@@ -599,6 +600,29 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
           }),
         ),
         if (_warpDns.mode == WarpDnsMode.plain) ...<Widget>[
+          const SizedBox(height: 12),
+          // DNS 预设：点选填入下方明文字段（DoH/DoT 地址见错误中心速查）。
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              for (final preset in dnsPresets)
+                if (preset.id != 'custom')
+                  ChoiceChip(
+                    label: Text(preset.name),
+                    selected:
+                        _dnsV4.text == preset.plainV4 &&
+                        _dnsV6.text == preset.plainV6,
+                    onSelected: _saving
+                        ? null
+                        : (_) {
+                            _dnsV4.text = preset.plainV4;
+                            _dnsV6.text = preset.plainV6;
+                            _edited();
+                          },
+                  ),
+            ],
+          ),
           const SizedBox(height: 12),
           ResponsiveEndpointFields(
             children: <Widget>[

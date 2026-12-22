@@ -74,7 +74,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     return EXIT_FAILURE;
   }
   const std::wstring mutex_name =
-      L"Local\\io.github.georgexie2333.usque.ui." + sid;
+      L"Local\\com.roi.mono.ui." + sid;
   HANDLE instance_mutex = ::CreateMutexW(nullptr, FALSE, mutex_name.c_str());
   if (instance_mutex == nullptr) {
     ::CoUninitialize();

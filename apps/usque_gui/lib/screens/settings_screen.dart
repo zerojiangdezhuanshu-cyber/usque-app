@@ -14,6 +14,8 @@ import '../widgets/usque_dialog.dart';
 import 'about_screen.dart';
 import 'advanced_settings_screen.dart';
 import 'diagnostics_screen.dart';
+import 'error_center_screen.dart';
+import 'front_proxy_screen.dart';
 import 'geo_direct_settings_screen.dart';
 import 'network_quality_screen.dart';
 import 'per_app_proxy_screen.dart';
@@ -207,6 +209,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onTap: () => _open(
                         context,
                         DiagnosticsScreen(controller: controller),
+                      ),
+                    ),
+                    LinkRow(
+                      icon: LucideIcons.waypoints,
+                      title: '前置代理（机场订阅）',
+                      subtitle: '本地 → 机场节点 → WARP，sing-box / Xray 双核心',
+                      onTap: () => _open(
+                        context,
+                        FrontProxyScreen(controller: controller),
+                      ),
+                    ),
+                    LinkRow(
+                      icon: LucideIcons.wrench,
+                      title: '错误中心（一键修复/教程）',
+                      subtitle: '常见问题原因、一键修复与分步教程',
+                      onTap: () => _open(
+                        context,
+                        ErrorCenterScreen(controller: controller),
                       ),
                     ),
                   ],

@@ -11,7 +11,7 @@ import 'engine_client.dart';
 import 'gui_startup_observation.dart';
 
 const String _pipePrefix =
-    r'\\.\pipe\io.github.georgexie2333.usque.engine.v1-ui-';
+    r'\\.\pipe\com.roi.mono.engine.v1-ui-';
 const Duration _windowsEngineReadyTimeout = Duration(seconds: 30);
 const int _maximumStartupStderrBytes = 4096;
 
@@ -89,10 +89,10 @@ class DesktopEngineTransport {
        _fixedEndpoint = 'test-endpoint';
 
   static const MethodChannel _nativeTransport = MethodChannel(
-    'io.github.georgexie2333.usque/engine',
+    'com.roi.mono/engine',
   );
   static const EventChannel _nativeEvents = EventChannel(
-    'io.github.georgexie2333.usque/engine_events',
+    'com.roi.mono/engine_events',
   );
 
   final Future<Uint8List> Function(Uint8List request)? _testExchange;
@@ -740,7 +740,7 @@ String _configPath() {
         'LOCALAPPDATA is unavailable.',
       );
     }
-    return '$localAppData${Platform.pathSeparator}Usque'
+    return '$localAppData${Platform.pathSeparator}Mono'
         '${Platform.pathSeparator}config.json';
   }
   final home = Platform.environment['HOME'];

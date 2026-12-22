@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 use usque_platform::{VaultError, WindowsCredentialVault};
 
-const ENGINE_DATA_DIRECTORY: &str = "Usque";
+const ENGINE_DATA_DIRECTORY: &str = "Mono";
 const PREFERENCES_COMPANY_DIRECTORY: &str = "io.github.georgexie2333";
-const PREFERENCES_PRODUCT_DIRECTORY: &str = "Usque";
+const PREFERENCES_PRODUCT_DIRECTORY: &str = "Mono";
 
 /// Deletes all current-user Usque state after validating that the MSI supplied
 /// paths exactly match this user's standard application-data directories.

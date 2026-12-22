@@ -1,7 +1,7 @@
 name: usque
 description: "Mono — a native, unofficial Consumer WARP client powered by Rust."
 publish_to: 'none'
-version: 0.4.0+33
+version: 0.5.0+34
 
 environment:
   sdk: ^3.12.2
@@ -29,6 +29,8 @@ flutter:
     - assets/branding/usque-ui-icon.png
     - assets/branding/usque-ui-icon-dark.png
     - assets/licenses/vpngate.txt
+    - assets/licenses/sing-box.txt
+    - assets/licenses/xray.txt
     - assets/licenses/boringtun.txt
     - assets/licenses/curve25519-dalek.txt
     - assets/licenses/x25519-dalek.txt

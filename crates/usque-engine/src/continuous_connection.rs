@@ -226,6 +226,9 @@ impl ControlService {
                 if let Some(retiring) = retiring {
                     let _ = retiring.await;
                 }
+                // 连续失败次数，驱动 retry_backoff；成功即退出 worker，
+                // 下一个 worker 从 0 重新计数，外部唤醒时也重置。
+                let mut consecutive_failures: u32 = 0;
                 loop {
                     let Some(inner) = weak.upgrade() else {
                         return;
@@ -309,6 +312,7 @@ impl ControlService {
                     match result {
                         Ok(_) => return,
                         Err(error) if retry_network_error(&error) => {
+                            consecutive_failures = consecutive_failures.saturating_add(1);
                             service.mark_connection_error(&error).await;
                         }
                         Err(error) => {
@@ -317,11 +321,16 @@ impl ControlService {
                         }
                     }
                     drop(service);
-                    tokio::select! {
+                    let woke = tokio::select! {
                         biased;
                         _ = worker_cancel.cancelled() => return,
-                        _ = worker_wake.notified() => {},
-                        _ = tokio::time::sleep(usque_core::recovery::RETRY_INTERVAL) => {},
+                        _ = worker_wake.notified() => true,
+                        _ = tokio::time::sleep(usque_core::recovery::retry_backoff(
+                            consecutive_failures,
+                        )) => false,
+                    };
+                    if woke {
+                        consecutive_failures = 0;
                     }
                 }
             });

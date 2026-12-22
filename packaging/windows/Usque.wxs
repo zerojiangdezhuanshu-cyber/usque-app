@@ -4,11 +4,11 @@
   xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
   RequiredVersion="5.0.2">
   <Package
-    Name="Usque $(DisplayVersion)"
-    Manufacturer="Usque contributors"
+    Name="Mono $(DisplayVersion)"
+    Manufacturer="Mono contributors"
     ProductCode="$(ProductCode)"
     Version="$(MsiVersion)"
-    UpgradeCode="076CF387-E447-4666-9153-2DA16049A390"
+    UpgradeCode="B2D8ABB1-29A4-430B-B2EC-01DE03E3DBDB"
     Language="$(MsiLanguage)"
     Codepage="$(MsiCodepage)"
     Scope="perMachine"
@@ -81,7 +81,7 @@
       <RegistrySearch
         Id="UsqueInstallLocationSearch"
         Root="HKLM"
-        Key="Software\Usque"
+        Key="Software\Mono"
         Name="InstallLocation"
         Type="directory"
         Bitness="always64" />
@@ -97,45 +97,45 @@
     </Property>
     <Launch
       Condition="Installed OR (VersionNT64 AND WINDOWSBUILDNUMBER &gt;= 19041)"
-      Message="Usque requires 64-bit Windows 10 2004 (build 19041) or newer." />
+      Message="Mono requires 64-bit Windows 10 2004 (build 19041) or newer." />
 
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="Usque" />
+      <Directory Id="INSTALLFOLDER" Name="Mono" />
     </StandardDirectory>
     <!-- ProgramMenuFolder resolves to the all-users menu for this package. -->
     <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="UsqueProgramMenuFolder" Name="Usque" />
+      <Directory Id="UsqueProgramMenuFolder" Name="Mono" />
     </StandardDirectory>
 
     <Component
       Id="UsqueGuiComponent"
       Directory="INSTALLFOLDER"
-      Guid="422D5D63-97E8-4B9A-89CF-C5C4C44BE55A">
+      Guid="FBC6DD0C-4C0F-40FE-994D-0A64FABD0304">
       <File
         Id="UsqueGuiExecutable"
-        Source="!(bindpath.app)\usque.exe"
+        Source="!(bindpath.app)\mono.exe"
         KeyPath="yes" />
       <RegistryValue
         Root="HKLM"
-        Key="Software\Usque"
+        Key="Software\Mono"
         Name="InstalledVariant"
         Type="string"
         Value="$(Variant)" />
       <RegistryValue
         Root="HKLM"
-        Key="Software\Usque"
+        Key="Software\Mono"
         Name="DisplayVersion"
         Type="string"
         Value="$(DisplayVersion)" />
       <RegistryValue
         Root="HKLM"
-        Key="Software\Usque"
+        Key="Software\Mono"
         Name="InstallLocation"
         Type="string"
         Value="[INSTALLFOLDER]" />
       <RegistryValue
         Root="HKLM"
-        Key="Software\Usque"
+        Key="Software\Mono"
         Name="ProductCode"
         Type="string"
         Value="[ProductCode]" />
@@ -144,7 +144,7 @@
     <Component
       Id="UsqueUpdateComponent"
       Directory="INSTALLFOLDER"
-      Guid="C3D450E1-4C8F-4E47-A4FC-9AA38A838B5B">
+      Guid="63A4F05F-47B0-47EF-89CD-7CDA204BDFF5">
       <File
         Id="UsqueUpdateExecutable"
         Source="!(bindpath.app)\usque-update.exe"
@@ -159,12 +159,12 @@
     <Component
       Id="UsqueShortcutComponent"
       Directory="UsqueProgramMenuFolder"
-      Guid="6A2E04E2-7E76-48B4-A7E3-3B219F986872">
+      Guid="FABEA416-FB4D-4E3C-B713-9F94F611A685">
       <Shortcut
         Id="UsqueStartMenuShortcut"
-        Name="Usque"
-        Description="Usque"
-        Target="[INSTALLFOLDER]usque.exe"
+        Name="Mono"
+        Description="Mono"
+        Target="[INSTALLFOLDER]mono.exe"
         WorkingDirectory="INSTALLFOLDER"
         Icon="UsqueProductIcon.ico"
         IconIndex="0"
@@ -176,7 +176,7 @@
       <RegistryValue
         Id="UsqueShortcutKeyPath"
         Root="HKCU"
-        Key="Software\Usque"
+        Key="Software\Mono"
         Name="StartMenuShortcut"
         Type="integer"
         Value="1"
@@ -186,7 +186,7 @@
     <Component
       Id="UsqueEngineComponent"
       Directory="INSTALLFOLDER"
-      Guid="28D99AC5-277C-4654-BFD9-C2288FC02E1C">
+      Guid="56A89616-6FBE-4907-AEEA-807CBE669976">
       <File
         Id="UsqueEngineExecutable"
         Source="!(bindpath.app)\usque-engine.exe"
@@ -194,18 +194,18 @@
     </Component>
 
     <Component
-      Id="UsqueAgentComponent"
+      Id="MonoAgentComponent"
       Directory="INSTALLFOLDER"
-      Guid="E8A3C869-B571-4BD6-9CB6-98179A7CA9AF">
+      Guid="99D147B5-B692-4DB2-93EC-235BD953BE41">
       <File
-        Id="UsqueAgentExecutable"
+        Id="MonoAgentExecutable"
         Source="!(bindpath.app)\usque-agent.exe"
         KeyPath="yes" />
       <ServiceInstall
-        Id="UsqueAgentServiceInstall"
-        Name="UsqueAgent"
-        DisplayName="Usque Agent"
-        Description="Least-privilege service for Usque network state."
+        Id="MonoAgentServiceInstall"
+        Name="MonoAgent"
+        DisplayName="Mono Agent"
+        Description="Least-privilege service for Mono network state."
         Arguments="--service --signer-sha256 $(SignerSha256)"
         Type="ownProcess"
         Start="demand"
@@ -217,12 +217,12 @@
           stop, delete, and configuration rights remain privileged.
         -->
         <PermissionEx
-          Id="UsqueAgentServicePermission"
+          Id="MonoAgentServicePermission"
           Sddl="D:P(A;;0xF01FF;;;SY)(A;;0xF01FF;;;BA)(A;;0x14;;;IU)" />
       </ServiceInstall>
       <ServiceControl
-        Id="UsqueAgentServiceControl"
-        Name="UsqueAgent"
+        Id="MonoAgentServiceControl"
+        Name="MonoAgent"
         Stop="both"
         Remove="uninstall"
         Wait="yes" />
@@ -231,7 +231,7 @@
     <Component
       Id="OfficialWintunComponent"
       Directory="INSTALLFOLDER"
-      Guid="4612F8C8-5197-48C4-AA2A-18C7BF098516">
+      Guid="068A96C1-CD2B-4DB4-BD24-B4432CB9ECD3">
       <!-- Keep the official pre-signed Wintun binary byte-for-byte intact. -->
       <File
         Id="OfficialWintunLibrary"
@@ -242,7 +242,7 @@
     <Component
       Id="UsqueUninstallComponent"
       Directory="INSTALLFOLDER"
-      Guid="B8E91F02-3C4A-45D7-9F6E-21A84C7B5D03">
+      Guid="3D4B76AE-71A7-44B8-94C2-C4368925F102">
       <File
         Id="UsqueUninstallExecutable"
         Source="!(bindpath.app)\usque-uninstall.exe"
@@ -270,7 +270,7 @@
         Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Usque"
         Name="DisplayIcon"
         Type="string"
-        Value="[INSTALLFOLDER]usque.exe" />
+        Value="[INSTALLFOLDER]mono.exe" />
       <RegistryValue
         Root="HKLM"
         Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Usque"
@@ -322,21 +322,21 @@
     -->
     <CustomAction
       Id="ValidateAgentStartup"
-      FileRef="UsqueAgentExecutable"
+      FileRef="MonoAgentExecutable"
       ExeCommand="--validate-only --signer-sha256 $(SignerSha256)"
       Execute="deferred"
       Impersonate="no"
       Return="check" />
     <CustomAction
       Id="EmergencyRemoveKillSwitch"
-      FileRef="UsqueAgentExecutable"
+      FileRef="MonoAgentExecutable"
       ExeCommand="--emergency-remove-kill-switch"
       Execute="deferred"
       Impersonate="no"
       Return="check" />
     <CustomAction
       Id="RecoverAgentState"
-      FileRef="UsqueAgentExecutable"
+      FileRef="MonoAgentExecutable"
       ExeCommand="--recover-state"
       Execute="deferred"
       Impersonate="no"
@@ -367,7 +367,7 @@
       Return="ignore" />
     <CustomAction
       Id="FinalizeAgentUninstall"
-      FileRef="UsqueAgentExecutable"
+      FileRef="MonoAgentExecutable"
       ExeCommand="--finalize-uninstall"
       Execute="deferred"
       Impersonate="no"
@@ -422,14 +422,14 @@
       <ComponentRef Id="UsqueGuiComponent" />
       <ComponentRef Id="UsqueShortcutComponent" />
       <ComponentRef Id="UsqueEngineComponent" />
-      <ComponentRef Id="UsqueAgentComponent" />
+      <ComponentRef Id="MonoAgentComponent" />
       <ComponentRef Id="OfficialWintunComponent" />
       <ComponentRef Id="UsqueUninstallComponent" />
       <ComponentRef Id="UsqueUpdateComponent" />
 
       <!-- Flutter runtime, plug-ins, data, and assets not owned above. -->
       <Files Include="!(bindpath.app)\**" Directory="INSTALLFOLDER">
-        <Exclude Files="!(bindpath.app)\usque.exe" />
+        <Exclude Files="!(bindpath.app)\mono.exe" />
         <Exclude Files="!(bindpath.app)\usque-engine.exe" />
         <Exclude Files="!(bindpath.app)\usque-agent.exe" />
         <Exclude Files="!(bindpath.app)\usque-uninstall.exe" />

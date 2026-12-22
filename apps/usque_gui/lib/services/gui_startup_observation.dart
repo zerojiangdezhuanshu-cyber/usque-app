@@ -11,7 +11,7 @@ class GuiStartupObservation {
     @visibleForTesting int Function()? elapsedMilliseconds,
   }) : _readElapsed = elapsedMilliseconds;
   static final instance = GuiStartupObservation();
-  static const _channel = MethodChannel('io.github.georgexie2333.usque/engine');
+  static const _channel = MethodChannel('com.roi.mono/engine');
   final _clock = Stopwatch();
   final int Function()? _readElapsed;
   int get _elapsed => _readElapsed?.call() ?? _clock.elapsedMilliseconds;

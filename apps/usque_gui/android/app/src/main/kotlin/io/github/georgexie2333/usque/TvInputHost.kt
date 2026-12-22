@@ -57,7 +57,7 @@ internal class TvInputHost(
         }
 
     fun attach(engine: FlutterEngine) {
-        channel = MethodChannel(engine.dartExecutor.binaryMessenger, "io.github.georgexie2333.usque/tv_input")
+        channel = MethodChannel(engine.dartExecutor.binaryMessenger, "com.roi.mono/tv_input")
         channel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "getEnvironment" -> {

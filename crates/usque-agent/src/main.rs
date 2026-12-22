@@ -155,7 +155,7 @@ mod windows_main {
         },
     };
 
-    const SERVICE_NAME: &str = "UsqueAgent";
+    const SERVICE_NAME: &str = "MonoAgent";
     // Leave time to publish STOPPED before SCM's 30-second preshutdown limit.
     const SHUTDOWN_RECOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
 
@@ -307,7 +307,7 @@ mod windows_main {
                 .ok_or_else(|| io::Error::other("ProgramData is unavailable"))?;
             arguments.journal = Some(
                 PathBuf::from(program_data)
-                    .join("Usque")
+                    .join("Mono")
                     .join("agent")
                     .join("recovery-v1.json"),
             );

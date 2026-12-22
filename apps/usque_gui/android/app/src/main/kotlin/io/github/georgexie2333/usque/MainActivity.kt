@@ -42,12 +42,12 @@ import java.util.concurrent.TimeUnit
  */
 class MainActivity : FlutterFragmentActivity() {
     internal companion object {
-        const val CHANNEL = "io.github.georgexie2333.usque/engine"
-        const val EVENT_CHANNEL = "io.github.georgexie2333.usque/engine_events"
+        const val CHANNEL = "com.roi.mono/engine"
+        const val EVENT_CHANNEL = "com.roi.mono/engine_events"
         const val CREATE_DIAGNOSTICS_REQUEST = 1049
-        const val ACTION_SHORTCUT_CONNECT = "io.github.georgexie2333.usque.SHORTCUT_CONNECT"
-        const val ACTION_SHORTCUT_DISCONNECT = "io.github.georgexie2333.usque.SHORTCUT_DISCONNECT"
-        const val ACTION_SHORTCUT_PROFILES = "io.github.georgexie2333.usque.SHORTCUT_PROFILES"
+        const val ACTION_SHORTCUT_CONNECT = "com.roi.mono.SHORTCUT_CONNECT"
+        const val ACTION_SHORTCUT_DISCONNECT = "com.roi.mono.SHORTCUT_DISCONNECT"
+        const val ACTION_SHORTCUT_PROFILES = "com.roi.mono.SHORTCUT_PROFILES"
     }
 
     private val identityExecutor = Executors.newSingleThreadExecutor()
@@ -556,6 +556,28 @@ class MainActivity : FlutterFragmentActivity() {
                 methodHandler.handle(call, result)
             }
         }
+        // Mono 前置核心（sing-box / Xray）安卓启动通道。start 含 700ms
+        // 存活等待，放后台线程，结果回主线程交付。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.roi.mono/front_core")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> {
+                        val core = call.argument<String>("core") ?: ""
+                        val config = call.argument<String>("config") ?: ""
+                        Thread {
+                            val outcome = FrontCoreProcess.start(this, core, config)
+                            runOnUiThread { result.success(outcome) }
+                        }.apply {
+                            isDaemon = true
+                            name = "mono-front-core-start"
+                            start()
+                        }
+                    }
+                    "stop" -> result.success(FrontCoreProcess.stop())
+                    "status" -> result.success(FrontCoreProcess.status())
+                    else -> result.notImplemented()
+                }
+            }
         AndroidUpdateInstaller.terminalListener = { success, message ->
             runOnUiThread { publishUpdateInstallResult(success, message) }
         }

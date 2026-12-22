@@ -79,7 +79,7 @@ use windows_sys::Win32::{
     },
 };
 
-const AGENT_PIPE_NAME: &str = r"\\.\pipe\io.github.georgexie2333.usque.agent.v1";
+const AGENT_PIPE_NAME: &str = r"\\.\pipe\com.roi.mono.agent.v1";
 const AGENT_PROTOCOL_VERSION: u32 = 3;
 const MAX_AGENT_FRAME_BYTES: usize = 64 * 1024;
 const AGENT_START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -3373,7 +3373,7 @@ struct ScmAgentServiceController {
 impl ScmAgentServiceController {
     fn production() -> Self {
         Self {
-            service_name: Arc::from("UsqueAgent"),
+            service_name: Arc::from("MonoAgent"),
         }
     }
 }
@@ -3450,7 +3450,7 @@ fn ensure_service_started_sync(
                 {
                     return Ok(());
                 }
-                return Err(classify_service_error("start UsqueAgent", error));
+                return Err(classify_service_error("start MonoAgent", error));
             }
             SERVICE_STOP_PENDING => {
                 if std::time::Instant::now() >= deadline {
@@ -3486,7 +3486,7 @@ fn open_agent_service(
     let name = wide(service_name);
     // SAFETY: name is null-terminated and manager is a live SCM handle.
     let service = OwnedScHandle::new(unsafe { OpenServiceW(manager.0, name.as_ptr(), access) })
-        .map_err(|error| classify_service_error("open UsqueAgent", error))?;
+        .map_err(|error| classify_service_error("open MonoAgent", error))?;
     Ok((manager, service))
 }
 
@@ -3507,7 +3507,7 @@ fn query_service_status(
     } == 0
     {
         return Err(classify_service_error(
-            "query UsqueAgent status",
+            "query MonoAgent status",
             io::Error::last_os_error(),
         ));
     }

@@ -15,10 +15,10 @@ namespace usque::shell {
 namespace {
 
 using Microsoft::WRL::ComPtr;
-constexpr wchar_t kAppId[] = L"io.github.georgexie2333.usque";
+constexpr wchar_t kAppId[] = L"com.roi.mono";
 constexpr wchar_t kRunKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr wchar_t kRunValue[] = L"Usque";
+constexpr wchar_t kRunValue[] = L"Mono";
 constexpr DWORD kMaxLinkBytes = 64 * 1024;
 
 class FileHandle {
@@ -102,7 +102,7 @@ std::wstring DesktopShortcutPath() {
   ::CoTaskMemFree(desktop);
   if (path.empty()) return {};
   if (path.back() != L'\\') path += L'\\';
-  return path + L"Usque.lnk";
+  return path + L"Mono.lnk";
 }
 
 bool OriginalUserContext() {
@@ -449,7 +449,7 @@ CommandResult ExecuteCommandImpl(const Command& command, Platform& platform,
         ? normalized->substr(normalized->find_last_of(L'\\') + 1)
         : std::wstring();
     if (!normalized ||
-        ::CompareStringOrdinal(name.c_str(), -1, L"usque.exe", -1, TRUE) != CSTR_EQUAL) {
+        ::CompareStringOrdinal(name.c_str(), -1, L"mono.exe", -1, TRUE) != CSTR_EQUAL) {
       result.exit_code = 2;
       result.status = "invalid_arguments";
       return result;

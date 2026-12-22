@@ -1,0 +1,1 @@
+sing-box v1.14.10, GPL-3.0-or-later. Full text is fetched from the official repository at build time; see third_party/mono-cores/README.md.

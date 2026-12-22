@@ -436,7 +436,7 @@ bool FlutterWindow::OnCreate() {
   engine_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "io.github.georgexie2333.usque/engine",
+          "com.roi.mono/engine",
           &flutter::StandardMethodCodec::GetInstance());
   proton_verification_ = std::make_unique<ProtonVerification>(GetHandle());
   engine_channel_->SetMethodCallHandler(
@@ -836,7 +836,7 @@ bool FlutterWindow::OnCreate() {
   engine_event_channel_ =
       std::make_unique<flutter::EventChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "io.github.georgexie2333.usque/engine_events",
+          "com.roi.mono/engine_events",
           &flutter::StandardMethodCodec::GetInstance());
   engine_event_channel_->SetStreamHandler(
       std::make_unique<

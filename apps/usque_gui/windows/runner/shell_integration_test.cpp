@@ -32,7 +32,7 @@ class FakePlatform final : public Platform {
   bool create_fails = false;
   bool remove_fails = false;
   bool startup_fails = false;
-  std::wstring executable = L"C:\\Program Files\\Usque\\usque.exe";
+  std::wstring executable = L"C:\\Program Files\\Mono\\mono.exe";
   EntryState desktop = EntryState::kAbsent;
   EntryState startup = EntryState::kAbsent;
   std::vector<std::wstring> targets;
@@ -110,22 +110,22 @@ void ParsesOnlyFixedInternalCommands() {
 }
 
 void PathsAndOwnershipAreStrict() {
-  const std::wstring exe = L"C:\\Program Files\\Usque\\usque.exe";
+  const std::wstring exe = L"C:\\Program Files\\Mono\\mono.exe";
   Expect(SameExecutable(exe, L"c:/program files/usque/USQUE.EXE"),
          "caseAndSeparatorNormalization");
   Expect(SameExecutable(exe, L"C:\\Program Files\\Usque\\temp\\..\\usque.exe"),
          "parentSegmentNormalization");
   Expect(!SameExecutable(exe, L"C:\\Program Files\\Other\\usque.exe"),
          "differentInstallNotOwned");
-  Expect(!SameExecutable(exe, L"usque.exe"), "relativePathNotOwned");
-  Expect(!NormalizeAbsolutePath(L"C:usque.exe"), "driveRelativeRejected");
+  Expect(!SameExecutable(exe, L"mono.exe"), "relativePathNotOwned");
+  Expect(!NormalizeAbsolutePath(L"C:mono.exe"), "driveRelativeRejected");
   Expect(!NormalizeAbsolutePath(L"C:\\..\\usque.exe"), "rootEscapeRejected");
-  Expect(!NormalizeAbsolutePath(L"C:\\Usque\\usque.exe:stream"), "adsRejected");
-  Expect(!NormalizeAbsolutePath(L"\\\\?\\C:\\Usque\\usque.exe"), "devicePathRejected");
-  Expect(!NormalizeAbsolutePath(L"C:\\Usque\\usque.exe "), "ambiguousSuffixRejected");
+  Expect(!NormalizeAbsolutePath(L"C:\\Mono\\mono.exe:stream"), "adsRejected");
+  Expect(!NormalizeAbsolutePath(L"\\\\?\\C:\\Mono\\mono.exe"), "devicePathRejected");
+  Expect(!NormalizeAbsolutePath(L"C:\\Mono\\mono.exe "), "ambiguousSuffixRejected");
   Expect(!NormalizeAbsolutePath(std::wstring(L"C:\\Usque\0\\usque.exe", 19)),
          "embeddedNullRejected");
-  Expect(SameExecutable(L"\\\\server\\share\\Usque\\usque.exe",
+  Expect(SameExecutable(L"\\\\server\\share\\Mono\\mono.exe",
                         L"\\\\SERVER\\share\\usque\\usque.exe"), "uncPath");
   Expect(StartupCommandOwned(L"\"" + exe + L"\" --background", exe),
          "exactStartupOwned");
@@ -136,7 +136,7 @@ void PathsAndOwnershipAreStrict() {
   Expect(ShortcutTargetsExecutable(exe, L"", exe), "sameTargetRecognized");
   Expect(!ShortcutTargetsExecutable(exe, L"--background", exe),
          "desktopArgumentsNotOwned");
-  Expect(ShortcutOwned(exe, L"", L"io.github.georgexie2333.usque", exe),
+  Expect(ShortcutOwned(exe, L"", L"com.roi.mono", exe),
          "productAndTargetOwned");
   Expect(!ShortcutOwned(exe, L"", L"", exe), "unmarkedLinkNotDeleted");
   Expect(!ShortcutOwned(exe, L"", L"other.product", exe), "otherProductNotDeleted");
@@ -179,7 +179,7 @@ void CommandsUseCurrentUserBoundaryAndIndependentResults() {
   Expect(result.exit_code == 0 && !platform.enable_requested &&
          platform.context_reads == previous_context_reads, "legacyMsiCleanupCompatible");
   platform.allowed = true;
-  platform.executable = L"usque.exe";
+  platform.executable = L"mono.exe";
   const int previous_writes = platform.writes;
   result = ExecuteCommand({CommandMode::kApply, DesktopChoice::kCreate,
                            StartupChoice::kEnable}, platform);
@@ -268,10 +268,10 @@ void InstallerOptionsRestrictModeIdentityAndTarget() {
            platform.context_reads == 0 && platform.reads == 0 && platform.writes == 0,
            "installerCannotRemoveOrUseOtherModes");
   }
-  for (const auto* path : {L"", L"usque.exe", L"C:usque.exe",
-                          L"C:\\Usque\\usque-setup.exe", L"C:\\Usque\\usque.exe.old",
-                          L"C:\\Usque\\usque.exe:stream", L"C:\\..\\usque.exe",
-                          L"\\\\?\\C:\\Usque\\usque.exe"}) {
+  for (const auto* path : {L"", L"mono.exe", L"C:mono.exe",
+                          L"C:\\Mono\\usque-setup.exe", L"C:\\Mono\\mono.exe.old",
+                          L"C:\\Mono\\mono.exe:stream", L"C:\\..\\usque.exe",
+                          L"\\\\?\\C:\\Mono\\mono.exe"}) {
     FakePlatform platform;
     platform.executable = path;
     const auto result = ExecuteInstallerOptions(
@@ -318,7 +318,7 @@ void InstallerOptionsBalanceCallingThreadCom() {
   // token, Desktop, or registry access; these are not real setup operations.
   std::thread fresh([&] {
     const auto result = ExecuteInstallerOptions(
-        {CommandMode::kRemove}, std::wstring(L"C:\\Usque\\usque.exe"));
+        {CommandMode::kRemove}, std::wstring(L"C:\\Mono\\mono.exe"));
     const HRESULT probe = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     rejected_and_balanced = result.exit_code == 2 && SUCCEEDED(probe);
     if (SUCCEEDED(probe)) ::CoUninitialize();
@@ -327,7 +327,7 @@ void InstallerOptionsBalanceCallingThreadCom() {
   std::thread existing([&] {
     const HRESULT initial = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const auto result = ExecuteInstallerOptions(
-        {CommandMode::kRemove}, std::wstring(L"C:\\Usque\\usque.exe"));
+        {CommandMode::kRemove}, std::wstring(L"C:\\Mono\\mono.exe"));
     const HRESULT probe = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     existing_apartment_kept = SUCCEEDED(initial) && result.exit_code == 2 &&
                               probe == RPC_E_CHANGED_MODE;
@@ -338,7 +338,7 @@ void InstallerOptionsBalanceCallingThreadCom() {
   std::thread incompatible([&] {
     const HRESULT initial = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const auto result = ExecuteInstallerOptions(
-        {CommandMode::kQuery}, std::wstring(L"C:\\Usque\\usque.exe"));
+        {CommandMode::kQuery}, std::wstring(L"C:\\Mono\\mono.exe"));
     const HRESULT probe = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     incompatible_apartment_kept = SUCCEEDED(initial) && result.exit_code == 1 &&
                                   probe == RPC_E_CHANGED_MODE;

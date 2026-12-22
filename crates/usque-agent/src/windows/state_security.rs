@@ -94,7 +94,7 @@ pub fn finalize_uninstall_state(
 fn expected_product_directory(agent_directory: &Path) -> Option<&Path> {
     let product_directory = agent_directory.parent()?;
     (agent_directory.file_name()?.eq_ignore_ascii_case("agent")
-        && product_directory.file_name()?.eq_ignore_ascii_case("Usque"))
+        && product_directory.file_name()?.eq_ignore_ascii_case("Mono"))
     .then_some(product_directory)
 }
 
@@ -280,14 +280,14 @@ mod tests {
     #[test]
     fn clean_uninstall_removes_the_whole_fixed_agent_directory_only() {
         let root = tempfile::tempdir().unwrap();
-        let agent = root.path().join("Usque").join("agent");
+        let agent = root.path().join("Mono").join("agent");
         fs::create_dir_all(agent.join("nested")).unwrap();
         for name in ["recovery-v1.json.bak", ".tmpA1b2C3", "nested/leftover"] {
             fs::write(agent.join(name), "fixture").unwrap();
         }
         assert_eq!(
             expected_product_directory(&agent),
-            Some(root.path().join("Usque").as_path())
+            Some(root.path().join("Mono").as_path())
         );
         remove_agent_state_directory(&agent).unwrap();
         assert!(!agent.exists());
@@ -299,7 +299,7 @@ mod tests {
             None
         );
         assert_eq!(
-            expected_product_directory(&root.path().join("Usque").join("state")),
+            expected_product_directory(&root.path().join("Mono").join("state")),
             None
         );
     }

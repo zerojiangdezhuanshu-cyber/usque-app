@@ -18,9 +18,9 @@ internal object AndroidMaintenance {
     private const val MAX_UPDATE_RESULT_BYTES = 16 * 1024
     private const val MAX_DIAGNOSTIC_BUNDLE_BYTES = 8 * 1024 * 1024
     private const val RELEASE_URL_PREFIX =
-        "https://github.com/GeorgeXie2333/usque-app/releases/"
+        "https://github.com/zerojiangdezhuanshu-cyber/usque-app/releases/"
     private const val RELEASE_DOWNLOAD_PREFIX =
-        "https://github.com/GeorgeXie2333/usque-app/releases/download/"
+        "https://github.com/zerojiangdezhuanshu-cyber/usque-app/releases/download/"
     private const val MAX_UPDATE_PACKAGE_BYTES = 512L * 1024L * 1024L
     private val UPDATE_SHA256 = Regex("^[0-9a-f]{64}$")
     private val UPDATE_VARIANTS = setOf("arm64-v8a", "x86_64", "armeabi-v7a")
@@ -342,7 +342,7 @@ internal object AndroidMaintenance {
                     !UPDATE_SHA256.matches(sha256) ||
                     platform != "android" ||
                     variant !in UPDATE_VARIANTS ||
-                    name != "usque-$version-android-$variant.apk"
+                    name != "mono-$version-android-$variant.apk"
                 ) {
                     throw IOException("The Rust update checker returned an invalid Android package.")
                 }

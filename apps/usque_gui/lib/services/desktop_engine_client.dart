@@ -1095,7 +1095,7 @@ class DesktopEngineClient
         'Windows did not provide the current user application-data directory.',
       );
     }
-    return '$localAppData${Platform.pathSeparator}Usque'
+    return '$localAppData${Platform.pathSeparator}Mono'
         '${Platform.pathSeparator}updates';
   }
 

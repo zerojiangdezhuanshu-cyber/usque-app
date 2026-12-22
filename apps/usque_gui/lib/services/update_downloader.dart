@@ -317,17 +317,17 @@ class UpdateDownloader {
       final exactRepositoryAsset =
           uri != null &&
           segments.length == 6 &&
-          segments[0] == 'GeorgeXie2333' &&
+          segments[0] == 'zerojiangdezhuanshu-cyber' &&
           segments[1] == 'usque-app' &&
           segments[2] == 'releases' &&
           segments[3] == 'download' &&
           segments[5] == package.name &&
           package.name ==
-              'usque-${segments[4]}-${package.platform}-${package.variant}'
+              'mono-${segments[4]}-${package.platform}-${package.variant}'
                   '$expectedExtension';
       if (!exactRepositoryAsset) {
         throw const UpdateDownloadException(
-          'The update package was not an exact Usque GitHub release asset.',
+          'The update package was not an exact Mono GitHub release asset.',
         );
       }
     }
@@ -365,7 +365,7 @@ class UpdateDownloader {
 
   bool _isManagedFile(File file) {
     final name = file.uri.pathSegments.last;
-    return name.startsWith('usque-v') &&
+    return name.startsWith('mono-v') &&
         (name.endsWith('.msi') ||
             name.endsWith('.apk') ||
             name.endsWith('.AppImage') ||

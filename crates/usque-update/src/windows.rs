@@ -540,7 +540,7 @@ fn restart_gui(helper: &Path, gui_path: &Path) -> Result<(), UpdateError> {
 
 fn update_cache_directory() -> Result<PathBuf, UpdateError> {
     let local = std::env::var_os("LOCALAPPDATA").ok_or(UpdateError::MissingLocalAppData)?;
-    Ok(PathBuf::from(local).join("Usque").join("updates"))
+    Ok(PathBuf::from(local).join("Mono").join("updates"))
 }
 
 fn package_arguments(arguments: &Arguments) -> Vec<String> {

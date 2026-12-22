@@ -1326,7 +1326,7 @@ class Application final : public CBootstrapperApplicationBase {
     Render();
   }
 
-  std::wstring GuiPath() const { return (std::filesystem::path(folder_) / L"usque.exe").wstring(); }
+  std::wstring GuiPath() const { return (std::filesystem::path(folder_) / L"mono.exe").wstring(); }
 
   void QueryOptions() {
     if (worker_.joinable()) worker_.join();

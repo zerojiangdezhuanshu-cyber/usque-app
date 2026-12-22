@@ -507,7 +507,7 @@ try {
     Assert-Equal $shortcut.Directory "UsqueProgramMenuFolder" "shortcut directory"
     Assert-Equal $shortcut.Name "Usque" "shortcut name"
     Assert-Equal $shortcut.Component "UsqueShortcutComponent" "shortcut component"
-    Assert-Equal $shortcut.Target "[INSTALLFOLDER]usque.exe" "non-advertised shortcut target"
+    Assert-Equal $shortcut.Target "[INSTALLFOLDER]mono.exe" "non-advertised shortcut target"
     Assert-Equal $shortcut.Icon "UsqueProductIcon.ico" "shortcut icon"
     Assert-Equal $shortcut.IconIndex "0" "shortcut icon index"
     Assert-Equal $shortcut.WorkingDirectory "INSTALLFOLDER" "shortcut working directory"
@@ -560,11 +560,11 @@ try {
             "Component"
         )) `
         "Agent ServiceInstall"
-    Assert-Equal $serviceInstall.Name "UsqueAgent" "Agent service name"
+    Assert-Equal $serviceInstall.Name "MonoAgent" "Agent service name"
     Assert-Equal $serviceInstall.ServiceType "16" "Agent service type"
     Assert-Equal $serviceInstall.StartType "3" "Agent service start type"
     Assert-Equal $serviceInstall.ErrorControl "32769" "Agent service vital error control"
-    Assert-Equal $serviceInstall.Component "UsqueAgentComponent" "Agent service component"
+    Assert-Equal $serviceInstall.Component "MonoAgentComponent" "Agent service component"
     Assert-Equal `
         $serviceInstall.Arguments `
         "--service --signer-sha256 $($SignerSha256.ToUpperInvariant())" `
@@ -576,15 +576,15 @@ try {
             -Query "SELECT ``ServiceControl``,``Name``,``Event``,``Wait``,``Component_`` FROM ``ServiceControl``" `
             -Columns @("ServiceControl", "Name", "Event", "Wait", "Component")) `
         "Agent ServiceControl"
-    Assert-Equal $serviceControl.Name "UsqueAgent" "controlled service"
+    Assert-Equal $serviceControl.Name "MonoAgent" "controlled service"
     Assert-Equal $serviceControl.Event "162" "service stop/remove events"
     Assert-Equal $serviceControl.Wait "1" "service wait policy"
-    Assert-Equal $serviceControl.Component "UsqueAgentComponent" "service control component"
+    Assert-Equal $serviceControl.Component "MonoAgentComponent" "service control component"
 
     $agentComponent = Assert-OneRow `
     (Invoke-MsiQuery `
             -Database $database `
-            -Query "SELECT ``Component``,``ComponentId``,``Directory_``,``KeyPath`` FROM ``Component`` WHERE ``Component``='UsqueAgentComponent'" `
+            -Query "SELECT ``Component``,``ComponentId``,``Directory_``,``KeyPath`` FROM ``Component`` WHERE ``Component``='MonoAgentComponent'" `
             -Columns @("Component", "ComponentId", "Directory", "KeyPath")) `
         "versioned Agent component"
     Assert-Equal `
@@ -592,7 +592,7 @@ try {
         "{E8A3C869-B571-4BD6-9CB6-98179A7CA9AF}" `
         "stable Agent component GUID"
     Assert-Equal $agentComponent.Directory "INSTALLFOLDER" "Agent component directory"
-    Assert-Equal $agentComponent.KeyPath "UsqueAgentExecutable" "Agent component KeyPath"
+    Assert-Equal $agentComponent.KeyPath "MonoAgentExecutable" "Agent component KeyPath"
 
     $servicePermission = Assert-OneRow `
     (Invoke-MsiQuery `
@@ -602,7 +602,7 @@ try {
         "Agent MsiLockPermissionsEx"
     Assert-Equal `
         $servicePermission.LockObject `
-        "UsqueAgentServiceInstall" `
+        "MonoAgentServiceInstall" `
         "Agent permission lock object"
     Assert-Equal $servicePermission.Table "ServiceInstall" "Agent permission table"
     Assert-Equal `
@@ -618,7 +618,7 @@ try {
             -Columns @("Action", "Type", "Source", "Target")) `
         "ValidateAgentStartup CustomAction"
     Assert-Equal $preflightAction.Type "3090" "Agent startup preflight custom action type"
-    Assert-Equal $preflightAction.Source "UsqueAgentExecutable" "Agent startup preflight executable"
+    Assert-Equal $preflightAction.Source "MonoAgentExecutable" "Agent startup preflight executable"
     Assert-Equal `
         $preflightAction.Target `
         "--validate-only --signer-sha256 $($SignerSha256.ToUpperInvariant())" `
@@ -631,7 +631,7 @@ try {
             -Columns @("Action", "Type", "Source", "Target")) `
         "RecoverAgentState CustomAction"
     Assert-Equal $customAction.Type "3090" "recovery custom action type"
-    Assert-Equal $customAction.Source "UsqueAgentExecutable" "recovery executable"
+    Assert-Equal $customAction.Source "MonoAgentExecutable" "recovery executable"
     Assert-Equal $customAction.Target "--recover-state" "recovery command"
 
     $purgeAction = Assert-OneRow `
@@ -665,7 +665,7 @@ try {
             -Columns @("Action", "Type", "Source", "Target")) `
         "EmergencyRemoveKillSwitch CustomAction"
     Assert-Equal $emergencyAction.Type "3090" "emergency cleanup custom action type"
-    Assert-Equal $emergencyAction.Source "UsqueAgentExecutable" "emergency cleanup executable"
+    Assert-Equal $emergencyAction.Source "MonoAgentExecutable" "emergency cleanup executable"
     Assert-Equal `
         $emergencyAction.Target `
         "--emergency-remove-kill-switch" `
@@ -678,7 +678,7 @@ try {
             -Columns @("Action", "Type", "Source", "Target")) `
         "FinalizeAgentUninstall CustomAction"
     Assert-Equal $finalizeAction.Type "3090" "uninstall finalization custom action type"
-    Assert-Equal $finalizeAction.Source "UsqueAgentExecutable" "uninstall finalization executable"
+    Assert-Equal $finalizeAction.Source "MonoAgentExecutable" "uninstall finalization executable"
     Assert-Equal `
         $finalizeAction.Target `
         "--finalize-uninstall" `
@@ -830,7 +830,7 @@ try {
         -Query "SELECT ``File``,``FileName``,``Component_``,``Version`` FROM ``File``" `
         -Columns @("File", "FileName", "Component", "Version")
     $agentFile = Assert-OneRow `
-    @($files | Where-Object { $_.File -eq "UsqueAgentExecutable" }) `
+    @($files | Where-Object { $_.File -eq "MonoAgentExecutable" }) `
         "versioned Agent file"
     Assert-Equal `
         $agentFile.Version `
@@ -847,7 +847,7 @@ try {
         }
     )
     foreach ($requiredFile in @(
-            "usque.exe",
+            "mono.exe",
             "usque-engine.exe",
             "usque-agent.exe",
             "usque-uninstall.exe",

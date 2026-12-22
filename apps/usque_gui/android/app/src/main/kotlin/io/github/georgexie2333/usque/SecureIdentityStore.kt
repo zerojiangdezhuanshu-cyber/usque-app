@@ -244,7 +244,7 @@ internal class SecureIdentityStore(
     private companion object {
         val proxyLocks = ConcurrentHashMap<String, Any>()
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        const val KEY_ALIAS = "io.github.georgexie2333.usque.identity.v1"
+        const val KEY_ALIAS = "com.roi.mono.identity.v1"
         const val PREFERENCES_NAME = "usque_identity_v1"
         const val IDENTITY_DIRECTORY = "usque_identity_v1"
         const val TARGET_PREFIX = "identity"

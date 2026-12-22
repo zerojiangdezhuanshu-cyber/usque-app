@@ -57,7 +57,7 @@ use crate::{
     },
 };
 
-pub const AGENT_PIPE_NAME: &str = r"\\.\pipe\io.github.georgexie2333.usque.agent.v1";
+pub const AGENT_PIPE_NAME: &str = r"\\.\pipe\com.roi.mono.agent.v1";
 const MAX_AGENT_FRAME_BYTES: usize = 64 * 1024;
 const READ_CHUNK_BYTES: usize = 16 * 1024;
 const MAX_REQUEST_ID_BYTES: usize = 128;

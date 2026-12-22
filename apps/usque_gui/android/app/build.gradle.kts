@@ -18,9 +18,10 @@ android {
     }
 
     defaultConfig {
-        // Release stays on the public id. Local validation sets
+        // Mono is a standalone app (com.roi.mono) that coexists with the
+        // original Usque. Local validation sets
         // USQUE_ANDROID_APPLICATION_ID so a sideload does not replace it.
-        val releaseApplicationId = "io.github.georgexie2333.usque"
+        val releaseApplicationId = "com.roi.mono"
         val requestedApplicationId =
             System.getenv("USQUE_ANDROID_APPLICATION_ID")?.trim().orEmpty()
         if (requestedApplicationId.isNotEmpty()) {

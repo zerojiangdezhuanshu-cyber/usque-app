@@ -37,13 +37,13 @@ import java.util.concurrent.atomic.AtomicReference
 
 class UsqueVpnService : VpnService() {
     companion object {
-        const val ACTION_CONNECT = "io.github.georgexie2333.usque.CONNECT"
-        const val ACTION_DISCONNECT = "io.github.georgexie2333.usque.DISCONNECT"
-        const val ACTION_CONTROL = "io.github.georgexie2333.usque.CONTROL"
-        const val ACTION_CONNECT_LAST = "io.github.georgexie2333.usque.CONNECT_LAST"
-        const val ACTION_TOGGLE = "io.github.georgexie2333.usque.TOGGLE"
+        const val ACTION_CONNECT = "com.roi.mono.CONNECT"
+        const val ACTION_DISCONNECT = "com.roi.mono.DISCONNECT"
+        const val ACTION_CONTROL = "com.roi.mono.CONTROL"
+        const val ACTION_CONNECT_LAST = "com.roi.mono.CONNECT_LAST"
+        const val ACTION_TOGGLE = "com.roi.mono.TOGGLE"
         private const val ACTION_RETAIN_TILE_CONNECTION =
-            "io.github.georgexie2333.usque.RETAIN_TILE_CONNECTION"
+            "com.roi.mono.RETAIN_TILE_CONNECTION"
         const val EXTRA_PROFILE_JSON = "profile_json"
 
         const val MSG_SNAPSHOT = 1
@@ -1954,7 +1954,15 @@ class UsqueVpnService : VpnService() {
             builder.setMetered(false)
         }
         when (val plan = currentPerAppPlan()) {
-            PerAppPlan.None -> {}
+            PerAppPlan.None -> {
+                // Mono 自身不进 TUN：WARP 引擎 socket 已 protect，前置核心
+                // 子进程（sing-box/Xray）无法 protect，出站必须直连机场
+                // 节点，进 TUN 会成环。
+                try {
+                    builder.addDisallowedApplication(packageName)
+                } catch (_: PackageManager.NameNotFoundException) {
+                }
+            }
 
             PerAppPlan.Empty -> {
                 throw PerAppProxyEmptyException()
@@ -1976,6 +1984,10 @@ class UsqueVpnService : VpnService() {
             }
 
             is PerAppPlan.Disallow -> {
+                try {
+                    builder.addDisallowedApplication(packageName)
+                } catch (_: PackageManager.NameNotFoundException) {
+                }
                 for (excluded in plan.packages) {
                     try {
                         builder.addDisallowedApplication(excluded)

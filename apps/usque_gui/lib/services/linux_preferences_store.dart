@@ -22,7 +22,7 @@ Future<Map<String, Object?>> _decodePreferences(String raw) => Isolate.run(() {
 /// Linux production storage: filesystem work belongs to native workers, and
 /// potentially large JSON belongs to an isolate. The UI owns only the cache.
 class LinuxPreferencesStore extends SharedPreferencesStorePlatform {
-  static const _channel = MethodChannel('io.github.georgexie2333.usque/engine');
+  static const _channel = MethodChannel('com.roi.mono/engine');
   Map<String, Object?>? _values;
   Future<void> _tail = Future<void>.value();
 

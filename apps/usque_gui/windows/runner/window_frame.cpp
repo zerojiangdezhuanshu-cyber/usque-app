@@ -391,7 +391,7 @@ void ApplyCustomFrame(HWND window) {
 void BindWindowFrameChannel(flutter::BinaryMessenger* messenger, HWND window) {
   g_channel =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          messenger, "io.github.georgexie2333.usque/window_frame",
+          messenger, "com.roi.mono/window_frame",
           &flutter::StandardMethodCodec::GetInstance());
   g_channel->SetMethodCallHandler(
       [window](const flutter::MethodCall<flutter::EncodableValue>& call,

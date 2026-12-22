@@ -168,7 +168,7 @@ impl WintunLibrary {
         requested_guid: Uuid,
     ) -> Result<WintunAdapter, WintunError> {
         let name = wide_name(name)?;
-        let tunnel_type = wide_name("Usque")?;
+        let tunnel_type = wide_name("Mono")?;
         let guid = GUID::from_u128(requested_guid.as_u128());
         // SAFETY: names and GUID are valid for the complete call; the returned
         // handle is uniquely owned by AdapterInner.
@@ -1293,7 +1293,7 @@ mod tests {
     fn adapter_and_packet_bounds_are_checked_without_driver_calls() {
         assert!(wide_name("").is_err());
         assert!(wide_name(&"x".repeat(128)).is_err());
-        assert!(wide_name("Usque").is_ok());
+        assert!(wide_name("Mono").is_ok());
         assert_eq!(WINTUN_MIN_RING_CAPACITY, 128 * 1024);
         assert_eq!(WINTUN_MAX_RING_CAPACITY, 64 * 1024 * 1024);
     }

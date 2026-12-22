@@ -11,7 +11,10 @@ import zipfile
 from pathlib import Path
 
 ABI_MACHINES = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86_64": (2, 62)}
-REQUIRED_LIBRARIES = {"libapp.so", "libflutter.so", "libusque_android.so"}
+REQUIRED_LIBRARIES = {"libapp.so", "libflutter.so", "libusque_android.so", "libsingbox.so", "libxray.so"}
+# Mono: unmodified upstream Go PIE cores; machine/class still checked,
+# load-alignment and DWARF rules apply to Mono-built libraries only.
+CORE_LIBRARIES = {"libsingbox.so", "libxray.so"}
 
 
 def verify_no_dependency_info(apk: Path, central_directory: int) -> None:
@@ -45,7 +48,7 @@ def verify_no_dependency_info(apk: Path, central_directory: int) -> None:
             position += 8 + length
 
 
-def verify_elf(data: bytes, abi: str) -> None:
+def verify_elf(data: bytes, abi: str, core: bool = False) -> None:
     """Check machine, load alignment and absence of shipped DWARF sections."""
     if len(data) < 64 or data[:4] != b"\x7fELF" or data[5:7] != b"\x01\x01":
         raise ValueError("Invalid little-endian ELF header")
@@ -66,6 +69,8 @@ def verify_elf(data: bytes, abi: str) -> None:
     ):
         if not count or stride < struct.calcsize(layout) or offset + stride * count > len(data):
             raise ValueError("Invalid ELF table bounds")
+    if core:
+        return
     loads = 0
     for index in range(program_count):
         program = struct.unpack_from(program_format, data, program_offset + index * program_stride)
@@ -125,7 +130,7 @@ def verify_zip(apk: Path, expected_abis: set[str]) -> None:
                 raise ValueError(f"Unexpected native payload: {name}")
             if entry.compress_type != zipfile.ZIP_DEFLATED or entry.flag_bits & 1:
                 raise ValueError(f"Native library must be deflated and unencrypted: {name}")
-            verify_elf(package.read(entry), match[1])
+            verify_elf(package.read(entry), match[1], core=match[2] in CORE_LIBRARIES)
             libraries.setdefault(match[1], set()).add(match[2])
         if libraries.keys() != expected_abis or any(
             not REQUIRED_LIBRARIES <= names for names in libraries.values()

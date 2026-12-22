@@ -393,7 +393,7 @@ void temporaryAssociationRestoresPreviousHandler() {
 }
 
 std::string TestPipeName(const char* suffix) {
-  return R"(\\.\pipe\io.github.georgexie2333.usque.engine.v1-ui-test-)" +
+  return R"(\\.\pipe\com.roi.mono.engine.v1-ui-test-)" +
          std::to_string(::GetCurrentProcessId()) + "-" + suffix;
 }
 

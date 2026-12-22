@@ -162,7 +162,7 @@ $uiExtension = "WixToolset.UI.wixext/5.0.2"
 $appRoot = Resolve-ExistingDirectory -Path $AppDirectory -Description "Application payload"
 
 $requiredFiles = @(
-    "usque.exe",
+    "mono.exe",
     "usque-engine.exe",
     "usque-agent.exe",
     "usque-uninstall.exe",

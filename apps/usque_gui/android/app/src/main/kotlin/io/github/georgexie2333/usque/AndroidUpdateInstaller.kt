@@ -388,9 +388,9 @@ internal class AndroidUpdateInstaller(
     private fun installPreferences() = context.getSharedPreferences(INSTALL_PREFERENCES, Context.MODE_PRIVATE)
 
     companion object {
-        internal const val UPDATE_DIRECTORY = "usque-updates"
+        internal const val UPDATE_DIRECTORY = "mono-updates"
         internal const val INSTALL_PREFERENCES = "usque_update_install_v1"
-        internal const val ACTION_INSTALL_STATUS = "io.github.georgexie2333.usque.UPDATE_INSTALL_STATUS"
+        internal const val ACTION_INSTALL_STATUS = "com.roi.mono.UPDATE_INSTALL_STATUS"
         internal const val EXTRA_SESSION_ID = "session_id"
         internal const val TERMINAL_PENDING = "terminal_pending"
         internal const val TERMINAL_SUCCESS = "terminal_success"
@@ -405,7 +405,7 @@ internal class AndroidUpdateInstaller(
         internal fun sessionKey(sessionId: Int): String = "session_$sessionId"
 
         internal fun isManaged(file: File): Boolean =
-            file.name.startsWith("usque-v") &&
+            file.name.startsWith("mono-v") &&
                 (file.name.endsWith(".apk") || file.name.endsWith(".apk.part"))
 
         internal fun variantForAbi(abi: String): String? {

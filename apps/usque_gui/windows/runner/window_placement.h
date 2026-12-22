@@ -8,7 +8,7 @@
 namespace usque {
 
 inline constexpr wchar_t kUsqueSettingsKey[] =
-    L"Software\\io.github.georgexie2333\\Usque";
+    L"Software\\com.roi\\Mono";
 
 // Last restored (not maximized) window rectangle, in physical pixels at |dpi|.
 struct WindowPlacement {

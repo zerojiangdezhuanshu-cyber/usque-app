@@ -24,7 +24,7 @@ class MethodChannelTvInputPlatform extends TvInputPlatform {
   }
 
   static const _channel = MethodChannel(
-    'io.github.georgexie2333.usque/tv_input',
+    'com.roi.mono/tv_input',
   );
 
   @override
