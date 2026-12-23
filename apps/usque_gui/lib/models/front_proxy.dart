@@ -1218,6 +1218,290 @@ DnsPreset dnsPresetById(String? id) => dnsPresets.firstWhere(
 );
 
 // ---------------------------------------------------------------------------
+// 保障 Buff：可叠加手段 + 冲突互斥（用户自己选）
+// ---------------------------------------------------------------------------
+
+/// 全部保障开关。默认值 =「全方面综合」预设（均衡抗封锁/速度/稳定/防护）。
+/// 冲突项用单选字段表达（congestion/mtu/keepalive/reconnect/fragment/
+/// utls/ipv6Mode/coreChoice 等），天然互斥；跨项冲突（mux×Vision/XHTTP、
+/// fragment×sing-box、ECH 无配置等）由 [buffConflicts] 提示，配置生成
+/// 时自动跳过不兼容项，不生成假配置。
+class BuffSettings {
+  const BuffSettings({
+    this.preset = 'allround',
+    this.coreChoice = 'auto', // auto / singBox / xray
+    this.tcpNoDelay = true,
+    this.tcpFastOpen = true,
+    this.tcpMultiPath = false,
+    this.congestion = 'bbr', // '' / bbr / cubic / reno
+    this.mtu = 1400, // 0=自动
+    this.keepalive = 'normal', // off / normal / aggressive
+    this.reconnect = 'normal', // off / normal / aggressive
+    this.happyEyeballs = true,
+    this.dnsRace = true,
+    this.tlsFragment = 'light', // off / light / strong（Xray 专属）
+    this.noisePadding = true,
+    this.utls = 'chrome', // ''=跟随节点
+    this.ech = true,
+    this.spiderX = true,
+    this.wsEarlyData = true,
+    this.grpcMultiMode = true,
+    this.hy2BrutalMbps = 0, // 0=跟随节点，>0 强制上下行带宽启用 Brutal
+    this.hy2HopSec = 30, // 0=不跳
+    this.tuicCongestion = 'bbr', // node / bbr / cubic / new_reno
+    this.tuicZeroRtt = true,
+    this.wgKeepalive = 25,
+    this.wgMtu = 1408,
+    this.ovpnBufKb = 1024,
+    this.ovpnReplay = true,
+    this.ovpnExplicitExit = true,
+    this.ovpnPersist = true,
+    this.ovpnReneg = 0, // 0=不断 / 3600 / -1=默认
+    this.ovpnAuthRetry = true,
+    this.ovpnServerPoll = 10, // 0=不写
+    this.dnsLeakProtect = true,
+    this.killSwitch = true,
+    this.ipv6Mode = 'prefer4', // prefer4 / allow6 / block6
+    this.sniff = true,
+    this.mux = false,
+    this.muxProtocol = 'h2mux', // sing-box: smux/yamux/h2mux
+  });
+
+  final String preset;
+  final String coreChoice;
+  final bool tcpNoDelay;
+  final bool tcpFastOpen;
+  final bool tcpMultiPath;
+  final String congestion;
+  final int mtu;
+  final String keepalive;
+  final String reconnect;
+  final bool happyEyeballs;
+  final bool dnsRace;
+  final String tlsFragment;
+  final bool noisePadding;
+  final String utls;
+  final bool ech;
+  final bool spiderX;
+  final bool wsEarlyData;
+  final bool grpcMultiMode;
+  final int hy2BrutalMbps;
+  final int hy2HopSec;
+  final String tuicCongestion;
+  final bool tuicZeroRtt;
+  final int wgKeepalive;
+  final int wgMtu;
+  final int ovpnBufKb;
+  final bool ovpnReplay;
+  final bool ovpnExplicitExit;
+  final bool ovpnPersist;
+  final int ovpnReneg;
+  final bool ovpnAuthRetry;
+  final int ovpnServerPoll;
+  final bool dnsLeakProtect;
+  final bool killSwitch;
+  final String ipv6Mode;
+  final bool sniff;
+  final bool mux;
+  final String muxProtocol;
+
+  BuffSettings copyWith({
+    String? preset, String? coreChoice, bool? tcpNoDelay, bool? tcpFastOpen,
+    bool? tcpMultiPath, String? congestion, int? mtu, String? keepalive,
+    String? reconnect, bool? happyEyeballs, bool? dnsRace,
+    String? tlsFragment, bool? noisePadding, String? utls, bool? ech,
+    bool? spiderX, bool? wsEarlyData, bool? grpcMultiMode,
+    int? hy2BrutalMbps, int? hy2HopSec, String? tuicCongestion,
+    bool? tuicZeroRtt, int? wgKeepalive, int? wgMtu, int? ovpnBufKb,
+    bool? ovpnReplay, bool? ovpnExplicitExit, bool? ovpnPersist,
+    int? ovpnReneg, bool? ovpnAuthRetry, int? ovpnServerPoll,
+    bool? dnsLeakProtect, bool? killSwitch, String? ipv6Mode, bool? sniff,
+    bool? mux, String? muxProtocol,
+  }) => BuffSettings(
+    preset: preset ?? this.preset,
+    coreChoice: coreChoice ?? this.coreChoice,
+    tcpNoDelay: tcpNoDelay ?? this.tcpNoDelay,
+    tcpFastOpen: tcpFastOpen ?? this.tcpFastOpen,
+    tcpMultiPath: tcpMultiPath ?? this.tcpMultiPath,
+    congestion: congestion ?? this.congestion,
+    mtu: mtu ?? this.mtu,
+    keepalive: keepalive ?? this.keepalive,
+    reconnect: reconnect ?? this.reconnect,
+    happyEyeballs: happyEyeballs ?? this.happyEyeballs,
+    dnsRace: dnsRace ?? this.dnsRace,
+    tlsFragment: tlsFragment ?? this.tlsFragment,
+    noisePadding: noisePadding ?? this.noisePadding,
+    utls: utls ?? this.utls,
+    ech: ech ?? this.ech,
+    spiderX: spiderX ?? this.spiderX,
+    wsEarlyData: wsEarlyData ?? this.wsEarlyData,
+    grpcMultiMode: grpcMultiMode ?? this.grpcMultiMode,
+    hy2BrutalMbps: hy2BrutalMbps ?? this.hy2BrutalMbps,
+    hy2HopSec: hy2HopSec ?? this.hy2HopSec,
+    tuicCongestion: tuicCongestion ?? this.tuicCongestion,
+    tuicZeroRtt: tuicZeroRtt ?? this.tuicZeroRtt,
+    wgKeepalive: wgKeepalive ?? this.wgKeepalive,
+    wgMtu: wgMtu ?? this.wgMtu,
+    ovpnBufKb: ovpnBufKb ?? this.ovpnBufKb,
+    ovpnReplay: ovpnReplay ?? this.ovpnReplay,
+    ovpnExplicitExit: ovpnExplicitExit ?? this.ovpnExplicitExit,
+    ovpnPersist: ovpnPersist ?? this.ovpnPersist,
+    ovpnReneg: ovpnReneg ?? this.ovpnReneg,
+    ovpnAuthRetry: ovpnAuthRetry ?? this.ovpnAuthRetry,
+    ovpnServerPoll: ovpnServerPoll ?? this.ovpnServerPoll,
+    dnsLeakProtect: dnsLeakProtect ?? this.dnsLeakProtect,
+    killSwitch: killSwitch ?? this.killSwitch,
+    ipv6Mode: ipv6Mode ?? this.ipv6Mode,
+    sniff: sniff ?? this.sniff,
+    mux: mux ?? this.mux,
+    muxProtocol: muxProtocol ?? this.muxProtocol,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'preset': preset, 'coreChoice': coreChoice, 'tcpNoDelay': tcpNoDelay,
+    'tcpFastOpen': tcpFastOpen, 'tcpMultiPath': tcpMultiPath,
+    'congestion': congestion, 'mtu': mtu, 'keepalive': keepalive,
+    'reconnect': reconnect, 'happyEyeballs': happyEyeballs,
+    'dnsRace': dnsRace, 'tlsFragment': tlsFragment,
+    'noisePadding': noisePadding, 'utls': utls, 'ech': ech,
+    'spiderX': spiderX, 'wsEarlyData': wsEarlyData,
+    'grpcMultiMode': grpcMultiMode, 'hy2BrutalMbps': hy2BrutalMbps,
+    'hy2HopSec': hy2HopSec, 'tuicCongestion': tuicCongestion,
+    'tuicZeroRtt': tuicZeroRtt, 'wgKeepalive': wgKeepalive, 'wgMtu': wgMtu,
+    'ovpnBufKb': ovpnBufKb, 'ovpnReplay': ovpnReplay,
+    'ovpnExplicitExit': ovpnExplicitExit, 'ovpnPersist': ovpnPersist,
+    'ovpnReneg': ovpnReneg, 'ovpnAuthRetry': ovpnAuthRetry,
+    'ovpnServerPoll': ovpnServerPoll, 'dnsLeakProtect': dnsLeakProtect,
+    'killSwitch': killSwitch, 'ipv6Mode': ipv6Mode, 'sniff': sniff,
+    'mux': mux, 'muxProtocol': muxProtocol,
+  };
+
+  static BuffSettings fromJson(Object? raw) {
+    if (raw is! Map) return const BuffSettings();
+    const d = BuffSettings();
+    bool b(String k, bool v) => raw[k] is bool ? raw[k] as bool : v;
+    String s(String k, String v) => raw[k] is String ? raw[k] as String : v;
+    int i(String k, int v) => raw[k] is num ? (raw[k] as num).toInt() : v;
+    return BuffSettings(
+      preset: s('preset', d.preset), coreChoice: s('coreChoice', d.coreChoice),
+      tcpNoDelay: b('tcpNoDelay', d.tcpNoDelay),
+      tcpFastOpen: b('tcpFastOpen', d.tcpFastOpen),
+      tcpMultiPath: b('tcpMultiPath', d.tcpMultiPath),
+      congestion: s('congestion', d.congestion), mtu: i('mtu', d.mtu),
+      keepalive: s('keepalive', d.keepalive),
+      reconnect: s('reconnect', d.reconnect),
+      happyEyeballs: b('happyEyeballs', d.happyEyeballs),
+      dnsRace: b('dnsRace', d.dnsRace),
+      tlsFragment: s('tlsFragment', d.tlsFragment),
+      noisePadding: b('noisePadding', d.noisePadding), utls: s('utls', d.utls),
+      ech: b('ech', d.ech), spiderX: b('spiderX', d.spiderX),
+      wsEarlyData: b('wsEarlyData', d.wsEarlyData),
+      grpcMultiMode: b('grpcMultiMode', d.grpcMultiMode),
+      hy2BrutalMbps: i('hy2BrutalMbps', d.hy2BrutalMbps),
+      hy2HopSec: i('hy2HopSec', d.hy2HopSec),
+      tuicCongestion: s('tuicCongestion', d.tuicCongestion),
+      tuicZeroRtt: b('tuicZeroRtt', d.tuicZeroRtt),
+      wgKeepalive: i('wgKeepalive', d.wgKeepalive), wgMtu: i('wgMtu', d.wgMtu),
+      ovpnBufKb: i('ovpnBufKb', d.ovpnBufKb),
+      ovpnReplay: b('ovpnReplay', d.ovpnReplay),
+      ovpnExplicitExit: b('ovpnExplicitExit', d.ovpnExplicitExit),
+      ovpnPersist: b('ovpnPersist', d.ovpnPersist),
+      ovpnReneg: i('ovpnReneg', d.ovpnReneg),
+      ovpnAuthRetry: b('ovpnAuthRetry', d.ovpnAuthRetry),
+      ovpnServerPoll: i('ovpnServerPoll', d.ovpnServerPoll),
+      dnsLeakProtect: b('dnsLeakProtect', d.dnsLeakProtect),
+      killSwitch: b('killSwitch', d.killSwitch),
+      ipv6Mode: s('ipv6Mode', d.ipv6Mode), sniff: b('sniff', d.sniff),
+      mux: b('mux', d.mux), muxProtocol: s('muxProtocol', d.muxProtocol),
+    );
+  }
+}
+
+/// 预设：冲突项在此一并取舍，选预设即整套生效，之后手动改任一项变「自定义」。
+BuffSettings buffPreset(String id) => switch (id) {
+  // 全方面综合：抗封锁（轻分片/填充/ECH/指纹）+ 速度（FastOpen/竞速/
+  // EarlyData/multiMode/0-RTT）+ 稳定（保活/重连/双DNS）+ 防护
+  // （防泄漏/KillSwitch/IPv6优先v4）均衡；mux 关（与 Vision 冲突且单连接
+  // 风险），Hy2 带宽跟随节点（乱填 Brutal 反伤），分片只轻档保速度。
+  'allround' => const BuffSettings(),
+  'stable' => const BuffSettings(
+    preset: 'stable', tlsFragment: 'off', wsEarlyData: false,
+    tuicZeroRtt: false, mtu: 1280, keepalive: 'aggressive',
+    reconnect: 'aggressive', ipv6Mode: 'block6', grpcMultiMode: false,
+  ),
+  'speed' => const BuffSettings(
+    preset: 'speed', tlsFragment: 'off', noisePadding: false, mux: true,
+    sniff: false, hy2BrutalMbps: 200, ovpnBufKb: 2048, tcpMultiPath: true,
+  ),
+  'antiblock' => const BuffSettings(
+    preset: 'antiblock', tlsFragment: 'strong', mtu: 1280,
+    keepalive: 'aggressive', ipv6Mode: 'block6', utls: 'chrome',
+  ),
+  'powersave' => const BuffSettings(
+    preset: 'powersave', tlsFragment: 'off', noisePadding: false,
+    wsEarlyData: false, tuicZeroRtt: false, happyEyeballs: false,
+    dnsRace: false, keepalive: 'off', reconnect: 'off', mux: true,
+    sniff: false, ovpnBufKb: 256, wgKeepalive: 60, grpcMultiMode: false,
+  ),
+  _ => const BuffSettings(),
+};
+
+const List<(String, String)> buffPresets = <(String, String)>[
+  ('allround', '全方面综合'), ('stable', '稳定优先'), ('speed', '速度优先'),
+  ('antiblock', '抗封锁优先'), ('powersave', '省电'), ('custom', '自定义'),
+];
+
+/// 当前节点+核心下不生效/冲突的已开项（如实提示，生成时自动跳过）。
+List<String> buffConflicts(FrontNode? node, CoreKind core, BuffSettings b) {
+  final out = <String>[];
+  if (node == null) return out;
+  final xray = core == CoreKind.xray;
+  if (b.tlsFragment != 'off' && !xray) {
+    out.add('TLS 分片只有 Xray 支持，当前 sing-box 不生效（切 Xray 或关分片）');
+  }
+  if (b.tlsFragment != 'off' && node.protocol.isUdpNative) {
+    out.add('TLS 分片对 ${node.protocol.label}（UDP）不适用');
+  }
+  if (b.mux && node.flow.isNotEmpty) {
+    out.add('Mux 与 Vision flow 冲突，已自动关 Mux（保 Vision）');
+  }
+  if (b.mux && node.transport == 'xhttp') {
+    out.add('XHTTP 自带多路复用，Mux 已自动跳过');
+  }
+  if (b.ech && (node.extra['ech'] ?? '').isEmpty) {
+    out.add('ECH：节点未提供 ech 配置，无可写内容（不造假）');
+  }
+  if (b.ech && !xray) out.add('ECH 仅 Xray 写入，sing-box 侧未接');
+  if (b.spiderX && !node.isReality) out.add('spiderX 只对 REALITY 节点生效');
+  if (b.wsEarlyData && node.transport != 'ws') {
+    out.add('WS EarlyData 只对 WebSocket 传输生效');
+  }
+  if (b.grpcMultiMode && node.transport != 'grpc') {
+    out.add('gRPC multiMode 只对 gRPC 传输生效');
+  }
+  if (b.grpcMultiMode && !xray) out.add('gRPC multiMode 只有 Xray 支持');
+  if (b.congestion.isNotEmpty && !xray &&
+      node.protocol != FrontProtocol.tuic) {
+    out.add('TCP 拥塞（${b.congestion}）sing-box 无此字段，仅 Xray/TUIC 生效');
+  }
+  if ((b.hy2BrutalMbps > 0 || b.hy2HopSec > 0) &&
+      node.protocol != FrontProtocol.hysteria2) {
+    out.add('Hy2 Brutal/端口跳跃只对 Hysteria2 节点生效');
+  }
+  if (node.protocol == FrontProtocol.hysteria2 && b.hy2HopSec > 0 &&
+      (node.extra['server_ports'] ?? node.extra['mport'] ?? '').isEmpty) {
+    out.add('Hy2 端口跳跃：节点未公开端口段，不猜端口');
+  }
+  return out;
+}
+
+/// Mux 是否真写入（冲突自动跳过）。
+bool buffMuxActive(FrontNode node, BuffSettings b) =>
+    b.mux && node.flow.isEmpty && node.transport != 'xhttp' &&
+    !node.protocol.isUdpNative;
+
+
+// ---------------------------------------------------------------------------
 // 前置核心配置生成（sing-box / Xray）
 // ---------------------------------------------------------------------------
 
@@ -1240,13 +1524,14 @@ Map<String, Object?> buildFrontCoreConfig(
     note: '',
   ),
   int listenPort = frontCoreListenPort,
+  BuffSettings buff = const BuffSettings(),
 }) {
   final dohUrl = dns.dohUrl.isNotEmpty
       ? dns.dohUrl
       : 'https://cloudflare-dns.com/dns-query';
   return switch (core) {
-    CoreKind.singBox => _singBoxConfig(node, dohUrl, listenPort),
-    CoreKind.xray => _xrayConfig(node, dohUrl, listenPort),
+    CoreKind.singBox => _singBoxConfig(node, dohUrl, listenPort, buff),
+    CoreKind.xray => _xrayConfig(node, dohUrl, listenPort, buff),
   };
 }
 
@@ -1255,25 +1540,31 @@ String frontCoreConfigJson(
   CoreKind core, {
   DnsPreset? dns,
   int listenPort = frontCoreListenPort,
+  BuffSettings buff = const BuffSettings(),
 }) => const JsonEncoder.withIndent('  ').convert(
   buildFrontCoreConfig(
     node,
     core,
     dns: dns ?? dnsPresets.first,
     listenPort: listenPort,
+    buff: buff,
   ),
 );
 
 /// 极简容错配置：核心秒退时剥掉可选字段重试，避免一个可选字段
 /// 不兼容就整条链路用不了。只剥调优/可选字段，不动节点凭据。
-String frontCoreConfigJsonMinimal(FrontNode node, CoreKind core, {DnsPreset? dns}) {
-  final config = buildFrontCoreConfig(node, core, dns: dns ?? dnsPresets.first);
+String frontCoreConfigJsonMinimal(FrontNode node, CoreKind core, {DnsPreset? dns, BuffSettings buff = const BuffSettings()}) {
+  final config = buildFrontCoreConfig(node, core, dns: dns ?? dnsPresets.first, buff: buff);
   const strip = <String>{
     'encryption', 'server_ports', 'hop_interval', 'up_mbps', 'down_mbps',
     'congestion_control', 'udp_relay_mode', 'zero_rtt_handshake', 'heartbeat',
     'idle_session_check_interval', 'idle_session_timeout', 'min_idle_session',
     'recv_window_conn', 'recv_window', 'cache_capacity', 'independent_cache',
-    'sniff', 'sniff_timeout',
+    'sniff', 'sniff_timeout', 'multiplex', 'mux', 'sockopt',
+    'tcp_fast_open', 'tcp_multi_path', 'echConfigList', 'spiderX',
+    'maxEarlyData', 'max_early_data', 'early_data_header_name',
+    'fragment', 'dialerProxy', 'happyEyeballs', 'tcpCongestion',
+    'tcpMptcp', 'tcpMaxSeg', 'padding_scheme',
   };
   Object? clean(Object? v) => switch (v) {
         Map<String, Object?> m => <String, Object?>{
@@ -1286,15 +1577,15 @@ String frontCoreConfigJsonMinimal(FrontNode node, CoreKind core, {DnsPreset? dns
   return const JsonEncoder.withIndent('  ').convert(clean(config));
 }
 
-Map<String, Object?> _singBoxTls(FrontNode node) => <String, Object?>{
+Map<String, Object?> _singBoxTls(FrontNode node, [BuffSettings buff = const BuffSettings()]) => <String, Object?>{
   'enabled': true,
   if (node.sni.isNotEmpty) 'server_name': node.sni,
   if (node.insecure) 'insecure': true,
   if (node.alpn.isNotEmpty) 'alpn': node.alpn,
-  if (node.fingerprint.isNotEmpty)
+  if ((buff.utls.isNotEmpty ? buff.utls : node.fingerprint).isNotEmpty)
     'utls': <String, Object?>{
       'enabled': true,
-      'fingerprint': node.fingerprint,
+      'fingerprint': buff.utls.isNotEmpty ? buff.utls : node.fingerprint,
     },
   if (node.isReality)
     'reality': <String, Object?>{
@@ -1304,10 +1595,10 @@ Map<String, Object?> _singBoxTls(FrontNode node) => <String, Object?>{
     },
 };
 
-Map<String, Object?>? _singBoxTransport(FrontNode node) {
+Map<String, Object?>? _singBoxTransport(FrontNode node, [BuffSettings buff = const BuffSettings()]) {
   final ed = int.tryParse(
     node.extra['max_early_data'] ?? node.extra['ed'] ?? '',
-  );
+  ) ?? (buff.wsEarlyData ? 2048 : null);
   return switch (node.transport) {
     'ws' => <String, Object?>{
       'type': 'ws',
@@ -1315,13 +1606,15 @@ Map<String, Object?>? _singBoxTransport(FrontNode node) {
       if (node.host.isNotEmpty) 'headers': <String, Object?>{'Host': node.host},
       if (ed != null && ed > 0) 'max_early_data': ed,
       if ((node.extra['early_data_header_name'] ?? '').isNotEmpty)
-        'early_data_header_name': node.extra['early_data_header_name'],
+        'early_data_header_name': node.extra['early_data_header_name']
+      else if (buff.wsEarlyData)
+        'early_data_header_name': 'Sec-WebSocket-Protocol',
     },
     'grpc' => <String, Object?>{
       'type': 'grpc',
       if (node.path.isNotEmpty) 'service_name': node.path,
-      'idle_timeout': node.extra['idle_timeout'] ?? '15s',
-      'ping_timeout': node.extra['ping_timeout'] ?? '15s',
+      'idle_timeout': node.extra['idle_timeout'] ?? (buff.keepalive == 'aggressive' ? '10s' : buff.keepalive == 'off' ? '60s' : '15s'),
+      'ping_timeout': node.extra['ping_timeout'] ?? (buff.keepalive == 'aggressive' ? '10s' : '15s'),
       'permit_without_stream': true,
     },
     'httpupgrade' => <String, Object?>{
@@ -1345,7 +1638,7 @@ Map<String, Object?>? _singBoxTransport(FrontNode node) {
 /// sing-box outbound 列表。shadowtls 需要一对 outbound
 /// （内层 SS detour 到 shadowtls）；wireguard 在 1.13+ 是 endpoint，
 /// 不走 outbound，由 [_singBoxConfig] 单独放进 endpoints。
-List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
+List<Map<String, Object?>> _singBoxOutbounds(FrontNode node, [BuffSettings buff = const BuffSettings()]) {
   final invalid = validateTransport(node, CoreKind.singBox);
   if (invalid != null) throw UnsupportedError(invalid);
   final base = <String, Object?>{
@@ -1353,7 +1646,7 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
     'server': node.server,
     'server_port': node.port,
   };
-  final transport = _singBoxTransport(node);
+  final transport = _singBoxTransport(node, buff);
   final outbound = switch (node.protocol) {
     FrontProtocol.shadowsocks => <String, Object?>{
       'type': 'shadowsocks',
@@ -1368,7 +1661,7 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       'uuid': node.credential,
       'security': node.method.isEmpty ? 'auto' : node.method,
       'alter_id': node.alterId,
-      if (node.tls) 'tls': _singBoxTls(node),
+      if (node.tls) 'tls': _singBoxTls(node, buff),
       if (transport != null) 'transport': transport,
     },
     FrontProtocol.vless => <String, Object?>{
@@ -1377,14 +1670,14 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       'uuid': node.credential,
       if (node.flow.isNotEmpty) 'flow': node.flow,
       if (node.method.isNotEmpty && node.method != 'none') 'encryption': node.method,
-      if (node.tls || node.isReality) 'tls': _singBoxTls(node),
+      if (node.tls || node.isReality) 'tls': _singBoxTls(node, buff),
       if (transport != null) 'transport': transport,
     },
     FrontProtocol.trojan => <String, Object?>{
       'type': 'trojan',
       ...base,
       'password': node.credential,
-      'tls': _singBoxTls(node),
+      'tls': _singBoxTls(node, buff),
       if (transport != null) 'transport': transport,
     },
     FrontProtocol.hysteria2 => <String, Object?>{
@@ -1392,16 +1685,16 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       ...base,
       'password': node.credential,
       if ((node.extra['server_ports'] ?? node.extra['mport'] ?? '').isNotEmpty) 'server_ports': (node.extra['server_ports'] ?? node.extra['mport']!).split(',').map((e)=>e.trim()).where((e)=>e.isNotEmpty).toList(),
-      if ((node.extra['server_ports'] ?? node.extra['mport'] ?? '').isNotEmpty) 'hop_interval': (node.extra['hop_interval'] ?? '').isNotEmpty ? node.extra['hop_interval'] : '30s',
-      if (int.tryParse(node.extra['up_mbps'] ?? '') != null) 'up_mbps': int.parse(node.extra['up_mbps']!),
-      if (int.tryParse(node.extra['down_mbps'] ?? '') != null) 'down_mbps': int.parse(node.extra['down_mbps']!),
+      if ((node.extra['server_ports'] ?? node.extra['mport'] ?? '').isNotEmpty && buff.hy2HopSec > 0) 'hop_interval': '${buff.hy2HopSec}s',
+      if (buff.hy2BrutalMbps > 0 || int.tryParse(node.extra['up_mbps'] ?? '') != null) 'up_mbps': buff.hy2BrutalMbps > 0 ? buff.hy2BrutalMbps : int.parse(node.extra['up_mbps']!),
+      if (buff.hy2BrutalMbps > 0 || int.tryParse(node.extra['down_mbps'] ?? '') != null) 'down_mbps': buff.hy2BrutalMbps > 0 ? buff.hy2BrutalMbps : int.parse(node.extra['down_mbps']!),
       if (node.obfs.isNotEmpty)
         'obfs': <String, Object?>{
           'type': node.obfs,
           'password': node.obfsPassword,
         },
       'tls': <String, Object?>{
-        ..._singBoxTls(node),
+        ..._singBoxTls(node, buff),
         if (node.alpn.isEmpty) 'alpn': <String>['h3'],
       },
     },
@@ -1415,7 +1708,7 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       'recv_window_conn': 8388608,
       'recv_window': 20971520,
       'tls': <String, Object?>{
-        ..._singBoxTls(node),
+        ..._singBoxTls(node, buff),
         if (node.alpn.isEmpty) 'alpn': <String>['hysteria'],
       },
     },
@@ -1424,19 +1717,20 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       ...base,
       'uuid': node.credential,
       'password': node.username,
-      'congestion_control':
-          const <String>{'cubic', 'new_reno', 'bbr'}
+      'congestion_control': buff.tuicCongestion != 'node'
+          ? buff.tuicCongestion
+          : (const <String>{'cubic', 'new_reno', 'bbr'}
                   .contains(node.extra['congestion_control'])
               ? node.extra['congestion_control']
-              : 'bbr',
+              : 'bbr'),
       'udp_relay_mode':
           const <String>{'native', 'quic'}.contains(node.extra['udp_relay_mode'])
               ? node.extra['udp_relay_mode']
               : 'native',
-      'zero_rtt_handshake': node.extra['zero_rtt'] != 'false',
-      'heartbeat': node.extra['heartbeat'] ?? '10s',
+      'zero_rtt_handshake': buff.tuicZeroRtt && node.extra['zero_rtt'] != 'false',
+      'heartbeat': node.extra['heartbeat'] ?? (buff.keepalive == 'aggressive' ? '5s' : buff.keepalive == 'off' ? '30s' : '10s'),
       'tls': <String, Object?>{
-        ..._singBoxTls(node),
+        ..._singBoxTls(node, buff),
         if (node.alpn.isEmpty) 'alpn': <String>['h3'],
       },
     },
@@ -1444,12 +1738,14 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       'type': 'anytls',
       ...base,
       'password': node.credential,
-      'idle_session_check_interval': '30s',
+      'idle_session_check_interval': buff.keepalive == 'aggressive' ? '15s' : '30s',
       'idle_session_timeout': '5m',
-      'min_idle_session': 2,
+      'min_idle_session': buff.keepalive == 'off' ? 0 : 2,
       if ((node.extra['padding_scheme'] ?? '').isNotEmpty)
-        'padding_scheme': node.extra['padding_scheme']!.split('\n'),
-      'tls': _singBoxTls(node),
+        'padding_scheme': node.extra['padding_scheme']!.split('\n')
+      else if (buff.noisePadding)
+        'padding_scheme': <String>['stop=8', '0=30-30', '1=100-400', '2=400-500,c,500-1000,c,500-1000,c,500-1000,c,500-1000', '3=9-9,500-1000', '4=500-1000', '5=500-1000', '6=500-1000', '7=500-1000'],
+      'tls': _singBoxTls(node, buff),
     },
     FrontProtocol.shadowtls => <String, Object?>{
       // 内层 Shadowsocks，经 detour 走下面的 shadowtls outbound。
@@ -1473,7 +1769,7 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       if (node.extra['quic'] == 'true') 'quic': true,
       if (node.extra['quic'] == 'true' &&
           const <String>{'bbr', 'bbr2', 'cubic', 'reno'}
-              .contains(node.extra['quic_congestion_control'] ?? node.extra['quic-congestion-control']))
+              .contains(node.extra['quic_congestion_control'] ?? node.extra['quic-congestion-control'] ?? (buff.congestion == 'reno' ? 'reno' : buff.congestion)))
         'quic_congestion_control':
             node.extra['quic_congestion_control'] ?? node.extra['quic-congestion-control'],
       // naive 的 tls 只支持 server_name / certificate / ech，
@@ -1503,9 +1799,30 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       ...base,
       if (node.username.isNotEmpty) 'username': node.username,
       if (node.credential.isNotEmpty) 'password': node.credential,
-      if (node.tls) 'tls': _singBoxTls(node),
+      if (node.tls) 'tls': _singBoxTls(node, buff),
     },
   };
+  // Buff 拨号层：FastOpen/多路径/双栈竞速回退（sing-box dial 字段）。
+  if (!node.protocol.isUdpNative) {
+    if (buff.tcpFastOpen) outbound['tcp_fast_open'] = true;
+    if (buff.tcpMultiPath) outbound['tcp_multi_path'] = true;
+    if (buff.happyEyeballs) outbound['fallback_delay'] = '300ms';
+    if (buff.ipv6Mode == 'block6') outbound['domain_strategy'] = 'ipv4_only';
+    if (buff.ipv6Mode == 'allow6') outbound['domain_strategy'] = 'prefer_ipv6';
+  }
+  if (buffMuxActive(node, buff) &&
+      (node.protocol == FrontProtocol.vmess ||
+          node.protocol == FrontProtocol.vless ||
+          node.protocol == FrontProtocol.trojan ||
+          node.protocol == FrontProtocol.shadowsocks)) {
+    outbound['multiplex'] = <String, Object?>{
+      'enabled': true,
+      'protocol': buff.muxProtocol,
+      'max_connections': 4,
+      'min_streams': 4,
+      'padding': buff.noisePadding,
+    };
+  }
   if (node.protocol == FrontProtocol.shadowtls) {
     return <Map<String, Object?>>[
       outbound,
@@ -1535,7 +1852,7 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
 }
 
 /// sing-box 1.13+ 的 WireGuard 是 endpoint（旧 outbound 形式已移除）。
-Map<String, Object?> _singBoxWireGuardEndpoint(FrontNode node) {
+Map<String, Object?> _singBoxWireGuardEndpoint(FrontNode node, [BuffSettings buff = const BuffSettings()]) {
   final reserved = <int>[
     for (final part in (node.extra['reserved'] ?? '').split(','))
       if (int.tryParse(part.trim()) != null) int.parse(part.trim()),
@@ -1547,7 +1864,7 @@ Map<String, Object?> _singBoxWireGuardEndpoint(FrontNode node) {
   return <String, Object?>{
     'type': 'wireguard',
     'tag': 'proxy',
-    'mtu': int.tryParse(node.extra['mtu'] ?? '') ?? 1408,
+    'mtu': buff.wgMtu > 0 ? buff.wgMtu : (int.tryParse(node.extra['mtu'] ?? '') ?? 1408),
     'address': <String>[
       for (final part in (node.extra['address'] ?? '').split(','))
         if (part.trim().isNotEmpty) part.trim(),
@@ -1564,8 +1881,7 @@ Map<String, Object?> _singBoxWireGuardEndpoint(FrontNode node) {
             ? <String>['0.0.0.0/0', '::/0']
             : allowedIps,
         if (reserved.length == 3) 'reserved': reserved,
-        'persistent_keepalive_interval':
-            int.tryParse(node.extra['keepalive'] ?? '') ?? 25,
+        'persistent_keepalive_interval': buff.wgKeepalive,
       },
     ],
   };
@@ -1574,8 +1890,9 @@ Map<String, Object?> _singBoxWireGuardEndpoint(FrontNode node) {
 Map<String, Object?> _singBoxConfig(
   FrontNode node,
   String dohUrl,
-  int listenPort,
-) {
+  int listenPort, [
+  BuffSettings buff = const BuffSettings(),
+]) {
   final isWireGuard = node.protocol == FrontProtocol.wireguard;
   // sing-box 1.14 已移除旧 DNS address 格式、入站 sniff 字段与
   // independent_cache，写旧格式核心直接退出码 1。必须用新格式：
@@ -1593,13 +1910,29 @@ Map<String, Object?> _singBoxConfig(
               : 'cloudflare-dns.com',
           if (doh != null && doh.path.isNotEmpty) 'path': doh.path,
           // 经前置节点解析：防本地明文泄漏，解析视角与出口一致。
-          'detour': 'proxy',
+          if (buff.dnsLeakProtect) 'detour': 'proxy',
           'domain_resolver': 'local',
         },
+        // 双 DNS 备用：主 DoH 挂时有第二家（经同一前置，不泄漏）。
+        if (buff.dnsRace)
+          <String, Object?>{
+            'type': 'https',
+            'tag': 'doh2',
+            'server': (doh?.host ?? '') == 'dns.google'
+                ? 'cloudflare-dns.com'
+                : 'dns.google',
+            'path': '/dns-query',
+            if (buff.dnsLeakProtect) 'detour': 'proxy',
+            'domain_resolver': 'local',
+          },
         <String, Object?>{'type': 'local', 'tag': 'local'},
       ],
       'final': 'doh',
-      'strategy': 'prefer_ipv4',
+      'strategy': switch (buff.ipv6Mode) {
+        'block6' => 'ipv4_only',
+        'allow6' => 'prefer_ipv6',
+        _ => 'prefer_ipv4',
+      },
     },
     'inbounds': <Object?>[
       <String, Object?>{
@@ -1610,14 +1943,17 @@ Map<String, Object?> _singBoxConfig(
       },
     ],
     if (isWireGuard)
-      'endpoints': <Object?>[_singBoxWireGuardEndpoint(node)],
+      'endpoints': <Object?>[_singBoxWireGuardEndpoint(node, buff)],
     'outbounds': <Object?>[
-      if (!isWireGuard) ..._singBoxOutbounds(node),
+      if (!isWireGuard) ..._singBoxOutbounds(node, buff),
       <String, Object?>{'type': 'direct', 'tag': 'direct'},
     ],
     'route': <String, Object?>{
       'rules': <Object?>[
-        <String, Object?>{'action': 'sniff', 'timeout': '300ms'},
+        if (buff.sniff)
+          <String, Object?>{'action': 'sniff', 'timeout': '300ms'},
+        if (buff.ipv6Mode == 'block6')
+          <String, Object?>{'ip_version': 6, 'action': 'reject'},
       ],
       'final': 'proxy',
       'auto_detect_interface': true,
@@ -1626,7 +1962,7 @@ Map<String, Object?> _singBoxConfig(
   };
 }
 
-Map<String, Object?> _xrayStreamSettings(FrontNode node) {
+Map<String, Object?> _xrayStreamSettings(FrontNode node, [BuffSettings buff = const BuffSettings()]) {
   final invalid = validateTransport(node, CoreKind.xray);
   if (invalid != null) throw UnsupportedError(invalid);
   final security = node.isReality
@@ -1640,7 +1976,9 @@ Map<String, Object?> _xrayStreamSettings(FrontNode node) {
       if (base is Map)
         for (final e in base.entries) '${e.key}': e.value,
       if ((node.extra['x-padding-bytes'] ?? node.extra['xPaddingBytes'] ?? '').isNotEmpty)
-        'xPaddingBytes': node.extra['x-padding-bytes'] ?? node.extra['xPaddingBytes'],
+        'xPaddingBytes': node.extra['x-padding-bytes'] ?? node.extra['xPaddingBytes']
+      else if (buff.noisePadding)
+        'xPaddingBytes': '100-1000',
       if ((node.extra['sc-max-each-post-bytes'] ?? '').isNotEmpty)
         'scMaxEachPostBytes': int.tryParse(node.extra['sc-max-each-post-bytes']!) ?? node.extra['sc-max-each-post-bytes'],
       if ((node.extra['sc-min-posts-interval-ms'] ?? '').isNotEmpty)
@@ -1650,7 +1988,8 @@ Map<String, Object?> _xrayStreamSettings(FrontNode node) {
     };
     if (xhttpExtra.isEmpty) xhttpExtra = null;
   }
-  final ed = int.tryParse(node.extra['max_early_data'] ?? node.extra['ed'] ?? '');
+  final ed = int.tryParse(node.extra['max_early_data'] ?? node.extra['ed'] ?? '') ?? (buff.wsEarlyData ? 2048 : null);
+  final fp = buff.utls.isNotEmpty ? buff.utls : node.fingerprint;
   return <String, Object?>{
     'network': switch (node.transport) {
       'ws' => 'ws',
@@ -1668,17 +2007,17 @@ Map<String, Object?> _xrayStreamSettings(FrontNode node) {
         if (node.sni.isNotEmpty) 'serverName': node.sni,
         if (node.insecure) 'allowInsecure': true,
         if (node.alpn.isNotEmpty) 'alpn': node.alpn,
-        if (node.fingerprint.isNotEmpty) 'fingerprint': node.fingerprint,
-        if ((node.extra['ech'] ?? '').isNotEmpty)
+        if (fp.isNotEmpty) 'fingerprint': fp,
+        if (buff.ech && (node.extra['ech'] ?? '').isNotEmpty)
           'echConfigList': node.extra['ech'],
       },
     if (security == 'reality')
       'realitySettings': <String, Object?>{
         if (node.sni.isNotEmpty) 'serverName': node.sni,
-        'fingerprint': node.fingerprint.isEmpty ? 'chrome' : node.fingerprint,
+        'fingerprint': fp.isEmpty ? 'chrome' : fp,
         'publicKey': node.publicKey,
         'shortId': node.shortId,
-        if ((node.extra['spx'] ?? '').isNotEmpty) 'spiderX': node.extra['spx'],
+        if (buff.spiderX) 'spiderX': (node.extra['spx'] ?? '').isNotEmpty ? node.extra['spx'] : '/',
       },
     if (node.transport == 'tcp' && node.extra['headerType'] == 'http')
       'tcpSettings': <String, Object?>{
@@ -1701,15 +2040,17 @@ Map<String, Object?> _xrayStreamSettings(FrontNode node) {
           'headers': <String, Object?>{'Host': node.host},
         if (ed != null && ed > 0) 'maxEarlyData': ed,
         if ((node.extra['early_data_header_name'] ?? '').isNotEmpty)
-          'earlyDataHeaderName': node.extra['early_data_header_name'],
+          'earlyDataHeaderName': node.extra['early_data_header_name']
+        else if (buff.wsEarlyData)
+          'earlyDataHeaderName': 'Sec-WebSocket-Protocol',
       },
     if (node.transport == 'grpc')
       'grpcSettings': <String, Object?>{
         if (node.path.isNotEmpty) 'serviceName': node.path,
         if ((node.extra['authority'] ?? '').isNotEmpty)
           'authority': node.extra['authority'],
-        'multiMode': node.extra['mode'] == 'multi',
-        'idle_timeout': int.tryParse(node.extra['idle_timeout'] ?? '') ?? 60,
+        'multiMode': buff.grpcMultiMode || node.extra['mode'] == 'multi',
+        'idle_timeout': int.tryParse(node.extra['idle_timeout'] ?? '') ?? (buff.keepalive == 'aggressive' ? 30 : buff.keepalive == 'off' ? 120 : 60),
         'health_check_timeout': 20,
         'permit_without_stream': true,
         'initial_windows_size': 1048576,
@@ -1735,7 +2076,7 @@ Map<String, Object?> _xrayStreamSettings(FrontNode node) {
       },
     if (node.transport == 'kcp')
       'kcpSettings': <String, Object?>{
-        'mtu': int.tryParse(node.extra['mtu'] ?? '') ?? 1350,
+        'mtu': int.tryParse(node.extra['mtu'] ?? '') ?? (buff.mtu > 0 ? buff.mtu - 50 : 1350),
         'tti': int.tryParse(node.extra['tti'] ?? '') ?? 50,
         'uplinkCapacity': int.tryParse(node.extra['uplinkCapacity'] ?? '') ?? 12,
         'downlinkCapacity': int.tryParse(node.extra['downlinkCapacity'] ?? '') ?? 100,
@@ -1755,6 +2096,26 @@ Map<String, Object?> _xrayStreamSettings(FrontNode node) {
           'type': node.extra['headerType'] ?? 'none',
         },
       },
+    // Buff sockopt：NoDelay/FastOpen/多路径/拥塞/MSS/保活/双栈竞速/分片链。
+    'sockopt': <String, Object?>{
+      if (buff.tcpFastOpen) 'tcpFastOpen': true,
+      if (buff.tcpMultiPath) 'tcpMptcp': true,
+      if (buff.congestion.isNotEmpty) 'tcpCongestion': buff.congestion,
+      if (buff.mtu > 0) 'tcpMaxSeg': buff.mtu - 40,
+      if (buff.keepalive != 'off') ...<String, Object?>{
+        'tcpKeepAliveInterval': buff.keepalive == 'aggressive' ? 15 : 30,
+        'tcpKeepAliveIdle': buff.keepalive == 'aggressive' ? 60 : 300,
+      },
+      if (buff.happyEyeballs)
+        'happyEyeballs': <String, Object?>{
+          'prioritizeIPv6': buff.ipv6Mode == 'allow6',
+          'tryDelayMs': 250,
+          'maxConcurrentTry': 4,
+        },
+      if (buff.ipv6Mode == 'block6') 'domainStrategy': 'UseIPv4',
+      if (buff.tlsFragment != 'off' && !node.protocol.isUdpNative)
+        'dialerProxy': 'fragment',
+    },
   };
 }
 
@@ -1769,7 +2130,7 @@ Object? _xhttpExtra(String? raw) {
   }
 }
 
-Map<String, Object?> _xrayOutbound(FrontNode node) {
+Map<String, Object?> _xrayOutbound(FrontNode node, [BuffSettings buff = const BuffSettings()]) {
   if (node.protocol.singBoxOnly) {
     // routeCore 已保证不会走到这里；真走到就明确报错，不生成假配置。
     throw UnsupportedError(
@@ -1780,7 +2141,7 @@ Map<String, Object?> _xrayOutbound(FrontNode node) {
     'address': node.server,
     'port': node.port,
   };
-  return switch (node.protocol) {
+  final outbound = switch (node.protocol) {
     FrontProtocol.shadowsocks => <String, Object?>{
       'tag': 'proxy',
       'protocol': 'shadowsocks',
@@ -1811,7 +2172,7 @@ Map<String, Object?> _xrayOutbound(FrontNode node) {
           },
         ],
       },
-      'streamSettings': _xrayStreamSettings(node),
+      'streamSettings': _xrayStreamSettings(node, buff),
     },
     FrontProtocol.vless => <String, Object?>{
       'tag': 'proxy',
@@ -1831,7 +2192,7 @@ Map<String, Object?> _xrayOutbound(FrontNode node) {
           },
         ],
       },
-      'streamSettings': _xrayStreamSettings(node),
+      'streamSettings': _xrayStreamSettings(node, buff),
     },
     FrontProtocol.trojan => <String, Object?>{
       'tag': 'proxy',
@@ -1841,7 +2202,7 @@ Map<String, Object?> _xrayOutbound(FrontNode node) {
           <String, Object?>{...server, 'password': node.credential},
         ],
       },
-      'streamSettings': _xrayStreamSettings(node),
+      'streamSettings': _xrayStreamSettings(node, buff),
     },
     FrontProtocol.socks5 || FrontProtocol.http => <String, Object?>{
       'tag': 'proxy',
@@ -1860,7 +2221,7 @@ Map<String, Object?> _xrayOutbound(FrontNode node) {
           },
         ],
       },
-      if (node.tls) 'streamSettings': _xrayStreamSettings(node),
+      if (node.tls) 'streamSettings': _xrayStreamSettings(node, buff),
     },
     FrontProtocol.wireguard => <String, Object?>{
       'tag': 'proxy',
@@ -1884,12 +2245,10 @@ Map<String, Object?> _xrayOutbound(FrontNode node) {
                   in (node.extra['allowed_ips'] ?? '0.0.0.0/0,::/0').split(','))
                 if (part.trim().isNotEmpty) part.trim(),
             ],
-            if (int.tryParse(node.extra['keepalive'] ?? '') != null)
-              'keepAlive': int.parse(node.extra['keepalive']!),
+            'keepAlive': buff.wgKeepalive,
           },
         ],
-        if (int.tryParse(node.extra['mtu'] ?? '') != null)
-          'mtu': int.parse(node.extra['mtu']!),
+        'mtu': buff.wgMtu > 0 ? buff.wgMtu : (int.tryParse(node.extra['mtu'] ?? '') ?? 1408),
         if ((node.extra['reserved'] ?? '').isNotEmpty)
           'reserved': <int>[
             for (final part in node.extra['reserved']!.split(','))
@@ -1907,19 +2266,40 @@ Map<String, Object?> _xrayOutbound(FrontNode node) {
       '${node.protocol.label} 只有 sing-box 支持',
     ),
   };
+  if (buffMuxActive(node, buff)) {
+    outbound['mux'] = <String, Object?>{
+      'enabled': true,
+      'concurrency': 8,
+      'xudpConcurrency': 16,
+      'xudpProxyUDP443': 'reject',
+    };
+  }
+  return outbound;
 }
 
 Map<String, Object?> _xrayConfig(
   FrontNode node,
   String dohUrl,
-  int listenPort,
-) => <String, Object?>{
+  int listenPort, [
+  BuffSettings buff = const BuffSettings(),
+]) => <String, Object?>{
   'log': <String, Object?>{'loglevel': 'warning'},
   'dns': <String, Object?>{
     'servers': <Object?>[
       <String, Object?>{'address': dohUrl, 'skipFallback': false},
+      // 双 DNS 并行竞速/备用（第二家 DoH）。
+      if (buff.dnsRace)
+        <String, Object?>{
+          'address': dohUrl.contains('dns.google')
+              ? 'https://cloudflare-dns.com/dns-query'
+              : 'https://dns.google/dns-query',
+          'skipFallback': false,
+        },
     ],
-    'queryStrategy': 'UseIPv4',
+    'queryStrategy': switch (buff.ipv6Mode) {
+      'allow6' => 'UseIP',
+      _ => 'UseIPv4',
+    },
   },
   'inbounds': <Object?>[
     <String, Object?>{
@@ -1933,20 +2313,48 @@ Map<String, Object?> _xrayConfig(
         'ip': frontCoreListenAddress,
       },
       'sniffing': <String, Object?>{
-        'enabled': true,
+        'enabled': buff.sniff,
         'destOverride': <String>['http', 'tls', 'quic'],
         'routeOnly': true,
       },
     },
   ],
   'outbounds': <Object?>[
-    _xrayOutbound(node),
+    _xrayOutbound(node, buff),
+    // TLS 分片链：proxy 经 freedom fragment 分片 ClientHello（抗 SNI 识别）。
+    if (buff.tlsFragment != 'off' && !node.protocol.isUdpNative)
+      <String, Object?>{
+        'tag': 'fragment',
+        'protocol': 'freedom',
+        'settings': <String, Object?>{
+          'fragment': <String, Object?>{
+            'packets': 'tlshello',
+            'length': buff.tlsFragment == 'strong' ? '10-30' : '40-80',
+            'interval': buff.tlsFragment == 'strong' ? '10-20' : '5-10',
+          },
+          'noises': buff.noisePadding
+              ? <Object?>[
+                  <String, Object?>{
+                    'type': 'rand',
+                    'packet': '10-20',
+                    'delay': '10-16',
+                  },
+                ]
+              : <Object?>[],
+        },
+        'streamSettings': <String, Object?>{
+          'sockopt': <String, Object?>{
+            if (buff.tcpFastOpen) 'tcpFastOpen': true,
+            if (buff.congestion.isNotEmpty) 'tcpCongestion': buff.congestion,
+          },
+        },
+      },
     <String, Object?>{'tag': 'dns-out', 'protocol': 'dns'},
     <String, Object?>{'tag': 'direct', 'protocol': 'freedom'},
   ],
   'policy': <String, Object?>{
     'levels': <String, Object?>{
-      '0': <String, Object?>{'connIdle': 300, 'uplinkOnly': 1, 'downlinkOnly': 1},
+      '0': <String, Object?>{'connIdle': buff.keepalive == 'aggressive' ? 600 : 300, 'uplinkOnly': 1, 'downlinkOnly': 1},
     },
   },
   'routing': <String, Object?>{
@@ -2185,7 +2593,7 @@ const List<ErrorGuide> errorGuides = <ErrorGuide>[
 /// OpenVPN 的 socks-proxy 只对 TCP remote 生效；UDP remote 无法经
 /// SOCKS5 UDP ASSOCIATE 由 OpenVPN 自身承载，如实标注并建议改用
 /// 配置中已有的 TCP remote（若有）或 WARP 前置链式出口。
-String buildOpenVpnFrontConfig(String ovpn, {required int proxyPort, String proxyHost = '127.0.0.1'}) {
+String buildOpenVpnFrontConfig(String ovpn, {required int proxyPort, String proxyHost = '127.0.0.1', BuffSettings buff = const BuffSettings()}) {
   final lines = ovpn.split(_lineBreaks).where((l) {
     final t = l.trim().toLowerCase();
     return !t.startsWith('socks-proxy') && !t.startsWith('http-proxy') &&
@@ -2195,7 +2603,8 @@ String buildOpenVpnFrontConfig(String ovpn, {required int proxyPort, String prox
         !t.startsWith('reneg-sec') && !t.startsWith('connect-retry') &&
         !t.startsWith('resolv-retry') && !t.startsWith('explicit-exit-notify') &&
         !t.startsWith('fast-io') && !t.startsWith('replay-window') &&
-        !t.startsWith('tun-mtu') && !t.startsWith('fragment');
+        !t.startsWith('tun-mtu') && !t.startsWith('fragment') &&
+        !t.startsWith('auth-retry') && !t.startsWith('server-poll-timeout');
   }).toList();
   final isTcp = lines.any((l) => RegExp(r'^\s*proto\s+tcp', caseSensitive: false).hasMatch(l));
   final isUdp = lines.any((l) => RegExp(r'^\s*proto\s+udp', caseSensitive: false).hasMatch(l));
@@ -2203,35 +2612,42 @@ String buildOpenVpnFrontConfig(String ovpn, {required int proxyPort, String prox
     ..writeln('# ゼロ generated: front-proxy OpenVPN (published remote only)')
     ..writeln(lines.join('\n').trim())
     ..writeln()
-    ..writeln('persist-tun')
-    ..writeln('persist-key')
-    ..writeln('connect-retry 2 10')
-    ..writeln('connect-retry-max 5')
-    ..writeln('resolv-retry 5')
-    ..writeln('reneg-sec 0')
-    // 1MB socket buffers: UDP 高带宽时延积下显著减少丢包；系统上限更低时 OpenVPN 自动取小。
-    ..writeln('sndbuf 1048576')
-    ..writeln('rcvbuf 1048576');
+    ..writeln('connect-retry ${buff.reconnect == 'aggressive' ? 1 : 2} ${buff.reconnect == 'aggressive' ? 5 : 10}')
+    ..writeln('connect-retry-max ${buff.reconnect == 'off' ? 1 : 5}')
+    ..writeln('resolv-retry ${buff.reconnect == 'off' ? 0 : 5}')
+    // socket buffers: UDP 高带宽时延积下显著减少丢包；系统上限更低时 OpenVPN 自动取小。
+    ..writeln('sndbuf ${buff.ovpnBufKb * 1024}')
+    ..writeln('rcvbuf ${buff.ovpnBufKb * 1024}');
+  if (buff.ovpnPersist) {
+    out
+      ..writeln('persist-tun')
+      ..writeln('persist-key');
+  }
+  if (buff.ovpnReneg >= 0) out.writeln('reneg-sec ${buff.ovpnReneg}');
+  if (buff.ovpnAuthRetry) out.writeln('auth-retry nointeract');
+  if (buff.ovpnServerPoll > 0) {
+    out.writeln('server-poll-timeout ${buff.ovpnServerPoll}');
+  }
   if (isUdp) {
     out
       // UDP: 快保活早发现断线；fast-io 减少系统调用（非 Windows 有效，Windows 忽略报错风险低故仅注释说明）。
-      ..writeln('keepalive 5 30')
-      ..writeln('explicit-exit-notify 1')
-      ..writeln('replay-window 256 60')
-      // tun-mtu 1400 + mssfix 1360: 给前置封装留余量，避免外层分片（分片是 UDP 被墙/丢包重灾区）。
+      ..writeln('keepalive ${buff.keepalive == 'aggressive' ? '3 15' : buff.keepalive == 'off' ? '30 120' : '5 30'}');
+    if (buff.ovpnExplicitExit) out.writeln('explicit-exit-notify 1');
+    if (buff.ovpnReplay) out.writeln('replay-window 256 60');
+    out
+      // tun-mtu + mssfix: 给前置封装留余量，避免外层分片（分片是 UDP 被墙/丢包重灾区）。
       // 不写 fragment：与 DCO 冲突且现代链路靠 mssfix 即可。
-      ..writeln('tun-mtu 1400')
-      ..writeln('mssfix 1360')
+      ..writeln('tun-mtu ${buff.mtu > 0 ? buff.mtu : 1400}')
+      ..writeln('mssfix ${(buff.mtu > 0 ? buff.mtu : 1400) - 40}')
       ..writeln('# fast-io  # Linux/macOS 可取消注释；Windows 不支持')
       ..writeln('# NOTE: UDP remote cannot use socks-proxy. Use buildOpenVpnUdpRelay() local UDP relay via front core, or WARP-front chain exit.');
   } else {
     out
-      ..writeln('keepalive 10 60')
-      ..writeln('mssfix 1400');
+      ..writeln('keepalive ${buff.keepalive == 'aggressive' ? '5 30' : buff.keepalive == 'off' ? '30 180' : '10 60'}')
+      ..writeln('mssfix ${buff.mtu > 0 ? buff.mtu : 1400}');
     if (isTcp) {
-      out
-        ..writeln('tcp-nodelay')
-        ..writeln('socks-proxy $proxyHost $proxyPort');
+      if (buff.tcpNoDelay) out.writeln('tcp-nodelay');
+      out.writeln('socks-proxy $proxyHost $proxyPort');
     }
   }
   return out.toString();
@@ -2247,14 +2663,15 @@ String buildOpenVpnFrontConfig(String ovpn, {required int proxyPort, String prox
   String ovpn, {
   required String dohUrl,
   int relayPort = 11940,
+  BuffSettings buff = const BuffSettings(),
 }) {
   final m = RegExp(r'^\s*remote\s+(\S+)\s+(\d+)', multiLine: true).firstMatch(ovpn);
   if (m == null || node.protocol == FrontProtocol.wireguard) return null;
   final host = m.group(1)!;
   final port = int.parse(m.group(2)!);
   var rewritten = ovpn.replaceFirst(m.group(0)!, 'remote 127.0.0.1 $relayPort');
-  rewritten = buildOpenVpnFrontConfig(rewritten, proxyPort: 0);
-  final config = _singBoxConfig(node, dohUrl, 2080);
+  rewritten = buildOpenVpnFrontConfig(rewritten, proxyPort: 0, buff: buff);
+  final config = _singBoxConfig(node, dohUrl, 2080, buff);
   config['inbounds'] = <Object?>[
     ...(config['inbounds'] as List<Object?>),
     <String, Object?>{
