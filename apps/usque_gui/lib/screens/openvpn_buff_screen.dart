@@ -31,7 +31,9 @@ const Duration _tcpProbeTimeout = Duration(seconds: 3);
 const Duration _udpProbeTimeout = Duration(milliseconds: 1400);
 const Duration _warpProbeTimeout = Duration(seconds: 2);
 const Duration _warpWatchInterval = Duration(minutes: 5);
-const int _warpProbeSamples = 3;
+const int _warpProbeSamples = 5;
+const String _kWarpMemory = 'zero_warp_endpoint_memory';
+const String _kWarpHistory = 'zero_warp_endpoint_history';
 const String _kOvpn = 'zero_ovpn_text';
 
 class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
@@ -48,6 +50,11 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   bool _warpAuto = false;
   List<WarpEndpointProbe> _warpProbes = const <WarpEndpointProbe>[];
   Timer? _warpWatch;
+  int _warpBestStreak = 0;
+  String? _warpStreakKey;
+  Map<String, String> _warpMemory = <String, String>{};
+  List<WarpEndpointHistoryEntry> _warpHistory =
+      const <WarpEndpointHistoryEntry>[];
 
   OvpnAnalysis? get _analysis =>
       _ovpn.text.trim().isEmpty ? null : analyzeOvpn(_ovpn.text);
@@ -78,6 +85,21 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       }
     }
     _ovpn.text = prefs.getString(_kOvpn) ?? '';
+    try {
+      final mem = jsonDecode(prefs.getString(_kWarpMemory) ?? '{}');
+      if (mem is Map) {
+        _warpMemory = mem.map((k, v) => MapEntry('$k', '$v'));
+      }
+      final hist = jsonDecode(prefs.getString(_kWarpHistory) ?? '[]');
+      if (hist is List) {
+        _warpHistory = hist
+            .map(WarpEndpointHistoryEntry.fromJson)
+            .whereType<WarpEndpointHistoryEntry>()
+            .toList();
+      }
+    } on Object {
+      // 记忆/历史损坏不影响使用，重新探测即可。
+    }
     if (mounted) setState(() => _loaded = true);
   }
 
@@ -230,8 +252,38 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     return null;
   }
 
-  /// 探测 WARP 候选端点：每候选 3 次 TCP 连接计时（延迟/抖动/丢包）。
-  /// 注意：WARP 已连接时探测走隧道视角，建议断开或刚启动时测更准。
+  bool get _china => _buff.preset == 'china';
+
+  /// UDP/QUIC 可达性：发 QUIC Initial 形态包等响应。有响应=QUIC 通；
+  /// 无响应不确定（服务器可能丢弃），评分只作加权不误判死刑。
+  Future<bool> _udpQuicProbe(WarpEndpointCandidate c) async {
+    RawDatagramSocket? sock;
+    try {
+      sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      final rng = Random.secure();
+      // QUIC long header Initial 粗形态：0xC0 + version 1 + DCID/SCID 长度。
+      final packet = <int>[
+        0xC0, 0, 0, 0, 1, 8,
+        for (var i = 0; i < 8; i++) rng.nextInt(256),
+        0, 0,
+        for (var i = 0; i < 64; i++) 0,
+      ];
+      sock.send(packet, InternetAddress(c.ipv4), c.port);
+      final reply = await sock
+          .firstWhere((e) => e == RawSocketEvent.read)
+          .timeout(const Duration(milliseconds: 900),
+              onTimeout: () => RawSocketEvent.closed);
+      return reply == RawSocketEvent.read && sock.receive() != null;
+    } on Object {
+      return false;
+    } finally {
+      sock?.close();
+    }
+  }
+
+  /// 探测 WARP 候选：每候选 5 次 TCP 采样（延迟/p95/抖动/丢包）+
+  /// H3 候选 UDP/QUIC 探测 + IPv6 一次。22 候选全并行。
+  /// WARP 已连接时走隧道视角，断开时测更准。
   Future<List<WarpEndpointProbe>> _probeWarp() async {
     setState(() => _warpProbing = true);
     try {
@@ -248,14 +300,57 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
             // 计入丢包
           }
         }
-        return WarpEndpointProbe(candidate: c, samplesMs: samples, attempts: _warpProbeSamples);
+        final udp = c.h3 ? await _udpQuicProbe(c) : null;
+        int? v6ms;
+        final sw6 = Stopwatch()..start();
+        try {
+          final sock6 = await Socket.connect(c.ipv6, c.port,
+              timeout: const Duration(milliseconds: 1200));
+          v6ms = sw6.elapsedMilliseconds;
+          sock6.destroy();
+        } on Object {
+          v6ms = null;
+        }
+        return WarpEndpointProbe(
+          candidate: c,
+          samplesMs: samples,
+          attempts: _warpProbeSamples,
+          udpResponded: udp,
+          ipv6Ms: v6ms,
+        );
       }));
-      final ranked = rankWarpEndpoints(results, _ovpnBestMs);
+      final ranked =
+          rankWarpEndpoints(results, _ovpnBestMs, china: _china);
       if (mounted) setState(() => _warpProbes = ranked);
       return ranked;
     } finally {
       if (mounted) setState(() => _warpProbing = false);
     }
+  }
+
+  Future<void> _rememberWarp(WarpEndpointCandidate best, String reason) async {
+    final prefs = await SharedPreferences.getInstance();
+    final analysis = _analysis;
+    if (analysis != null && analysis.remotes.isNotEmpty) {
+      final r = analysis.remotes.first;
+      _warpMemory[warpMemoryKey(r.host, r.port, effectiveProto(r, analysis))] =
+          best.key;
+      await prefs.setString(_kWarpMemory, jsonEncode(_warpMemory));
+    }
+    final entry = WarpEndpointHistoryEntry(
+      atMs: DateTime.now().millisecondsSinceEpoch,
+      endpointKey: best.key,
+      score: _warpProbes.isEmpty
+          ? 0
+          : _warpProbes.first.score(_ovpnBestMs, china: _china).round(),
+      reason: reason,
+    );
+    _warpHistory = <WarpEndpointHistoryEntry>[entry, ..._warpHistory]
+        .take(12)
+        .toList();
+    await prefs.setString(
+        _kWarpHistory, jsonEncode(_warpHistory.map((e) => e.toJson()).toList()));
+    if (mounted) setState(() {});
   }
 
   /// 把最优端点写入当前配置（自定义端点）；下次连接生效，连接中需重连。
@@ -287,9 +382,23 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         'endpoint.preset_region', 'endpoint.subscription_id',
       ],
     );
+    if (saved) {
+      await _rememberWarp(best, silent ? '劣化自动切换' : '手动分配最优');
+      // 传输联动：QUIC 全不通切 HTTP/2 抗封锁；通则自动竞速（大陆保 H2）。
+      final advice = warpTransportAdvice(ranked, china: _china);
+      final want = advice == 'http2'
+          ? TransportPolicy.http2
+          : TransportPolicy.automatic;
+      final cur = widget.controller.activeProfile;
+      if (cur.transport != want) {
+        await widget.controller.saveNetwork(cur.copyWith(transport: want),
+            changedFields: const <String>['transport']);
+      }
+    }
     _setNotice(saved
         ? '已自动分配最优 WARP 端点 ${best.ipv4}:${best.port}'
-            '（${ranked.first.detail(_ovpnBestMs)}）；'
+            '（${ranked.first.detail(_ovpnBestMs, china: _china)}）；'
+            '传输${warpTransportAdvice(ranked, china: _china) == 'http2' ? 'HTTP/2 抗封锁' : 'H3/H2 自动竞速'}；'
             '${widget.controller.snapshot.isConnected ? '重连后生效' : '连接即生效'}'
         : '保存失败：${widget.controller.lastError ?? ''}');
   }
@@ -317,8 +426,22 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         final current = ranked.where((p) =>
             p.candidate.ipv4 == profile.endpointIpv4 &&
             p.candidate.port == profile.endpointPort);
-        if (current.isEmpty ||
-            warpEndpointDegraded(current.first, ranked.first, _ovpnBestMs)) {
+        if (current.isEmpty) {
+          await _applyWarpBest(silent: true);
+          return;
+        }
+        // 粘性防抖：同一挑战者连续 2 次复测都大胜才换，避免反复重连。
+        final bestKey = ranked.first.candidate.key;
+        _warpBestStreak = bestKey == _warpStreakKey ? _warpBestStreak + 1 : 1;
+        _warpStreakKey = bestKey;
+        if (warpShouldSwitch(
+          current: current.first,
+          best: ranked.first,
+          ovpnMs: _ovpnBestMs,
+          china: _china,
+          consecutiveWins: _warpBestStreak,
+        )) {
+          _warpBestStreak = 0;
           await _applyWarpBest(silent: true);
         }
       });
@@ -593,12 +716,12 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                 ),
 
                 ContentGroup(
-                  title: 'WARP 自动分配最优节点（给 OpenVPN）',
-                  hint: '探测 MASQUE 候选端点 162.159.198/199.x（443/8443/4443）'
-                      '延迟/抖动/丢包，结合 OpenVPN remote 延迟估全路径，选最优写入配置。'
-                      'WireGuard 的 192/193 段与 2408 等端口本引擎不支持，不猜。'
-                      '与引擎自动竞速互斥：自动分配=自定义端点；关掉可恢复引擎自动。'
-                      'WARP 已连接时探测走隧道视角，断开时测更准。',
+                  title: 'WARP 端点专项（链式 OpenVPN 命脉）',
+                  hint: '22 候选（198/199 网段采样+8443/4443 备用端口）×5 采样：'
+                      '延迟/p95/抖动/丢包+QUIC 可达+IPv6，大陆加权评分（速度/稳定/抗封锁）。'
+                      '粘性防抖：挑战者须连续 2 次大胜才换，避免反复重连；当前死了立即故障转移。'
+                      '按 OpenVPN 服务器记忆最优端点。Plus 池仅 199 段，198 段 Plus 会被引擎拒绝。'
+                      '与引擎自动竞速互斥；WARP 已连接时探测走隧道视角，断开测更准。',
                   children: <Widget>[
                     ContentSection(
                       padding: RowInsets.row,
@@ -609,7 +732,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                           style: theme.textTheme.bodySmall,
                         ),
                         _switch('自动分配+劣化切换',
-                            '开：立即探测选最优，每 5 分钟复测，当前劣化 40%+ 自动换；连接中切换需重连生效。',
+                            '开：立即选最优，每 5 分钟复测，粘性防抖（连续 2 次大胜才换），当前不可达立即转移；连接中切换需重连。',
                             _warpAuto, _setWarpAuto),
                         Wrap(
                           spacing: 8,
@@ -633,13 +756,41 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                         ),
                         if (_warpProbes.isNotEmpty) ...<Widget>[
                           const SizedBox(height: 8),
-                          for (var i = 0; i < _warpProbes.length; i++)
+                          Text(
+                            '故障转移名单（按序顶上）：'
+                            '${warpFailoverList(_warpProbes).map((p) => p.candidate.key).join(' → ')}',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 4),
+                          for (var i = 0;
+                              i < _warpProbes.length && i < 10;
+                              i++)
                             Text(
-                              '${i + 1}. ${_warpProbes[i].label} · ${_warpProbes[i].detail(_ovpnBestMs)}',
+                              '${i + 1}. ${_warpProbes[i].label}'
+                              '${i == 0 ? ' ★最优' : ''}'
+                              '${_warpProbes[i].candidate.ipv4 == widget.controller.activeProfile.endpointIpv4 && _warpProbes[i].candidate.port == widget.controller.activeProfile.endpointPort ? ' ●当前' : ''}'
+                              ' · ${_warpProbes[i].detail(_ovpnBestMs, china: _china)}',
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: i == 0 ? theme.colorScheme.primary : null,
                               ),
                             ),
+                          if (_warpProbes.length > 10)
+                            Text('…其余 ${_warpProbes.length - 10} 个候选分数更差，已折叠',
+                                style: theme.textTheme.bodySmall),
+                        ],
+                        if (_warpMemory.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 8),
+                          Text(
+                            '按服务器记忆：${_warpMemory.entries.map((e) => '${e.key}→${e.value}').join('；')}',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                        if (_warpHistory.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 4),
+                          Text(
+                            '切换历史：${_warpHistory.take(5).map((e) => '${e.endpointKey}(${e.reason})').join(' · ')}',
+                            style: theme.textTheme.bodySmall,
+                          ),
                         ],
                       ],
                     ),
