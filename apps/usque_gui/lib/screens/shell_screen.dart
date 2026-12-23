@@ -12,7 +12,7 @@ import '../widgets/animated_index_stack.dart';
 import '../widgets/controller_selector.dart';
 import '../widgets/desktop_shortcuts.dart';
 import '../widgets/section_navigator.dart';
-import '../widgets/usque_logo.dart';
+import '../widgets/zero/zero_design.dart';
 import 'diagnostics_screen.dart';
 import 'home_screen.dart';
 import 'profiles_screen.dart';
@@ -40,34 +40,6 @@ const EdgeInsets _destinationPadding = EdgeInsets.symmetric(
   vertical: 3,
   horizontal: 8,
 );
-
-/// Keeps translated navigation names on one line in the fixed-size controls.
-TextStyle? _fitNavigationLabels(
-  BuildContext context,
-  List<String> labels,
-  TextStyle? style,
-  double width,
-) {
-  if (style == null) return null;
-  final scaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3);
-  var widest = 0.0;
-  for (final label in labels) {
-    final painter = TextPainter(
-      text: TextSpan(text: label, style: style),
-      textDirection: Directionality.of(context),
-      textScaler: scaler,
-      locale: Localizations.maybeLocaleOf(context),
-      maxLines: 1,
-    )..layout();
-    if (painter.width > widest) widest = painter.width;
-    painter.dispose();
-  }
-  return widest <= width
-      ? style
-      : style.copyWith(
-          fontSize: (style.fontSize ?? 12) * width / widest * 0.98,
-        );
-}
 
 class ShellScreen extends StatefulWidget {
   const ShellScreen({required this.controller, super.key});
@@ -632,41 +604,15 @@ class _ShellScreenState extends State<ShellScreen> {
                         canRequestFocus: false,
                         onKeyEvent: (_, event) =>
                             _handleNavigationKey(event, vertical: true),
-                        child: NavigationRail(
+                        child: ZeroInkColumn(
+                          icons: [
+                            for (final section in sections) _icons[section]!,
+                          ],
+                          labels: fullLabels,
+                          selected: selected,
                           extended: extended,
-                          scrollable: true,
-                          minWidth: _railMinWidth,
-                          minExtendedWidth: _railMinExtendedWidth,
-                          selectedIndex: selected,
-                          onDestinationSelected: (index) =>
+                          onSelect: (index) =>
                               unawaited(_selectSection(sections[index])),
-                          labelType: extended
-                              ? NavigationRailLabelType.none
-                              : NavigationRailLabelType.all,
-                          leading: _RailLeading(extended: extended),
-                          destinations:
-                              List<NavigationRailDestination>.generate(
-                                labels.length,
-                                (index) => NavigationRailDestination(
-                                  icon: Tooltip(
-                                    message: fullLabels[index],
-                                    excludeFromSemantics: true,
-                                    child: Icon(_icons[sections[index]]),
-                                  ),
-                                  selectedIcon: Tooltip(
-                                    message: fullLabels[index],
-                                    excludeFromSemantics: true,
-                                    child: Icon(_icons[sections[index]]),
-                                  ),
-                                  label: Tooltip(
-                                    key: _destinationKeys[sections[index]],
-                                    message: fullLabels[index],
-                                    excludeFromSemantics: true,
-                                    child: Text(labels[index]),
-                                  ),
-                                  padding: _destinationPadding,
-                                ),
-                              ),
                         ),
                       ),
                       VerticalDivider(
@@ -687,51 +633,18 @@ class _ShellScreenState extends State<ShellScreen> {
               ),
               bottomNavigationBar: useRail || _subpageOpen.contains(section)
                   ? null
-                  : DecoratedBox(
-                      decoration: BoxDecoration(
-                        border: Border(
-                          top: BorderSide(
-                            color: UsqueTokens.of(context).hairline,
-                          ),
-                        ),
-                      ),
-                      child: SafeArea(
-                        top: false,
-                        child: Focus(
-                          canRequestFocus: false,
-                          onKeyEvent: (_, event) =>
-                              _handleNavigationKey(event, vertical: false),
-                          child: NavigationBar(
-                            labelTextStyle: WidgetStateProperty.resolveWith(
-                              (states) => _fitNavigationLabels(
-                                context,
-                                labels,
-                                Theme.of(context)
-                                    .navigationBarTheme
-                                    .labelTextStyle
-                                    ?.resolve(states),
-                                (constraints.maxWidth -
-                                            MediaQuery.paddingOf(
-                                              context,
-                                            ).horizontal) /
-                                        labels.length -
-                                    2,
-                              ),
-                            ),
-                            selectedIndex: selected,
-                            onDestinationSelected: (index) =>
-                                unawaited(_selectSection(sections[index])),
-                            destinations: List<NavigationDestination>.generate(
-                              labels.length,
-                              (index) => NavigationDestination(
-                                icon: Icon(_icons[sections[index]]),
-                                selectedIcon: Icon(_icons[sections[index]]),
-                                label: labels[index],
-                                tooltip: fullLabels[index],
-                              ),
-                            ),
-                          ),
-                        ),
+                  : Focus(
+                      canRequestFocus: false,
+                      onKeyEvent: (_, event) =>
+                          _handleNavigationKey(event, vertical: false),
+                      child: ZeroCapsuleNav(
+                        icons: [
+                          for (final section in sections) _icons[section]!,
+                        ],
+                        labels: labels,
+                        selected: selected,
+                        onSelect: (index) =>
+                            unawaited(_selectSection(sections[index])),
                       ),
                     ),
             );
@@ -746,50 +659,6 @@ class _ShellScreenState extends State<ShellScreen> {
           },
         );
       },
-    );
-  }
-}
-
-/// Top of the rail: the brand aligned with destination icons when the rail is
-/// extended. Theme is chosen in Settings, so the compact rail only keeps the
-/// spacing above its first destination.
-class _RailLeading extends StatelessWidget {
-  const _RailLeading({required this.extended});
-
-  final bool extended;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!extended) {
-      return const SizedBox(width: _railMinWidth, height: 28);
-    }
-
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        _destinationPadding.left,
-        _railBrandTop,
-        _destinationPadding.right,
-        18,
-      ),
-      child: SizedBox(
-        width: _railMinExtendedWidth,
-        child: Row(
-          children: <Widget>[
-            SizedBox(
-              width: _railMinWidth,
-              child: Center(child: const UsqueLogo(size: _railLogoSize)),
-            ),
-            Expanded(
-              child: Text(
-                'Usque',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

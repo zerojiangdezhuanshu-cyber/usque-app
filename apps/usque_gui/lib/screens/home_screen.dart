@@ -15,6 +15,7 @@ import '../widgets/home/home_phone.dart';
 import '../widgets/home/home_traffic.dart';
 import '../widgets/home_desktop_controls.dart';
 import '../widgets/setup_handoff.dart';
+import '../widgets/zero/zero_design.dart';
 import 'chain_proxy_screen.dart';
 import 'diagnostics_screen.dart';
 
@@ -82,11 +83,23 @@ class HomeScreen extends StatelessWidget {
                 strings: strings,
                 onOpen: onOpenChainProxy ?? openChainProxy,
               ),
-              HomeConnectionHero(
-                controller: controller,
-                strings: strings,
-                compact: true,
-                banner: errorSlot,
+              // ゼロ home composition: the connection dial floats over a
+              // slowly turning orbit, ensō opening at upper right.
+              Stack(
+                alignment: Alignment.center,
+                children: [
+                  const Positioned(
+                    top: -70,
+                    right: -90,
+                    child: OrbitBackdrop(size: 320),
+                  ),
+                  HomeConnectionHero(
+                    controller: controller,
+                    strings: strings,
+                    compact: true,
+                    banner: errorSlot,
+                  ),
+                ],
               ),
               SizedBox(height: UsqueSpace.xs + expansion * UsqueSpace.m),
               HomeTrafficCard(

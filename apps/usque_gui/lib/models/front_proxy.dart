@@ -1218,7 +1218,7 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       ...base,
       'password': node.credential,
       if ((node.extra['server_ports'] ?? node.extra['mport'] ?? '').isNotEmpty) 'server_ports': (node.extra['server_ports'] ?? node.extra['mport']!).split(',').map((e)=>e.trim()).where((e)=>e.isNotEmpty).toList(),
-      if ((node.extra['hop_interval'] ?? '').isNotEmpty) 'hop_interval': node.extra['hop_interval'],
+      if ((node.extra['hop_interval'] ?? '').isNotEmpty) 'hop_interval': node.extra['hop_interval'] ?? '30s',
       if (int.tryParse(node.extra['up_mbps'] ?? '') != null) 'up_mbps': int.parse(node.extra['up_mbps']!),
       if (int.tryParse(node.extra['down_mbps'] ?? '') != null) 'down_mbps': int.parse(node.extra['down_mbps']!),
       if (node.obfs.isNotEmpty)
@@ -1238,6 +1238,8 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       'down_mbps': int.tryParse(node.extra['down_mbps'] ?? '') ?? 100,
       if (node.credential.isNotEmpty) 'auth_str': node.credential,
       if (node.obfsPassword.isNotEmpty) 'obfs': node.obfsPassword,
+      'recv_window_conn': 8388608,
+      'recv_window': 20971520,
       'tls': <String, Object?>{
         ..._singBoxTls(node),
         if (node.alpn.isEmpty) 'alpn': <String>['hysteria'],
@@ -1248,10 +1250,12 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       ...base,
       'uuid': node.credential,
       'password': node.username,
-      if ((node.extra['congestion_control'] ?? '').isNotEmpty)
-        'congestion_control': node.extra['congestion_control'],
-      if ((node.extra['udp_relay_mode'] ?? '').isNotEmpty)
-        'udp_relay_mode': node.extra['udp_relay_mode'],
+      'congestion_control': (node.extra['congestion_control'] ?? '').isNotEmpty
+          ? node.extra['congestion_control']
+          : 'bbr',
+      'udp_relay_mode': (node.extra['udp_relay_mode'] ?? '').isNotEmpty
+          ? node.extra['udp_relay_mode']
+          : 'native',
       'zero_rtt_handshake': node.extra['zero_rtt'] != 'false',
       'heartbeat': node.extra['heartbeat'] ?? '10s',
       'tls': <String, Object?>{
@@ -1376,8 +1380,8 @@ Map<String, Object?> _singBoxWireGuardEndpoint(FrontNode node) {
             ? <String>['0.0.0.0/0', '::/0']
             : allowedIps,
         if (reserved.length == 3) 'reserved': reserved,
-        if (int.tryParse(node.extra['keepalive'] ?? '') != null)
-          'persistent_keepalive_interval': int.parse(node.extra['keepalive']!),
+        'persistent_keepalive_interval':
+            int.tryParse(node.extra['keepalive'] ?? '') ?? 25,
       },
     ],
   };
@@ -1404,6 +1408,7 @@ Map<String, Object?> _singBoxConfig(
       'strategy': 'prefer_ipv4',
       'cache_capacity': 4096,
       'disable_cache': false,
+      'independent_cache': true,
     },
     'inbounds': <Object?>[
       <String, Object?>{
@@ -1666,7 +1671,7 @@ Map<String, Object?> _xrayConfig(
       },
       'sniffing': <String, Object?>{
         'enabled': true,
-        'destOverride': <String>['http', 'tls'],
+        'destOverride': <String>['http', 'tls', 'quic'],
         'routeOnly': true,
       },
     },
@@ -1676,8 +1681,13 @@ Map<String, Object?> _xrayConfig(
     <String, Object?>{'tag': 'dns-out', 'protocol': 'dns'},
     <String, Object?>{'tag': 'direct', 'protocol': 'freedom'},
   ],
+  'policy': <String, Object?>{
+    'levels': <String, Object?>{
+      '0': <String, Object?>{'connIdle': 300, 'uplinkOnly': 1, 'downlinkOnly': 1},
+    },
+  },
   'routing': <String, Object?>{
-    'domainStrategy': 'AsIs',
+    'domainStrategy': 'IPIfNonMatch',
     'rules': <Object?>[
       // 53 端口交给内置 DNS（DoH），不让明文 DNS 从本地出去。
       <String, Object?>{
@@ -1920,7 +1930,9 @@ String buildOpenVpnFrontConfig(String ovpn, {required int proxyPort, String prox
         !t.startsWith('rcvbuf') && !t.startsWith('mssfix') &&
         !t.startsWith('keepalive') && !t.startsWith('persist-') &&
         !t.startsWith('reneg-sec') && !t.startsWith('connect-retry') &&
-        !t.startsWith('resolv-retry') && !t.startsWith('explicit-exit-notify');
+        !t.startsWith('resolv-retry') && !t.startsWith('explicit-exit-notify') &&
+        !t.startsWith('fast-io') && !t.startsWith('replay-window') &&
+        !t.startsWith('tun-mtu') && !t.startsWith('fragment');
   }).toList();
   final isTcp = lines.any((l) => RegExp(r'^\s*proto\s+tcp', caseSensitive: false).hasMatch(l));
   final isUdp = lines.any((l) => RegExp(r'^\s*proto\s+udp', caseSensitive: false).hasMatch(l));
@@ -1930,22 +1942,69 @@ String buildOpenVpnFrontConfig(String ovpn, {required int proxyPort, String prox
     ..writeln()
     ..writeln('persist-tun')
     ..writeln('persist-key')
-    ..writeln('keepalive 10 60')
     ..writeln('connect-retry 2 10')
     ..writeln('connect-retry-max 5')
     ..writeln('resolv-retry 5')
     ..writeln('reneg-sec 0')
-    ..writeln('sndbuf 524288')
-    ..writeln('rcvbuf 524288')
-    ..writeln('mssfix 1400');
-  if (isTcp) {
+    // 1MB socket buffers: UDP 高带宽时延积下显著减少丢包；系统上限更低时 OpenVPN 自动取小。
+    ..writeln('sndbuf 1048576')
+    ..writeln('rcvbuf 1048576');
+  if (isUdp) {
     out
-      ..writeln('tcp-nodelay')
-      ..writeln('socks-proxy $proxyHost $proxyPort');
-  } else if (isUdp) {
-    out.writeln('# NOTE: UDP remote cannot use socks-proxy; use WARP-front chain exit or a published TCP remote from this profile.');
+      // UDP: 快保活早发现断线；fast-io 减少系统调用（非 Windows 有效，Windows 忽略报错风险低故仅注释说明）。
+      ..writeln('keepalive 5 30')
+      ..writeln('explicit-exit-notify 1')
+      ..writeln('replay-window 256 60')
+      // tun-mtu 1400 + mssfix 1360: 给前置封装留余量，避免外层分片（分片是 UDP 被墙/丢包重灾区）。
+      // 不写 fragment：与 DCO 冲突且现代链路靠 mssfix 即可。
+      ..writeln('tun-mtu 1400')
+      ..writeln('mssfix 1360')
+      ..writeln('# fast-io  # Linux/macOS 可取消注释；Windows 不支持')
+      ..writeln('# NOTE: UDP remote cannot use socks-proxy. Use buildOpenVpnUdpRelay() local UDP relay via front core, or WARP-front chain exit.');
+  } else {
+    out
+      ..writeln('keepalive 10 60')
+      ..writeln('mssfix 1400');
+    if (isTcp) {
+      out
+        ..writeln('tcp-nodelay')
+        ..writeln('socks-proxy $proxyHost $proxyPort');
+    }
   }
   return out.toString();
+}
+
+/// 机场→OpenVPN(UDP) 可行链路：OpenVPN 自身不能走 SOCKS5 UDP，
+/// 但本地 sing-box `direct` 入站可做 UDP 转发器：OpenVPN 连
+/// 127.0.0.1:[relayPort]，sing-box 把 UDP 包经机场节点 outbound
+/// 送到 .ovpn 里已公开的 remote。返回 (改写后的 ovpn, sing-box 配置)。
+/// 仅改写第一个 remote；多 remote 时其余保留原样作直连备份需自行删除。
+({String ovpn, Map<String, Object?> singBox})? buildOpenVpnUdpRelay(
+  FrontNode node,
+  String ovpn, {
+  required String dohUrl,
+  int relayPort = 11940,
+}) {
+  final m = RegExp(r'^\s*remote\s+(\S+)\s+(\d+)', multiLine: true).firstMatch(ovpn);
+  if (m == null || node.protocol == FrontProtocol.wireguard) return null;
+  final host = m.group(1)!;
+  final port = int.parse(m.group(2)!);
+  var rewritten = ovpn.replaceFirst(m.group(0)!, 'remote 127.0.0.1 $relayPort');
+  rewritten = buildOpenVpnFrontConfig(rewritten, proxyPort: 0);
+  final config = _singBoxConfig(node, dohUrl, 2080);
+  config['inbounds'] = <Object?>[
+    ...(config['inbounds'] as List<Object?>),
+    <String, Object?>{
+      'type': 'direct',
+      'tag': 'ovpn-udp-relay',
+      'listen': '127.0.0.1',
+      'listen_port': relayPort,
+      'network': 'udp',
+      'override_address': host,
+      'override_port': port,
+    },
+  ];
+  return (ovpn: rewritten, singBox: config);
 }
 
 bool openVpnIsTcp(String ovpn) =>

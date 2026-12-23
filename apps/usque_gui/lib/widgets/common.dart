@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/usque_motion.dart';
 import '../core/usque_theme.dart';
+import 'zero/zero_design.dart';
 
 /// Scrolling frame shared by every section: an eyebrow-free title row, an
 /// optional header slot, and a width-limited content column.
@@ -88,19 +89,7 @@ class PageFrame extends StatelessWidget {
                               const SizedBox(height: 18),
                             ],
                             titleWidget ??
-                                Text(
-                                  title,
-                                  style: theme.textTheme.headlineMedium,
-                                ),
-                            if (subtitle != null) ...<Widget>[
-                              const SizedBox(height: 6),
-                              Text(
-                                subtitle!,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
+                                ZeroMasthead(title: title, subtitle: subtitle),
                           ],
                         );
                         if (actions.isEmpty) {
@@ -920,7 +909,7 @@ class _PanelState extends State<Panel> {
         onTap: widget.onTap,
         onHover: (value) => setState(() => _hovered = value),
         onFocusChange: (value) => setState(() => _focused = value),
-        borderRadius: BorderRadius.circular(UsqueRadii.card),
+        borderRadius: ZeroShape.plate,
         child: panelChild,
       );
     }
@@ -933,7 +922,7 @@ class _PanelState extends State<Panel> {
       duration: UsqueMotion.of(context, UsqueMotion.fast),
       curve: UsqueMotion.standard,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(UsqueRadii.card),
+        borderRadius: ZeroShape.plate,
         boxShadow: lifted
             ? <BoxShadow>[
                 BoxShadow(
@@ -948,7 +937,7 @@ class _PanelState extends State<Panel> {
         color: widget.color ?? theme.colorScheme.surface,
         animationDuration: UsqueMotion.of(context, UsqueMotion.fast),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(UsqueRadii.card),
+          borderRadius: ZeroShape.plate,
           side: border,
         ),
         clipBehavior: Clip.antiAlias,

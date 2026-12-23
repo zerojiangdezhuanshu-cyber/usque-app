@@ -680,7 +680,7 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
                 ContentGroup(
                   title: 'OpenVPN 出口',
                   hint: '机场→OpenVPN：先启用机场前置，再生成带 socks-proxy 的 .ovpn 导入 OpenVPN 客户端/链式出口；'
-                      '只用配置里已公开的 remote。UDP 配置无法用 socks-proxy，请用 WARP→OpenVPN 链式出口。',
+                      '只用配置里已公开的 remote。UDP 配置走本地 UDP 中继经机场节点转发（v0.6.1），或 WARP→OpenVPN 链式出口。',
                   children: <Widget>[
                     ContentSection(padding: RowInsets.row, children: <Widget>[
                       TextField(controller: _ovpnController, minLines: 3, maxLines: 8,
@@ -697,7 +697,7 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
                             Clipboard.setData(ClipboardData(text: out));
                             _setNotice(openVpnIsTcp(raw)
                               ? '已生成并复制：经 127.0.0.1:$port 前置拨号（含 tcp-nodelay/缓冲/mssfix/重连优化）'
-                              : '已生成并复制；注意 UDP 配置不能走 socks-proxy，建议 WARP→OpenVPN 链式出口');
+                              : '已生成并复制；UDP 已注入优化参数；经机场需本地 UDP 中继，WARP 链式出口可直接用');
                           },
                           icon: const Icon(LucideIcons.copy, size: 16),
                           label: const Text('生成前置 .ovpn 并复制')),
