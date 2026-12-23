@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/chain_exit_models.dart';
 import '../models/front_proxy.dart';
 import '../state/app_controller.dart';
 import '../widgets/common.dart';
@@ -34,6 +35,12 @@ const String _kNodes = 'mono_front_nodes';
 const String _kSelectedId = 'mono_front_selected_id';
 const String _kDefaultCore = 'mono_front_default_core';
 const String _kDnsPreset = 'mono_front_dns_preset';
+const String _kFavorites = 'mono_front_favorites';
+const String _kLatencyHistory = 'mono_front_latency_history';
+const String _kAutoUpdateHours = 'mono_front_auto_update_hours';
+const String _kLastSubUpdate = 'mono_front_last_sub_update';
+const String _kAutoFailover = 'mono_front_auto_failover';
+const String _kSessionLog = 'mono_front_session_log';
 
 /// 前置核心进程持有者（静态，离开页面再回来仍能看到真实状态）。
 abstract final class _FrontCoreProcess {
@@ -138,6 +145,43 @@ abstract final class _FrontCoreProcess {
     return message;
   }
 
+  /// 以任意 sing-box 配置启动（OpenVPN UDP 本地中继用）。
+  static Future<String> startCustomSingBox(String configJson) async {
+    await stop(silent: true);
+    if (Platform.isAndroid) {
+      try {
+        final outcome = await _androidChannel
+            .invokeMapMethod<String, Object?>('start', <String, Object?>{
+              'core': CoreKind.singBox.name,
+              'config': configJson,
+            });
+        _androidRunning = outcome?['running'] == true;
+        message = '${outcome?['message'] ?? '中继未启动'}';
+        if (_androidRunning) core = CoreKind.singBox;
+      } on Object catch (error) {
+        _androidRunning = false;
+        message = 'UDP 中继未启动：$error';
+      }
+      return message;
+    }
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final binaryPath = '$exeDir${Platform.pathSeparator}cores${Platform.pathSeparator}'
+        '${Platform.isWindows ? 'sing-box.exe' : 'sing-box'}';
+    if (!File(binaryPath).existsSync()) {
+      message = 'UDP 中继未启动：找不到 sing-box 核心';
+      return message;
+    }
+    final configFile = File('${Directory.systemTemp.path}${Platform.pathSeparator}mono_front_core.json');
+    await configFile.writeAsString(configJson);
+    process = await Process.start(binaryPath, <String>['run', '-c', configFile.path]);
+    core = CoreKind.singBox;
+    unawaited(process!.stdout.drain<void>());
+    unawaited(process!.stderr.drain<void>());
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    message = process == null ? 'UDP 中继已退出' : 'UDP 中继运行中：127.0.0.1:11940 → 机场节点 → OpenVPN';
+    return message;
+  }
+
   static Future<String> stop({bool silent = false}) async {
     final current = process;
     process = null;
@@ -187,6 +231,12 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
   String? _notice;
   final Map<String, String> _latency = <String, String>{};
   final Set<String> _testing = <String>{};
+  final Set<String> _favorites = <String>{};
+  final Map<String, List<int>> _history = <String, List<int>>{};
+  int _autoUpdateHours = 0;
+  bool _autoFailover = false;
+  List<String> _sessionLog = <String>[];
+  Timer? _failoverTimer;
 
   FrontNode? get _selected {
     for (final node in _nodes) {
@@ -206,6 +256,7 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
     _urlController.dispose();
     _pasteController.dispose();
     _ovpnController.dispose();
+    _failoverTimer?.cancel();
     super.dispose();
   }
 
@@ -240,7 +291,31 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
           CoreKind.fromName(prefs.getString(_kDefaultCore)) ?? CoreKind.singBox;
       _dnsPreset = dnsPresetById(prefs.getString(_kDnsPreset));
       _loaded = true;
+      _favorites.addAll(prefs.getStringList(_kFavorites) ?? const <String>[]);
+      _autoUpdateHours = prefs.getInt(_kAutoUpdateHours) ?? 0;
+      _autoFailover = prefs.getBool(_kAutoFailover) ?? false;
+      _sessionLog = prefs.getStringList(_kSessionLog) ?? <String>[];
+      try {
+        final hist = jsonDecode(prefs.getString(_kLatencyHistory) ?? '{}');
+        if (hist is Map) {
+          hist.forEach((k, v) {
+            if (v is List) {
+              _history['$k'] = <int>[for (final e in v) if (e is num) e.toInt()];
+            }
+          });
+        }
+      } on Object { /* 历史损坏忽略 */ }
     });
+    _armFailover();
+    // 订阅自动更新：到期且有链接时静默拉取。
+    final prefs2 = await SharedPreferences.getInstance();
+    final last = prefs2.getInt(_kLastSubUpdate) ?? 0;
+    if (_autoUpdateHours > 0 &&
+        _urlController.text.trim().isNotEmpty &&
+        DateTime.now().millisecondsSinceEpoch - last >
+            _autoUpdateHours * 3600 * 1000) {
+      unawaited(_fetchSubscription());
+    }
   }
 
   /// 保存设置。节点列表只在导入/改核心指定时重写，避免大订阅下
@@ -264,6 +339,11 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
     }
     await prefs.setString(_kDefaultCore, _defaultCore.name);
     await prefs.setString(_kDnsPreset, _dnsPreset.id);
+    await prefs.setStringList(_kFavorites, _favorites.toList());
+    await prefs.setInt(_kAutoUpdateHours, _autoUpdateHours);
+    await prefs.setBool(_kAutoFailover, _autoFailover);
+    await prefs.setStringList(_kSessionLog, _sessionLog);
+    await prefs.setString(_kLatencyHistory, jsonEncode(_history));
   }
 
   void _setNotice(String? notice) {
@@ -322,6 +402,8 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
         return;
       }
       _importNodes(parseSubscriptionBody(body), '订阅拉取');
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_kLastSubUpdate, DateTime.now().millisecondsSinceEpoch);
     } on Object catch (error) {
       _setNotice('拉取订阅失败：$error');
     } finally {
@@ -405,6 +487,13 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
     }
     _testing.remove(node.id);
     _latency[node.id] = result;
+    final msValue = int.tryParse(result.split(' ').first);
+    if (msValue != null) {
+      final list = _history.putIfAbsent(node.id, () => <int>[]);
+      list.add(msValue);
+      if (list.length > 20) list.removeRange(0, list.length - 20);
+      unawaited(_save());
+    }
     if (!batch && mounted) setState(() {});
   }
 
@@ -428,7 +517,11 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
       setState(() {
         _testingAll = false;
         int ms(FrontNode n) => int.tryParse((_latency[n.id] ?? '').split(' ').first) ?? 1 << 30;
-        _nodes = <FrontNode>[..._nodes]..sort((a, b) => ms(a).compareTo(ms(b)));
+        _nodes = <FrontNode>[..._nodes]..sort((a, b) {
+          final fa = _favorites.contains(a.id) ? 0 : 1;
+          final fb = _favorites.contains(b.id) ? 0 : 1;
+          return fa != fb ? fa.compareTo(fb) : ms(a).compareTo(ms(b));
+        });
       });
       unawaited(_save(nodesChanged: true));
     }
@@ -483,6 +576,230 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
     _setNotice(message);
   }
 
+
+  void _logSession(String event) {
+    final now = DateTime.now();
+    final stamp = '${now.month}/${now.day} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    _sessionLog = <String>['$stamp $event', ..._sessionLog].take(30).toList();
+    unawaited(_save());
+  }
+
+  void _armFailover() {
+    _failoverTimer?.cancel();
+    if (!_autoFailover) return;
+    _failoverTimer = Timer.periodic(const Duration(seconds: 60), (_) async {
+      if (!_enabled || _topology == 'direct' || _busy) return;
+      final node = _selected;
+      if (node == null || node.protocol.isUdpNative) return;
+      await _testNode(node, batch: true);
+      final result = _latency[node.id] ?? '';
+      if (int.tryParse(result.split(' ').first) != null) return;
+      // 当前节点不通：切到收藏优先、历史延迟最低的其它节点。
+      final candidates = _nodes.where((n) => n.id != node.id && !n.protocol.isUdpNative).toList()
+        ..sort((a, b) {
+          final fa = _favorites.contains(a.id) ? 0 : 1;
+          final fb = _favorites.contains(b.id) ? 0 : 1;
+          if (fa != fb) return fa.compareTo(fb);
+          int avg(FrontNode n) {
+            final h = _history[n.id];
+            return (h == null || h.isEmpty) ? 1 << 30 : h.reduce((x, y) => x + y) ~/ h.length;
+          }
+          return avg(a).compareTo(avg(b));
+        });
+      if (candidates.isEmpty) return;
+      setState(() => _selectedId = candidates.first.id);
+      _logSession('故障转移 ${node.displayName} → ${candidates.first.displayName}');
+      await _save();
+      await _restartIfRunning();
+      _setNotice('故障转移：已切到 ${candidates.first.displayName}');
+    });
+  }
+
+  /// 一键链路向导：选最优节点 → 按拓扑启动前置 → OpenVPN 出口应用内导入拨号 → 连接。
+  Future<void> _oneTapChain() async {
+    if (_busy) return;
+    if (_topology != 'warp_open' && _topology != 'direct' && _selected == null) {
+      _setNotice('先导入订阅节点，再一键连接');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      // 1) 自动选最优（收藏优先，其次历史延迟）。
+      if (_nodes.isNotEmpty && _topology != 'direct') {
+        final sorted = <FrontNode>[..._nodes]..sort((a, b) {
+            final fa = _favorites.contains(a.id) ? 0 : 1;
+            final fb = _favorites.contains(b.id) ? 0 : 1;
+            if (fa != fb) return fa.compareTo(fb);
+            int avg(FrontNode n) {
+              final h = _history[n.id];
+              return (h == null || h.isEmpty) ? 1 << 30 : h.reduce((x, y) => x + y) ~/ h.length;
+            }
+            return avg(a).compareTo(avg(b));
+          });
+        setState(() => _selectedId = sorted.first.id);
+      }
+      // 2) OpenVPN 出口：生成前置配置并应用内导入为链式出口（真拨号，非复制）。
+      if (_topology == 'front_open' || _topology == 'warp_open') {
+        final raw = _ovpnController.text.trim();
+        if (raw.isEmpty) {
+          _setNotice('先粘贴或从文件导入 .ovpn，再一键连接');
+          return;
+        }
+        await _dialOpenVpn(raw);
+        if (_notice != null && _notice!.contains('失败')) return;
+      } else if (_topology == 'front') {
+        await _setEnabled(true);
+      }
+      // 3) 连接 WARP（已连接则不动）。
+      if (!widget.controller.snapshot.isConnected) {
+        await widget.controller.connectOrDisconnect();
+      }
+      _logSession('一键连接 $_topology ${_selected?.displayName ?? ''}');
+      _setNotice('一键链路已启动：$_topology${_selected == null ? '' : ' · ${_selected!.displayName}'}');
+    } on Object catch (error) {
+      _setNotice('一键连接失败：$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+      await _save();
+    }
+  }
+
+  /// OpenVPN 应用内拨号：TCP 经 socks-proxy 前置；UDP 经本地中继（机场）或 WARP 链式。
+  Future<void> _dialOpenVpn(String raw) async {
+    final isTcp = openVpnIsTcp(raw);
+    String config;
+    if (_topology == 'front_open' && !isTcp) {
+      final node = _selected;
+      if (node == null) { _setNotice('先选机场节点'); return; }
+      final relay = buildOpenVpnUdpRelay(node, raw, dohUrl: _dnsPreset.dohUrl);
+      if (relay == null) {
+        _setNotice('UDP 中继生成失败：配置缺 remote 或节点为 WireGuard');
+        return;
+      }
+      final msg = await _FrontCoreProcess.startCustomSingBox(jsonEncode(relay.singBox));
+      if (!_FrontCoreProcess.running) { _setNotice('失败：$msg'); return; }
+      config = relay.ovpn;
+      setState(() { _enabled = true; });
+    } else {
+      if (_topology == 'front_open') await _setEnabled(true);
+      final port = _topology == 'warp_open' ? 1080 : frontCoreListenPort;
+      config = buildOpenVpnFrontConfig(raw, proxyPort: port);
+    }
+    final result = await widget.controller.chainProfile(<String, Object?>{
+      'action': 'import',
+      'source': ChainSource.openvpnCustom.wire,
+      'name': 'ゼロ OpenVPN 出口',
+      'configuration': config,
+      'username': '',
+      'password': '',
+      'private_key_password': '',
+    });
+    final preview = result.preview;
+    if (result.error != null || preview == null) {
+      _setNotice('OpenVPN 导入失败：${result.error ?? '无预览'}（需账号密码的配置请到链式出口页补凭据）');
+      return;
+    }
+    final profile = widget.controller.activeProfile;
+    final saved = await widget.controller.saveNetwork(
+      profile.copyWith(
+        chainExit: ChainExitSettings(
+          enabled: true,
+          source: ChainSource.openvpnCustom,
+          profileId: preview.id,
+          revision: preview.revision,
+        ),
+        vpnGate: profile.vpnGate.copyWith(enabled: false),
+      ),
+      changedFields: <String>['chain_exit', 'vpn_gate'],
+    );
+    _setNotice(saved
+        ? 'OpenVPN 出口已应用内导入并启用（${isTcp ? 'TCP 经前置 SOCKS' : 'UDP 经本地中继/WARP 链式'}），连接即拨号'
+        : 'OpenVPN 出口保存失败：${widget.controller.lastError ?? ''}');
+    _logSession('OpenVPN 出口导入 ${preview.host}:${preview.port}');
+  }
+
+  Future<void> _importOvpnFile() async {
+    try {
+      final files = await widget.controller.pickChainConfigurations();
+      if (files.isEmpty) return;
+      final picked = files.first;
+      if (picked.errorCode != null || picked.configuration == null) {
+        _setNotice('文件读取失败：${picked.errorCode ?? ''}');
+        return;
+      }
+      setState(() => _ovpnController.text = picked.configuration!);
+      _setNotice('已导入文件 ${picked.name}，点「一键连接」或「应用内拨号」');
+    } on Object catch (error) {
+      _setNotice('文件导入失败：$error（可改粘贴内容）');
+    }
+  }
+
+  Future<void> _exportBackup() async {
+    final data = <String, Object?>{
+      'zero_backup': 1,
+      'subscription_url': _urlController.text.trim(),
+      'topology': _topology,
+      'dns': _dnsPreset.id,
+      'default_core': _defaultCore.name,
+      'favorites': _favorites.toList(),
+      'nodes': <Object?>[for (final n in _nodes) n.toJson()],
+    };
+    await Clipboard.setData(ClipboardData(text: jsonEncode(data)));
+    _setNotice('备份已复制到剪贴板（含节点凭据，只发给自己）');
+  }
+
+  Future<void> _importBackup() async {
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    try {
+      final decoded = jsonDecode(clip?.text ?? '');
+      if (decoded is! Map || decoded['zero_backup'] != 1) {
+        _setNotice('剪贴板里不是 ゼロ 备份');
+        return;
+      }
+      final nodes = <FrontNode>[];
+      final rawNodes = decoded['nodes'];
+      if (rawNodes is List) {
+        for (final item in rawNodes) {
+          final node = FrontNode.fromJson(item);
+          if (node != null) nodes.add(node);
+        }
+      }
+      setState(() {
+        _urlController.text = '${decoded['subscription_url'] ?? ''}';
+        _topology = '${decoded['topology'] ?? 'direct'}';
+        _dnsPreset = dnsPresetById(decoded['dns'] as String?);
+        _defaultCore = CoreKind.fromName(decoded['default_core'] as String?) ?? CoreKind.singBox;
+        _favorites
+          ..clear()
+          ..addAll(<String>[for (final e in (decoded['favorites'] as List? ?? const <Object?>[])) '$e']);
+        if (nodes.isNotEmpty) {
+          _nodes = nodes;
+          _selectedId = nodes.first.id;
+        }
+      });
+      await _save(nodesChanged: true);
+      _setNotice('备份已恢复：${nodes.length} 个节点');
+    } on Object catch (error) {
+      _setNotice('备份恢复失败：$error');
+    }
+  }
+
+  Future<void> _diagnose() async {
+    final lines = <String>['ゼロ 诊断 ${DateTime.now()}'];
+    lines.add('拓扑 $_topology · 核心 ${_FrontCoreProcess.message}');
+    final node = _selected;
+    if (node != null) {
+      await _testNode(node, batch: true);
+      lines.add('节点 ${node.displayName} ${node.protocol.label} ${node.server}:${node.port} 延迟 ${_latency[node.id]}');
+    } else {
+      lines.add('节点 未选');
+    }
+    lines.add('DNS ${_dnsPreset.name} DoH ${_dnsPreset.dohUrl}');
+    lines.add('WARP ${widget.controller.snapshot.isConnected ? '已连接' : '未连接'}');
+    await Clipboard.setData(ClipboardData(text: lines.join('\n')));
+    _setNotice('诊断完成并已复制：\n${lines.join('\n')}');
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -505,6 +822,23 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
                     message: _notice!,
                     onDismiss: () => _setNotice(null),
                   ),
+                ContentGroup(
+                  title: '一键链路向导',
+                  hint: '选最优节点（收藏优先）→ 按下方拓扑启动 → OpenVPN 出口应用内拨号 → 连接。不用一步步点。',
+                  children: <Widget>[
+                    ContentSection(padding: RowInsets.row, children: <Widget>[
+                      FilledButton.icon(
+                        onPressed: _busy ? null : () => unawaited(_oneTapChain()),
+                        icon: const Icon(LucideIcons.zap, size: 18),
+                        label: Text(_busy ? '连接中…' : '一键连接'),
+                      ),
+                      const SizedBox(height: 8),
+                      Text('当前：$_topology${selected == null ? '' : ' · ${selected.displayName}'}'
+                          '${_favorites.isEmpty ? '' : ' · 收藏 ${_favorites.length}'}',
+                          style: theme.textTheme.bodySmall),
+                    ]),
+                  ],
+                ),
                 ContentGroup(
                   title: '拓扑',
                   hint: '前置模式下 WARP 流量先经机场节点，可绕过本地 UDP/端点封锁；'
@@ -701,7 +1035,71 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
                           },
                           icon: const Icon(LucideIcons.copy, size: 16),
                           label: const Text('生成前置 .ovpn 并复制')),
+                        OutlinedButton.icon(
+                          onPressed: _busy ? null : () => unawaited(_importOvpnFile()),
+                          icon: const Icon(LucideIcons.folderOpen, size: 16),
+                          label: const Text('从文件导入 .ovpn')),
+                        FilledButton.icon(
+                          onPressed: _busy ? null : () {
+                            final raw = _ovpnController.text.trim();
+                            if (raw.isEmpty) { _setNotice('先粘贴或导入 .ovpn'); return; }
+                            unawaited(_dialOpenVpn(raw));
+                          },
+                          icon: const Icon(LucideIcons.phoneCall, size: 16),
+                          label: const Text('应用内拨号（启用出口）')),
                       ]),
+                    ]),
+                  ],
+                ),
+                ContentGroup(
+                  title: '便利与自动化',
+                  hint: '订阅自动更新、故障转移、备份恢复、一键诊断、会话记录。',
+                  children: <Widget>[
+                    ContentSection(padding: RowInsets.row, children: <Widget>[
+                      Text('订阅自动更新', style: theme.textTheme.titleMedium),
+                      const SizedBox(height: 8),
+                      Wrap(spacing: 8, children: <Widget>[
+                        for (final h in const <int>[0, 6, 12, 24])
+                          ChoiceChip(
+                            label: Text(h == 0 ? '关闭' : '每 $h 小时'),
+                            selected: _autoUpdateHours == h,
+                            onSelected: (_) {
+                              setState(() => _autoUpdateHours = h);
+                              unawaited(_save());
+                            },
+                          ),
+                      ]),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('节点故障自动转移'),
+                        subtitle: const Text('每分钟检测当前节点，不通自动切收藏/最快节点'),
+                        value: _autoFailover,
+                        onChanged: (v) {
+                          setState(() => _autoFailover = v);
+                          unawaited(_save());
+                          _armFailover();
+                        },
+                      ),
+                      Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
+                        OutlinedButton.icon(
+                          onPressed: () => unawaited(_exportBackup()),
+                          icon: const Icon(LucideIcons.save, size: 16),
+                          label: const Text('导出备份（复制）')),
+                        OutlinedButton.icon(
+                          onPressed: () => unawaited(_importBackup()),
+                          icon: const Icon(LucideIcons.folderOpen, size: 16),
+                          label: const Text('从剪贴板恢复')),
+                        OutlinedButton.icon(
+                          onPressed: () => unawaited(_diagnose()),
+                          icon: const Icon(LucideIcons.stethoscope, size: 16),
+                          label: const Text('一键诊断')),
+                      ]),
+                      if (_sessionLog.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 12),
+                        Text('会话记录', style: theme.textTheme.titleMedium),
+                        for (final line in _sessionLog.take(8))
+                          Text(line, style: theme.textTheme.bodySmall),
+                      ],
                     ]),
                   ],
                 ),
@@ -799,13 +1197,24 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
         ),
         subtitle: Text(
           '${node.protocol.label} · ${node.server}:${node.port}'
-          '${latency == null ? '' : ' · $latency'}',
+          '${latency == null ? '' : ' · $latency'}'
+          '${(_history[node.id]?.isNotEmpty ?? false) ? ' · 历史 ${_history[node.id]!.last}ms/均${_history[node.id]!.reduce((a, b) => a + b) ~/ _history[node.id]!.length}ms' : ''}',
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
+            IconButton(
+              tooltip: _favorites.contains(node.id) ? '取消收藏' : '收藏/置顶',
+              icon: Icon(_favorites.contains(node.id) ? LucideIcons.star : LucideIcons.starOff, size: 18),
+              onPressed: () {
+                setState(() {
+                  if (!_favorites.remove(node.id)) _favorites.add(node.id);
+                });
+                unawaited(_save());
+              },
+            ),
             _CoreBadge(
               label: kind.label,
               forced: node.protocol.singBoxOnly || node.network == 'xhttp',
