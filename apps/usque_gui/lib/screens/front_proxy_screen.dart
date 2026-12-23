@@ -250,7 +250,14 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
   int _autoUpdateHours = 0;
   bool _autoFailover = false;
   List<String> _sessionLog = <String>[];
+  String _transportFilter = 'all'; // all/tcp/ws/grpc/httpupgrade/xhttp/h2/kcp/quic/udp
   Timer? _failoverTimer;
+
+  List<FrontNode> get _visibleNodes => _transportFilter == 'all'
+      ? _nodes
+      : _nodes.where((n) => _transportFilter == 'udp'
+          ? n.udpCapability == '原生UDP'
+          : n.transport == _transportFilter).toList();
 
   FrontNode? get _selected {
     for (final node in _nodes) {
@@ -451,9 +458,9 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
   Future<void> _testNode(FrontNode node, {bool batch = false}) async {
     if (node.protocol.isUdpNative) {
       if (batch) {
-        _latency[node.id] = 'UDP 协议，不支持 TCP 测速';
+        _latency[node.id] = '${node.transportLabel} · 原生UDP，不做 TCP 测速';
       } else {
-        setState(() => _latency[node.id] = 'UDP 协议，不支持 TCP 测速');
+        setState(() => _latency[node.id] = '${node.transportLabel} · 原生UDP，不做 TCP 测速');
       }
       return;
     }
@@ -563,6 +570,11 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
       _busy = true;
     });
     final kind = routeCore(node, _defaultCore);
+    final invalid = validateTransport(node, kind);
+    if (invalid != null) {
+      setState(() { _busy = false; _enabled = false; _notice = '传输组合无效：$invalid'; });
+      return;
+    }
     final message = await _FrontCoreProcess.start(node, kind, _dnsPreset);
     if (mounted) {
       setState(() {
@@ -883,6 +895,16 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
+                        if (selected != null) ...<Widget>[
+                          const SizedBox(height: 8),
+                          Wrap(spacing: 6, runSpacing: 6, children: <Widget>[
+                            _CoreBadge(label: selected.protocol.label, forced: false),
+                            _CoreBadge(label: selected.transportLabel, forced: selected.xrayOnlyTransport),
+                            _CoreBadge(label: selected.securityLabel, forced: false),
+                            _CoreBadge(label: selected.udpCapability, forced: false),
+                            _CoreBadge(label: routeCore(selected, _defaultCore).label, forced: selected.protocol.singBoxOnly || selected.xrayOnlyTransport),
+                          ]),
+                        ],
                         const SizedBox(height: 4),
                         Text(
                           '状态：${_FrontCoreProcess.message}',
@@ -981,7 +1003,7 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
                 ),
                 ContentGroup(
                   title: '节点（${_nodes.length}）',
-                  hint: '点选节点；测速为 TCP 连接计时，UDP 协议（hy2/tuic）不支持 TCP 测速。',
+                  hint: '徽标=协议·传输·安全层·UDP能力·核心。点筛选只看某传输；长按/菜单编辑传输。',
                   children: <Widget>[
                     if (_nodes.isEmpty)
                       ContentSection(
@@ -1002,21 +1024,45 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
                           ),
                         ),
                       ),
-                      if (_nodes.length > 50)
+                      ContentSection(
+                        padding: RowInsets.row,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(children: <Widget>[
+                            for (final f in const <(String, String)>[
+                              ('all', '全部'), ('tcp', 'TCP'), ('ws', 'WS'),
+                              ('grpc', 'gRPC'), ('httpupgrade', 'HTTPUpgrade'),
+                              ('xhttp', 'XHTTP'), ('h2', 'H2'), ('kcp', 'mKCP'),
+                              ('quic', 'QUIC'), ('udp', '原生UDP'),
+                            ])
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: ChoiceChip(
+                                  visualDensity: VisualDensity.compact,
+                                  label: Text(f.$2),
+                                  selected: _transportFilter == f.$1,
+                                  onSelected: (_) =>
+                                      setState(() => _transportFilter = f.$1),
+                                ),
+                              ),
+                          ]),
+                        ),
+                      ),
+                      if (_visibleNodes.length > 50)
                         // 大订阅懒加载：只构建可见行，不一次性建几千个 tile。
                         SizedBox(
                           height: 520,
                           child: ListView.builder(
-                            itemCount: _nodes.length,
+                            itemCount: _visibleNodes.length,
                             itemBuilder: (context, index) => _nodeTile(
                               context,
-                              _nodes[index],
-                              isSelected: _nodes[index].id == _selectedId,
+                              _visibleNodes[index],
+                              isSelected: _visibleNodes[index].id == _selectedId,
                             ),
                           ),
                         )
                       else
-                        for (final node in _nodes)
+                        for (final node in _visibleNodes)
                           _nodeTile(
                             context,
                             node,
@@ -1186,6 +1232,180 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
     );
   }
 
+  /// 节点传输编辑器：紧凑底部表，传输选择器+关键参数，保存前校验组合。
+  Future<void> _editNode(FrontNode node) async {
+    var transport = node.transport;
+    var tls = node.tls;
+    final mode = TextEditingController(text: node.extra['mode'] ?? '');
+    final host = TextEditingController(text: node.host);
+    final path = TextEditingController(text: node.path);
+    final sni = TextEditingController(text: node.sni);
+    final flow = TextEditingController(text: node.flow);
+    final extraParam = TextEditingController(
+      text: node.extra['seed'] ?? node.extra['x-padding-bytes'] ??
+          node.extra['server_ports'] ?? '',
+    );
+    final editable = node.protocol == FrontProtocol.vmess ||
+        node.protocol == FrontProtocol.vless ||
+        node.protocol == FrontProtocol.trojan;
+    final saved = await showModalBottomSheet<FrontNode>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(20, 16, 20,
+              16 + MediaQuery.of(sheetContext).viewInsets.bottom),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text('编辑传输 · ${node.displayName}',
+                    style: Theme.of(sheetContext).textTheme.titleMedium),
+                const SizedBox(height: 4),
+                Text('${node.protocol.label} · ${node.transportLabel} · '
+                    '${node.securityLabel} · ${node.udpCapability}',
+                    style: Theme.of(sheetContext).textTheme.bodySmall),
+                const SizedBox(height: 12),
+                if (!editable)
+                  Text('${node.protocol.label} 是原生传输协议，无 TCP/WS/gRPC 等传输层可切换；'
+                      '端口跳跃/拥塞等参数在下方改。')
+                else
+                  Wrap(spacing: 6, runSpacing: 6, children: <Widget>[
+                    for (final t in allTransports)
+                      ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(switch (t) {
+                          'ws' => 'WebSocket',
+                          'grpc' => 'gRPC',
+                          'httpupgrade' => 'HTTPUpgrade',
+                          'xhttp' => 'XHTTP',
+                          'h2' => 'HTTP/2',
+                          'kcp' => 'mKCP',
+                          'quic' => 'QUIC/H3',
+                          _ => 'TCP',
+                        }),
+                        selected: transport == t,
+                        onSelected: (_) => setSheet(() => transport = t),
+                      ),
+                  ]),
+                const SizedBox(height: 12),
+                if (transport == 'xhttp')
+                  Wrap(spacing: 6, children: <Widget>[
+                    for (final m in const <String>[
+                      'auto', 'packet-up', 'stream-up', 'stream-one'])
+                      ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(m),
+                        selected: (mode.text.isEmpty ? 'auto' : mode.text) == m,
+                        onSelected: (_) => setSheet(() => mode.text = m),
+                      ),
+                  ]),
+                if (transport == 'grpc')
+                  Wrap(spacing: 6, children: <Widget>[
+                    for (final m in const <String>['gun', 'multi'])
+                      ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(m == 'multi' ? 'multiMode' : 'gun'),
+                        selected: (mode.text.isEmpty ? 'gun' : mode.text) == m,
+                        onSelected: (_) => setSheet(() => mode.text = m),
+                      ),
+                  ]),
+                TextField(controller: host,
+                    decoration: const InputDecoration(
+                        labelText: 'Host（WS/XHTTP/H2 伪装域名）', isDense: true)),
+                TextField(controller: path,
+                    decoration: const InputDecoration(
+                        labelText: 'Path / gRPC serviceName', isDense: true)),
+                TextField(controller: sni,
+                    decoration: const InputDecoration(
+                        labelText: 'SNI', isDense: true)),
+                if (node.protocol == FrontProtocol.vless)
+                  TextField(controller: flow,
+                      decoration: const InputDecoration(
+                          labelText: 'flow（xtls-rprx-vision，仅 TCP）',
+                          isDense: true)),
+                TextField(controller: extraParam,
+                    decoration: InputDecoration(
+                        labelText: node.protocol == FrontProtocol.hysteria2
+                            ? '端口跳跃 server_ports（如 20000-30000）'
+                            : '附加参数（mKCP seed / XHTTP xPaddingBytes）',
+                        isDense: true)),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: const Text('TLS'),
+                  value: tls,
+                  onChanged: node.isReality
+                      ? null
+                      : (v) => setSheet(() => tls = v),
+                ),
+                const SizedBox(height: 8),
+                Row(mainAxisAlignment: MainAxisAlignment.end, children: <Widget>[
+                  TextButton(
+                    onPressed: () => Navigator.pop(sheetContext),
+                    child: const Text('取消'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      final extra = <String, String>{...node.extra};
+                      if (mode.text.trim().isNotEmpty) {
+                        extra['mode'] = mode.text.trim();
+                      }
+                      if (extraParam.text.trim().isNotEmpty) {
+                        if (node.protocol == FrontProtocol.hysteria2) {
+                          extra['server_ports'] = extraParam.text.trim();
+                          extra.putIfAbsent('hop_interval', () => '30s');
+                        } else if (transport == 'kcp') {
+                          extra['seed'] = extraParam.text.trim();
+                        } else if (transport == 'xhttp') {
+                          extra['x-padding-bytes'] = extraParam.text.trim();
+                        }
+                      }
+                      final edited = node.copyWith(
+                        network: editable ? transport : node.network,
+                        tls: tls,
+                        host: host.text.trim(),
+                        path: path.text.trim(),
+                        sni: sni.text.trim(),
+                        flow: flow.text.trim(),
+                        extra: extra,
+                      );
+                      final invalid =
+                          validateTransport(edited, routeCore(edited, _defaultCore));
+                      if (invalid != null) {
+                        ScaffoldMessenger.of(sheetContext).showSnackBar(
+                          SnackBar(content: Text('无效组合：$invalid')),
+                        );
+                        return;
+                      }
+                      Navigator.pop(sheetContext, edited);
+                    },
+                    child: const Text('保存'),
+                  ),
+                ]),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    for (final c in <TextEditingController>[mode, host, path, sni, flow, extraParam]) {
+      c.dispose();
+    }
+    if (saved == null || !mounted) return;
+    setState(() {
+      _nodes = <FrontNode>[
+        for (final n in _nodes) if (n.id == saved.id) saved else n,
+      ];
+      _notice = '已更新传输：${saved.displayName} → ${saved.transportLabel} · '
+          '${saved.securityLabel} · ${saved.udpCapability} · '
+          '${routeCore(saved, _defaultCore).label}';
+    });
+    await _save(nodesChanged: true);
+    if (saved.id == _selectedId) await _restartIfRunning();
+  }
+
   Widget _nodeTile(
     BuildContext context,
     FrontNode node, {
@@ -1209,12 +1429,26 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
-        subtitle: Text(
-          '${node.protocol.label} · ${node.server}:${node.port}'
-          '${latency == null ? '' : ' · $latency'}'
-          '${(_history[node.id]?.isNotEmpty ?? false) ? ' · 历史 ${_history[node.id]!.last}ms/均${_history[node.id]!.reduce((a, b) => a + b) ~/ _history[node.id]!.length}ms' : ''}',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const SizedBox(height: 4),
+            Wrap(spacing: 4, runSpacing: 4, children: <Widget>[
+              _CoreBadge(label: node.protocol.label, forced: false),
+              _CoreBadge(label: node.transportLabel, forced: node.xrayOnlyTransport),
+              _CoreBadge(label: node.securityLabel, forced: false),
+              _CoreBadge(label: node.udpCapability, forced: false),
+            ]),
+            const SizedBox(height: 3),
+            Text(
+              '${node.server}:${node.port}'
+              '${latency == null ? '' : ' · $latency'}'
+              '${(_history[node.id]?.isNotEmpty ?? false) ? ' · 历史 ${_history[node.id]!.last}ms/均${_history[node.id]!.reduce((a, b) => a + b) ~/ _history[node.id]!.length}ms' : ''}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
@@ -1231,7 +1465,7 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
             ),
             _CoreBadge(
               label: kind.label,
-              forced: node.protocol.singBoxOnly || node.network == 'xhttp',
+              forced: node.protocol.singBoxOnly || node.xrayOnlyTransport,
             ),
             IconButton(
               tooltip: node.protocol.isUdpNative
@@ -1243,9 +1477,13 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
                   : () => unawaited(_testNode(node)),
             ),
             PopupMenuButton<String>(
-              tooltip: '节点核心',
+              tooltip: '编辑传输 / 节点核心',
               icon: const Icon(LucideIcons.ellipsis, size: 18),
               onSelected: (value) {
+                if (value == 'edit') {
+                  unawaited(_editNode(node));
+                  return;
+                }
                 setState(() {
                   _nodes = <FrontNode>[
                     for (final item in _nodes)
@@ -1263,6 +1501,10 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
                 if (isSelected) unawaited(_restartIfRunning());
               },
               itemBuilder: (context) => <PopupMenuEntry<String>>[
+                const PopupMenuItem<String>(
+                  value: 'edit',
+                  child: Text('编辑传输方式…'),
+                ),
                 PopupMenuItem<String>(
                   value: 'follow',
                   child: Text(
@@ -1289,6 +1531,7 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
             ),
           ],
         ),
+        onLongPress: () => unawaited(_editNode(node)),
         onTap: () {
           setState(() => _selectedId = node.id);
           unawaited(_save());

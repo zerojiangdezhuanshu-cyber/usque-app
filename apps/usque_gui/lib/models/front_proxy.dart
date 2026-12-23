@@ -16,7 +16,7 @@ const Set<String> _knownUriParams = <String>{
   'auth_str', 'upmbps', 'downmbps', 'up', 'down', 'version', 'method',
   'password', 'inner-password', 'publickey', 'public-key', 'address',
   'presharedkey', 'reserved', 'mtu', 'keepalive', 'allowedips',
-  'allowed-ips', 'quic',
+  'allowed-ips', 'quic', 'fingerprint',
 };
 
 /// 前置代理（机场订阅）模型与解析。
@@ -204,36 +204,68 @@ class FrontNode {
 
   bool get isReality => publicKey.isNotEmpty;
 
+  /// 规范化传输名（别名归一，UI 徽标/筛选/配置生成共用）。
+  String get transport => normalizeTransport(network, protocol);
+  String get transportLabel => transportLabelOf(this);
+  String get securityLabel => isReality
+      ? 'REALITY${flow.isNotEmpty ? ' + Vision' : ''}'
+      : (tls ? 'TLS' : '无 TLS');
+  /// UDP 能力：原生UDP / UDP over TCP / 无UDP（如实标注，不夸大）。
+  String get udpCapability {
+    if (protocol.isUdpNative) return '原生UDP';
+    if (protocol == FrontProtocol.naive) {
+      return extra['quic'] == 'true' ? '原生UDP' : 'UDP over TCP';
+    }
+    if (protocol == FrontProtocol.anytls) return 'UDP over TCP';
+    if (protocol == FrontProtocol.ssh || protocol == FrontProtocol.http) {
+      return '无UDP';
+    }
+    if (extra['udp'] == 'false') return '无UDP';
+    // vmess/vless/trojan/ss/socks5/shadowtls 均可经核心封装 UDP；
+    // ws/grpc/httpupgrade/xhttp/h2/kcp/quic 传输上为 UDP over TCP/QUIC 流。
+    return transport == 'tcp' ? '原生UDP' : 'UDP over TCP';
+  }
+  bool get xrayOnlyTransport =>
+      transport == 'xhttp' || transport == 'kcp' || transport == 'quic';
+
   String get displayName => name.isNotEmpty ? name : '$server:$port';
 
-  FrontNode copyWith({CoreKind? coreOverride, bool clearCoreOverride = false}) {
+  FrontNode copyWith({
+    String? name, String? server, int? port, String? credential,
+    String? username, String? method, String? flow, String? network,
+    bool? tls, String? sni, String? host, String? path,
+    List<String>? alpn, String? fingerprint, String? publicKey,
+    String? shortId, bool? insecure, String? obfs, String? obfsPassword,
+    Map<String, String>? extra,
+    CoreKind? coreOverride, bool clearCoreOverride = false,
+  }) {
     return FrontNode(
       id: id,
-      name: name,
+      name: name ?? this.name,
       protocol: protocol,
-      server: server,
-      port: port,
-      credential: credential,
-      username: username,
-      method: method,
+      server: server ?? this.server,
+      port: port ?? this.port,
+      credential: credential ?? this.credential,
+      username: username ?? this.username,
+      method: method ?? this.method,
       alterId: alterId,
-      flow: flow,
-      network: network,
-      tls: tls,
-      sni: sni,
-      host: host,
-      path: path,
-      alpn: alpn,
-      fingerprint: fingerprint,
-      publicKey: publicKey,
-      shortId: shortId,
-      insecure: insecure,
-      obfs: obfs,
-      obfsPassword: obfsPassword,
+      flow: flow ?? this.flow,
+      network: network ?? this.network,
+      tls: tls ?? this.tls,
+      sni: sni ?? this.sni,
+      host: host ?? this.host,
+      path: path ?? this.path,
+      alpn: alpn ?? this.alpn,
+      fingerprint: fingerprint ?? this.fingerprint,
+      publicKey: publicKey ?? this.publicKey,
+      shortId: shortId ?? this.shortId,
+      insecure: insecure ?? this.insecure,
+      obfs: obfs ?? this.obfs,
+      obfsPassword: obfsPassword ?? this.obfsPassword,
       coreOverride: clearCoreOverride
           ? null
           : (coreOverride ?? this.coreOverride),
-      extra: extra,
+      extra: extra ?? this.extra,
       rawLink: rawLink,
     );
   }
@@ -329,6 +361,81 @@ String frontNodeId(
   return hash.toRadixString(16).padLeft(8, '0');
 }
 
+/// 传输别名归一：splithttp→xhttp、websocket→ws、mkcp→kcp、h2/http 同义等。
+String normalizeTransport(String raw, [FrontProtocol? protocol]) {
+  final n = raw.trim().toLowerCase();
+  return switch (n) {
+    '' || 'tcp' || 'raw' => 'tcp',
+    'ws' || 'websocket' => 'ws',
+    'grpc' || 'gun' => 'grpc',
+    'httpupgrade' || 'http-upgrade' => 'httpupgrade',
+    'xhttp' || 'splithttp' || 'split-http' => 'xhttp',
+    'h2' || 'http' => 'h2',
+    'kcp' || 'mkcp' => 'kcp',
+    'quic' => 'quic',
+    _ => n,
+  };
+}
+
+/// UI 可见的传输标签（含模式/安全层关键参数）。
+String transportLabelOf(FrontNode node) {
+  final mode = node.extra['mode'] ?? '';
+  return switch (node.transport) {
+    'tcp' => node.isReality
+        ? 'TCP+REALITY${node.flow.isNotEmpty ? '/Vision' : ''}'
+        : (node.tls ? 'TCP+TLS' : 'TCP'),
+    'ws' => 'WebSocket${(node.extra['ed'] ?? node.extra['max_early_data'] ?? '').isNotEmpty ? '+EarlyData' : ''}',
+    'grpc' => 'gRPC${mode == 'multi' ? ' multiMode' : ''}',
+    'httpupgrade' => 'HTTPUpgrade',
+    'xhttp' => 'XHTTP${mode.isNotEmpty ? ' $mode' : ''}',
+    'h2' => 'HTTP/2',
+    'kcp' => 'mKCP',
+    'quic' => 'QUIC/H3',
+    _ => node.transport.toUpperCase(),
+  };
+}
+
+/// 节点可编辑的全部传输（协议相关在 UI 层过滤）。
+const List<String> allTransports = <String>[
+  'tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp', 'h2', 'kcp', 'quic',
+];
+
+/// 无效组合如实报错（返回 null 表示可用）。
+String? validateTransport(FrontNode node, CoreKind core) {
+  if (node.protocol.singBoxOnly && core == CoreKind.xray) {
+    return '${node.protocol.label} 只有 sing-box 支持';
+  }
+  if (node.xrayOnlyTransport && core == CoreKind.singBox) {
+    return '${node.transportLabel} 传输只有 Xray 支持（sing-box 无此传输）';
+  }
+  if (node.flow.isNotEmpty && node.protocol != FrontProtocol.vless) {
+    return 'Vision flow 只适用于 VLESS';
+  }
+  if (node.flow.isNotEmpty && node.transport != 'tcp') {
+    return 'xtls-rprx-vision 只能配 TCP 传输，当前是 ${node.transportLabel}';
+  }
+  if (node.isReality && node.protocol != FrontProtocol.vless &&
+      node.protocol != FrontProtocol.trojan) {
+    return 'REALITY 只适用于 VLESS/Trojan';
+  }
+  if (node.isReality && node.transport == 'ws') {
+    return 'REALITY 不能配 WebSocket 传输';
+  }
+  if (node.transport == 'xhttp') {
+    const modes = <String>{'', 'auto', 'packet-up', 'stream-up', 'stream-one'};
+    if (!modes.contains(node.extra['mode'] ?? '')) {
+      return 'XHTTP mode 无效：${node.extra['mode']}（应为 packet-up/stream-up/stream-one/auto）';
+    }
+  }
+  if (!allTransports.contains(node.transport) &&
+      (node.protocol == FrontProtocol.vmess ||
+          node.protocol == FrontProtocol.vless ||
+          node.protocol == FrontProtocol.trojan)) {
+    return '未知传输 ${node.network}，核心无法生成配置';
+  }
+  return null;
+}
+
 /// 该协议能否由 [core] 承载。Xray 不支持 hy2 / tuic / hysteria /
 /// anytls / shadowtls / naive / ssh；wireguard 双核心都支持。
 bool coreSupports(CoreKind core, FrontProtocol protocol) =>
@@ -341,7 +448,7 @@ bool coreSupports(CoreKind core, FrontProtocol protocol) =>
 /// 否则跟随默认核心。
 CoreKind routeCore(FrontNode node, CoreKind defaultCore) {
   if (node.protocol.singBoxOnly) return CoreKind.singBox;
-  if (node.network == 'xhttp') return CoreKind.xray;
+  if (node.xrayOnlyTransport) return CoreKind.xray;
   final wanted = node.coreOverride ?? defaultCore;
   return coreSupports(wanted, node.protocol) ? wanted : CoreKind.singBox;
 }
@@ -555,7 +662,7 @@ FrontNode? _parseVmess(String text) {
     credential: uuid,
     method: str('scy').isEmpty ? 'auto' : str('scy'),
     alterId: int.tryParse(str('aid')) ?? 0,
-    network: str('net').isEmpty ? 'tcp' : str('net'),
+    network: normalizeTransport(str('net')),
     tls: tls,
     sni: str('sni'),
     host: str('host'),
@@ -669,6 +776,17 @@ FrontNode? _parseUriNode(String text, String scheme, FrontProtocol protocol) {
       (scheme == 'naive+quic' || _truthy(query['quic']))) {
     extra['quic'] = 'true';
   }
+  // hy2 端口跳跃：mport / ports / server_ports + hop-interval。
+  final hopPorts = query['mport'] ?? query['ports'] ?? query['server_ports'] ?? '';
+  if (hopPorts.isNotEmpty) extra['server_ports'] = hopPorts;
+  final hopInterval = query['hop-interval'] ?? query['hop_interval'] ?? '';
+  if (hopInterval.isNotEmpty) extra['hop_interval'] = hopInterval;
+  if ((query['up'] ?? '').isNotEmpty && protocol == FrontProtocol.hysteria2) {
+    extra['up_mbps'] = query['up']!;
+  }
+  if ((query['down'] ?? '').isNotEmpty && protocol == FrontProtocol.hysteria2) {
+    extra['down_mbps'] = query['down']!;
+  }
   if (credential.isEmpty &&
       protocol != FrontProtocol.socks5 &&
       protocol != FrontProtocol.http &&
@@ -686,7 +804,7 @@ FrontNode? _parseUriNode(String text, String scheme, FrontProtocol protocol) {
     username: username,
     method: method,
     flow: query['flow'] ?? '',
-    network: (query['type'] ?? 'tcp').toLowerCase(),
+    network: normalizeTransport(query['type'] ?? query['network'] ?? 'tcp'),
     tls: tls,
     sni: query['sni'] ?? query['peer'] ?? '',
     host: query['host'] ?? '',
@@ -868,6 +986,30 @@ FrontNode? _nodeFromClash(Map<String, String> block) {
       'mode': block['xhttp-opts.mode']!,
     if ((block['grpc-opts.grpc-authority'] ?? '').isNotEmpty)
       'authority': block['grpc-opts.grpc-authority']!,
+    if ((block['ws-opts.max-early-data'] ?? '').isNotEmpty)
+      'max_early_data': block['ws-opts.max-early-data']!,
+    if ((block['ws-opts.early-data-header-name'] ?? '').isNotEmpty)
+      'early_data_header_name': block['ws-opts.early-data-header-name']!,
+    if ((block['reality-opts.spider-x'] ?? '').isNotEmpty)
+      'spx': block['reality-opts.spider-x']!,
+    if ((block['ports'] ?? '').isNotEmpty) 'server_ports': block['ports']!,
+    if ((block['hop-interval'] ?? '').isNotEmpty)
+      'hop_interval': block['hop-interval']!,
+    if ((block['up'] ?? '').isNotEmpty && protocol == FrontProtocol.hysteria2)
+      'up_mbps': _leadingInt(block['up']!),
+    if ((block['down'] ?? '').isNotEmpty && protocol == FrontProtocol.hysteria2)
+      'down_mbps': _leadingInt(block['down']!),
+    if ((block['udp'] ?? '').isNotEmpty) 'udp': block['udp']!,
+    if ((block['quic'] ?? '').isNotEmpty) 'quic': block['quic']!,
+    if ((block['padding-scheme'] ?? '').isNotEmpty)
+      'padding_scheme': block['padding-scheme']!,
+    // XHTTP padding/流控参数（mihomo xhttp-opts 扁平键）。
+    for (final k in const <String>[
+      'x-padding-bytes', 'sc-max-each-post-bytes',
+      'sc-min-posts-interval-ms', 'sc-max-buffered-posts',
+      'no-grpc-header', 'no-sse-header',
+    ])
+      if ((block['xhttp-opts.$k'] ?? '').isNotEmpty) k: block['xhttp-opts.$k']!,
   };
   if (protocol == FrontProtocol.shadowtls) {
     // 内层 SS 密码在 password，ShadowTLS 密码在 plugin-opts / shadow-tls-opts。
@@ -940,7 +1082,7 @@ FrontNode? _nodeFromClash(Map<String, String> block) {
     method: block['cipher'] ?? '',
     alterId: int.tryParse(block['alterId'] ?? '') ?? 0,
     flow: block['flow'] ?? '',
-    network: (block['network'] ?? 'tcp').toLowerCase(),
+    network: normalizeTransport(block['network'] ?? 'tcp'),
     tls: tls,
     sni:
         block['servername'] ??
@@ -953,7 +1095,7 @@ FrontNode? _nodeFromClash(Map<String, String> block) {
         block['ws-opts.headers.host'] ??
         block['xhttp-opts.host'] ??
         block['httpupgrade-opts.host'] ??
-        '',
+        (block['h2-opts.host'] ?? '').replaceAll(_brackets, '').split(',').first.trim(),
     path:
         block['ws-opts.path'] ??
         block['grpc-opts.grpc-service-name'] ??
@@ -1162,40 +1304,50 @@ Map<String, Object?> _singBoxTls(FrontNode node) => <String, Object?>{
     },
 };
 
-Map<String, Object?>? _singBoxTransport(FrontNode node) =>
-    switch (node.network) {
-      'ws' => <String, Object?>{
-        'type': 'ws',
-        if (node.path.isNotEmpty) 'path': node.path,
-        if (node.host.isNotEmpty)
-          'headers': <String, Object?>{'Host': node.host},
-      },
-      'grpc' => <String, Object?>{
-        'type': 'grpc',
-        if (node.path.isNotEmpty) 'service_name': node.path,
-      },
-      'httpupgrade' => <String, Object?>{
-        'type': 'httpupgrade',
-        if (node.host.isNotEmpty) 'host': node.host,
-        if (node.path.isNotEmpty) 'path': node.path,
-      },
-      'h2' || 'http' => <String, Object?>{
-        'type': 'http',
-        if (node.host.isNotEmpty) 'host': <String>[node.host],
-        if (node.path.isNotEmpty) 'path': node.path,
-      },
-      _ => null,
-    };
+Map<String, Object?>? _singBoxTransport(FrontNode node) {
+  final ed = int.tryParse(
+    node.extra['max_early_data'] ?? node.extra['ed'] ?? '',
+  );
+  return switch (node.transport) {
+    'ws' => <String, Object?>{
+      'type': 'ws',
+      if (node.path.isNotEmpty) 'path': node.path,
+      if (node.host.isNotEmpty) 'headers': <String, Object?>{'Host': node.host},
+      if (ed != null && ed > 0) 'max_early_data': ed,
+      if ((node.extra['early_data_header_name'] ?? '').isNotEmpty)
+        'early_data_header_name': node.extra['early_data_header_name'],
+    },
+    'grpc' => <String, Object?>{
+      'type': 'grpc',
+      if (node.path.isNotEmpty) 'service_name': node.path,
+      'idle_timeout': node.extra['idle_timeout'] ?? '15s',
+      'ping_timeout': node.extra['ping_timeout'] ?? '15s',
+      'permit_without_stream': true,
+    },
+    'httpupgrade' => <String, Object?>{
+      'type': 'httpupgrade',
+      if (node.host.isNotEmpty) 'host': node.host,
+      if (node.path.isNotEmpty) 'path': node.path,
+      if (node.host.isNotEmpty)
+        'headers': <String, Object?>{'Host': node.host},
+    },
+    'h2' => <String, Object?>{
+      'type': 'http',
+      if (node.host.isNotEmpty) 'host': <String>[node.host],
+      if (node.path.isNotEmpty) 'path': node.path,
+      'idle_timeout': '15s',
+      'ping_timeout': '15s',
+    },
+    _ => null,
+  };
+}
 
 /// sing-box outbound 列表。shadowtls 需要一对 outbound
 /// （内层 SS detour 到 shadowtls）；wireguard 在 1.13+ 是 endpoint，
 /// 不走 outbound，由 [_singBoxConfig] 单独放进 endpoints。
 List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
-  if (node.network == 'xhttp') {
-    // sing-box 主线没有 xhttp transport；routeCore 已把这类节点
-    // 路由到 Xray，真走到这里就明确报错，不生成假配置。
-    throw UnsupportedError('XHTTP 传输只有 Xray 支持，不能用 sing-box 生成配置');
-  }
+  final invalid = validateTransport(node, CoreKind.singBox);
+  if (invalid != null) throw UnsupportedError(invalid);
   final base = <String, Object?>{
     'tag': 'proxy',
     'server': node.server,
@@ -1208,7 +1360,7 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       ...base,
       'method': node.method,
       'password': node.credential,
-      'network': 'tcp_and_udp',
+      'network': node.extra['udp'] == 'false' ? 'tcp' : 'tcp_and_udp',
     },
     FrontProtocol.vmess => <String, Object?>{
       'type': 'vmess',
@@ -1295,6 +1447,8 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       'idle_session_check_interval': '30s',
       'idle_session_timeout': '5m',
       'min_idle_session': 2,
+      if ((node.extra['padding_scheme'] ?? '').isNotEmpty)
+        'padding_scheme': node.extra['padding_scheme']!.split('\n'),
       'tls': _singBoxTls(node),
     },
     FrontProtocol.shadowtls => <String, Object?>{
@@ -1317,6 +1471,11 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       if (node.username.isNotEmpty) 'username': node.username,
       if (node.credential.isNotEmpty) 'password': node.credential,
       if (node.extra['quic'] == 'true') 'quic': true,
+      if (node.extra['quic'] == 'true' &&
+          const <String>{'bbr', 'bbr2', 'cubic', 'reno'}
+              .contains(node.extra['quic_congestion_control'] ?? node.extra['quic-congestion-control']))
+        'quic_congestion_control':
+            node.extra['quic_congestion_control'] ?? node.extra['quic-congestion-control'],
       // naive 的 tls 只支持 server_name / certificate / ech，
       // insecure、utls、alpn 写进去会被核心拒绝，必须剔除。
       'tls': <String, Object?>{
@@ -1468,19 +1627,39 @@ Map<String, Object?> _singBoxConfig(
 }
 
 Map<String, Object?> _xrayStreamSettings(FrontNode node) {
+  final invalid = validateTransport(node, CoreKind.xray);
+  if (invalid != null) throw UnsupportedError(invalid);
   final security = node.isReality
       ? 'reality'
       : (node.tls ? 'tls' : 'none');
-  final xhttpExtra = node.network == 'xhttp'
-      ? _xhttpExtra(node.extra['extra'])
-      : null;
+  // XHTTP extra：订阅 extra JSON + 独立 padding 参数合并。
+  Map<String, Object?>? xhttpExtra;
+  if (node.transport == 'xhttp') {
+    final base = _xhttpExtra(node.extra['extra']);
+    xhttpExtra = <String, Object?>{
+      if (base is Map)
+        for (final e in base.entries) '${e.key}': e.value,
+      if ((node.extra['x-padding-bytes'] ?? node.extra['xPaddingBytes'] ?? '').isNotEmpty)
+        'xPaddingBytes': node.extra['x-padding-bytes'] ?? node.extra['xPaddingBytes'],
+      if ((node.extra['sc-max-each-post-bytes'] ?? '').isNotEmpty)
+        'scMaxEachPostBytes': int.tryParse(node.extra['sc-max-each-post-bytes']!) ?? node.extra['sc-max-each-post-bytes'],
+      if ((node.extra['sc-min-posts-interval-ms'] ?? '').isNotEmpty)
+        'scMinPostsIntervalMs': int.tryParse(node.extra['sc-min-posts-interval-ms']!) ?? node.extra['sc-min-posts-interval-ms'],
+      if ((node.extra['sc-max-buffered-posts'] ?? '').isNotEmpty)
+        'scMaxBufferedPosts': int.tryParse(node.extra['sc-max-buffered-posts']!) ?? node.extra['sc-max-buffered-posts'],
+    };
+    if (xhttpExtra.isEmpty) xhttpExtra = null;
+  }
+  final ed = int.tryParse(node.extra['max_early_data'] ?? node.extra['ed'] ?? '');
   return <String, Object?>{
-    'network': switch (node.network) {
+    'network': switch (node.transport) {
       'ws' => 'ws',
       'grpc' => 'grpc',
-      'h2' || 'http' => 'h2',
+      'h2' => 'h2',
       'httpupgrade' => 'httpupgrade',
       'xhttp' => 'xhttp',
+      'kcp' => 'kcp',
+      'quic' => 'quic',
       _ => 'tcp',
     },
     'security': security,
@@ -1490,6 +1669,8 @@ Map<String, Object?> _xrayStreamSettings(FrontNode node) {
         if (node.insecure) 'allowInsecure': true,
         if (node.alpn.isNotEmpty) 'alpn': node.alpn,
         if (node.fingerprint.isNotEmpty) 'fingerprint': node.fingerprint,
+        if ((node.extra['ech'] ?? '').isNotEmpty)
+          'echConfigList': node.extra['ech'],
       },
     if (security == 'reality')
       'realitySettings': <String, Object?>{
@@ -1497,33 +1678,82 @@ Map<String, Object?> _xrayStreamSettings(FrontNode node) {
         'fingerprint': node.fingerprint.isEmpty ? 'chrome' : node.fingerprint,
         'publicKey': node.publicKey,
         'shortId': node.shortId,
+        if ((node.extra['spx'] ?? '').isNotEmpty) 'spiderX': node.extra['spx'],
       },
-    if (node.network == 'ws')
+    if (node.transport == 'tcp' && node.extra['headerType'] == 'http')
+      'tcpSettings': <String, Object?>{
+        'header': <String, Object?>{
+          'type': 'http',
+          'request': <String, Object?>{
+            'path': <String>[node.path.isEmpty ? '/' : node.path],
+            if (node.host.isNotEmpty)
+              'headers': <String, Object?>{
+                'Host': <String>[node.host],
+              },
+          },
+        },
+      },
+    if (node.transport == 'ws')
       'wsSettings': <String, Object?>{
         if (node.path.isNotEmpty) 'path': node.path,
+        if (node.host.isNotEmpty) 'host': node.host,
         if (node.host.isNotEmpty)
           'headers': <String, Object?>{'Host': node.host},
+        if (ed != null && ed > 0) 'maxEarlyData': ed,
+        if ((node.extra['early_data_header_name'] ?? '').isNotEmpty)
+          'earlyDataHeaderName': node.extra['early_data_header_name'],
       },
-    if (node.network == 'grpc')
+    if (node.transport == 'grpc')
       'grpcSettings': <String, Object?>{
         if (node.path.isNotEmpty) 'serviceName': node.path,
         if ((node.extra['authority'] ?? '').isNotEmpty)
           'authority': node.extra['authority'],
-        if (node.extra['mode'] == 'multi') 'multiMode': true,
+        'multiMode': node.extra['mode'] == 'multi',
+        'idle_timeout': int.tryParse(node.extra['idle_timeout'] ?? '') ?? 60,
+        'health_check_timeout': 20,
+        'permit_without_stream': true,
+        'initial_windows_size': 1048576,
       },
-    if (node.network == 'xhttp')
+    if (node.transport == 'xhttp')
       'xhttpSettings': <String, Object?>{
         if (node.path.isNotEmpty) 'path': node.path,
         if (node.host.isNotEmpty) 'host': node.host,
-        'mode': (node.extra['mode'] ?? '').isEmpty
-            ? 'auto'
-            : node.extra['mode'],
+        'mode': (node.extra['mode'] ?? '').isEmpty ? 'auto' : node.extra['mode'],
         if (xhttpExtra != null) 'extra': xhttpExtra,
       },
-    if (node.network == 'httpupgrade')
+    if (node.transport == 'httpupgrade')
       'httpupgradeSettings': <String, Object?>{
         if (node.host.isNotEmpty) 'host': node.host,
         if (node.path.isNotEmpty) 'path': node.path,
+        if (node.host.isNotEmpty)
+          'headers': <String, Object?>{'Host': node.host},
+      },
+    if (node.transport == 'h2')
+      'httpSettings': <String, Object?>{
+        if (node.host.isNotEmpty) 'host': <String>[node.host],
+        if (node.path.isNotEmpty) 'path': node.path,
+      },
+    if (node.transport == 'kcp')
+      'kcpSettings': <String, Object?>{
+        'mtu': int.tryParse(node.extra['mtu'] ?? '') ?? 1350,
+        'tti': int.tryParse(node.extra['tti'] ?? '') ?? 50,
+        'uplinkCapacity': int.tryParse(node.extra['uplinkCapacity'] ?? '') ?? 12,
+        'downlinkCapacity': int.tryParse(node.extra['downlinkCapacity'] ?? '') ?? 100,
+        'congestion': node.extra['congestion'] == 'true',
+        'readBufferSize': 2,
+        'writeBufferSize': 2,
+        'header': <String, Object?>{
+          'type': node.extra['headerType'] ?? 'none',
+        },
+        if ((node.extra['seed'] ?? '').isNotEmpty) 'seed': node.extra['seed'],
+      },
+    if (node.transport == 'quic')
+      'quicSettings': <String, Object?>{
+        'security': node.extra['quicSecurity'] ?? 'none',
+        if ((node.extra['key'] ?? '').isNotEmpty) 'key': node.extra['key'],
+        'header': <String, Object?>{
+          'type': node.extra['headerType'] ?? 'none',
+        },
       },
   };
 }
