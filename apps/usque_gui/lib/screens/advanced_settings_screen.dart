@@ -8,7 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/app_models.dart';
 import '../models/endpoint_subscriptions.dart';
-import '../models/front_proxy.dart';
+import '../models/openvpn_buff.dart';
 import '../state/app_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/context_help_button.dart';

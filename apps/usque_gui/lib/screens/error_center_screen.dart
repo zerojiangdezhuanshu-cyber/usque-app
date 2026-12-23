@@ -5,13 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../models/front_proxy.dart';
+import '../models/openvpn_buff.dart';
 import '../state/app_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/usque_dialog.dart';
 import 'advanced_settings_screen.dart';
 import 'diagnostics_screen.dart';
-import 'front_proxy_screen.dart';
+import 'openvpn_buff_screen.dart';
 
 /// 错误中心：常见问题中文原因 + 一键修复（能真执行的才给按钮）+ 分步教程。
 ///
@@ -46,8 +46,8 @@ class _ErrorCenterScreenState extends State<ErrorCenterScreen> {
         await _confirmClearCache();
       case ErrorFixAction.openDiagnostics:
         openDiagnostics(context, controller);
-      case ErrorFixAction.openFrontProxy:
-        _open(FrontProxyScreen(controller: controller));
+      case ErrorFixAction.openOpenVpn:
+        _open(OpenVpnBuffScreen(controller: controller));
       case ErrorFixAction.openAdvanced:
         _open(AdvancedSettingsScreen(controller: controller));
       default:
@@ -105,7 +105,7 @@ class _ErrorCenterScreenState extends State<ErrorCenterScreen> {
         content: const Text(
           '将只删除：\n'
           '· 本地缓存类记录（检查时间戳等缓存键）\n'
-          '· 系统临时目录里的 mono 缓存文件与前置核心临时配置\n\n'
+          '· 系统临时目录里的 mono 缓存文件与旧版前置核心临时配置（已移除功能残留）\n\n'
           '不会动：账号、订阅链接与节点、全部设置、诊断记录。\n'
           '清完建议重启 Mono 让缓存重新生成。',
         ),
@@ -128,7 +128,7 @@ class _ErrorCenterScreenState extends State<ErrorCenterScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       // 只清缓存类键：键名含 cache 的，加上已知的检查时间戳缓存键。
-      // 账号/订阅（mono_front_*）/设置键一律不动。
+      // 账号/设置键一律不动（旧 mono_front_* 订阅数据不再读取）。
       const cacheKeys = <String>{
         'ads_last_checked',
         'ads_next_check',
@@ -139,7 +139,7 @@ class _ErrorCenterScreenState extends State<ErrorCenterScreen> {
           if (await prefs.remove(key)) removedKeys++;
         }
       }
-      // 临时目录 mono 缓存文件 + 前置核心临时配置（含凭据，顺手清掉）。
+      // 临时目录 mono 缓存 + 旧前置核心临时配置残留（含凭据，顺手清掉）。
       final tempDir = Directory.systemTemp;
       await for (final entity in tempDir.list(followLinks: false)) {
         if (entity is! File) continue;
@@ -280,7 +280,7 @@ class _ErrorCenterScreenState extends State<ErrorCenterScreen> {
           ),
           ContentGroup(
             title: 'DNS 预设速查',
-            hint: '在高级设置 DNS 区或前置代理页可直接选预设填入；'
+            hint: '在高级设置 DNS 区可直接选预设填入；'
                 'DoH/DoT 加密查询，防泄漏优先选 DoH。',
             children: <Widget>[
               for (final preset in dnsPresets)

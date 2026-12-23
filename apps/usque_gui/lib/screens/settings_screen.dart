@@ -15,7 +15,7 @@ import 'about_screen.dart';
 import 'advanced_settings_screen.dart';
 import 'diagnostics_screen.dart';
 import 'error_center_screen.dart';
-import 'front_proxy_screen.dart';
+import 'openvpn_buff_screen.dart';
 import 'geo_direct_settings_screen.dart';
 import 'network_quality_screen.dart';
 import 'per_app_proxy_screen.dart';
@@ -213,11 +213,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     LinkRow(
                       icon: LucideIcons.waypoints,
-                      title: '前置代理（机场订阅）',
-                      subtitle: '本地 → 机场节点 → WARP，sing-box / Xray 双核心',
+                      title: 'OpenVPN 优化（Buff）',
+                      subtitle: 'WARP→OpenVPN / 直连 OpenVPN，TCP·UDP 优化开关',
                       onTap: () => _open(
                         context,
-                        FrontProxyScreen(controller: controller),
+                        OpenVpnBuffScreen(controller: controller),
                       ),
                     ),
                     LinkRow(

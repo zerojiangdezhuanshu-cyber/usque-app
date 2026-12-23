@@ -1,0 +1,856 @@
+/// ゼロ OpenVPN 优化（Buff）模型 + DNS 预设 + 错误指南。
+///
+/// v1.0 起机场前置代理（订阅节点 / sing-box / Xray 前置核心）已整体移除，
+/// Buff 只服务 OpenVPN 出口：直连 OpenVPN，或 WARP→OpenVPN 链式出口。
+/// 铁律：只用 .ovpn 里已公开的 remote/端口/协议，绝不猜测未公开的
+/// TCP/UDP 或端口；配置里没有的协议就是没有。
+library;
+
+// ---------------------------------------------------------------------------
+// DNS 预设（高级设置 / 错误中心共用）
+// ---------------------------------------------------------------------------
+
+class DnsPreset {
+  const DnsPreset({
+    required this.id,
+    required this.name,
+    required this.plainV4,
+    required this.plainV6,
+    required this.dohUrl,
+    required this.dotHost,
+    required this.note,
+  });
+
+  final String id;
+  final String name;
+  final String plainV4;
+  final String plainV6;
+  final String dohUrl;
+  final String dotHost;
+  final String note;
+}
+
+const List<DnsPreset> dnsPresets = <DnsPreset>[
+  DnsPreset(id: 'cloudflare', name: 'Cloudflare', plainV4: '1.1.1.1', plainV6: '2606:4700:4700::1111', dohUrl: 'https://cloudflare-dns.com/dns-query', dotHost: 'one.one.one.one', note: '速度快、不记录查询。'),
+  DnsPreset(id: 'google', name: 'Google', plainV4: '8.8.8.8', plainV6: '2001:4860:4860::8888', dohUrl: 'https://dns.google/dns-query', dotHost: 'dns.google', note: '解析结果最全。'),
+  DnsPreset(id: 'quad9', name: 'Quad9', plainV4: '9.9.9.9', plainV6: '2620:fe::fe', dohUrl: 'https://dns.quad9.net/dns-query', dotHost: 'dns.quad9.net', note: '带恶意域名拦截，隐私取向。'),
+  DnsPreset(id: 'alidns', name: '阿里 AliDNS', plainV4: '223.5.5.5', plainV6: '2400:3200::1', dohUrl: 'https://dns.alidns.com/dns-query', dotHost: 'dns.alidns.com', note: '国内直连解析快。'),
+  DnsPreset(id: 'dnspod', name: '腾讯 DNSPod', plainV4: '119.29.29.29', plainV6: '2402:4e00::', dohUrl: 'https://doh.pub/dns-query', dotHost: 'dot.pub', note: '国内直连解析快。'),
+  DnsPreset(id: 'adguard', name: 'AdGuard', plainV4: '94.140.14.14', plainV6: '2a10:50c0::ad1:ff', dohUrl: 'https://dns.adguard-dns.com/dns-query', dotHost: 'dns.adguard-dns.com', note: '拦截广告/追踪域名。'),
+  DnsPreset(id: 'opendns', name: 'OpenDNS', plainV4: '208.67.222.222', plainV6: '2620:119:35::35', dohUrl: 'https://doh.opendns.com/dns-query', dotHost: '', note: 'Cisco 运营，稳定。'),
+  DnsPreset(id: 'nextdns', name: 'NextDNS', plainV4: '45.90.28.0', plainV6: '2a07:a8c0::', dohUrl: 'https://dns.nextdns.io/dns-query', dotHost: 'dns.nextdns.io', note: '公共端点；个人配置 ID 可填自定义。'),
+  DnsPreset(id: 'mullvad', name: 'Mullvad', plainV4: '194.242.2.2', plainV6: '2a07:e340::2', dohUrl: 'https://dns.mullvad.net/dns-query', dotHost: 'dns.mullvad.net', note: '隐私取向，不记录。'),
+  DnsPreset(id: 'controld', name: 'Control D', plainV4: '76.76.2.0', plainV6: '2606:1a40::', dohUrl: 'https://freedns.controld.com/p0', dotHost: 'p0.freedns.controld.com', note: '无过滤公共端点。'),
+  DnsPreset(id: 'cleanbrowsing', name: 'CleanBrowsing', plainV4: '185.228.168.9', plainV6: '2a0d:2a00:1::2', dohUrl: 'https://security-filter-dns.cleanbrowsing.org/dns-query', dotHost: 'security-filter-dns.cleanbrowsing.org', note: '安全过滤档。'),
+  DnsPreset(id: 'yandex', name: 'Yandex', plainV4: '77.88.8.8', plainV6: '2a02:6b8::feed:0ff', dohUrl: 'https://common.dot.dns.yandex.net/dns-query', dotHost: 'common.dot.dns.yandex.net', note: '备用解析。'),
+  DnsPreset(id: 'custom', name: '自定义', plainV4: '', plainV6: '', dohUrl: '', dotHost: '', note: '自己填地址；DoH 需完整 https://…/dns-query。'),
+];
+
+DnsPreset dnsPresetById(String? id) => dnsPresets.firstWhere(
+  (preset) => preset.id == id,
+  orElse: () => dnsPresets.first,
+);
+
+// ---------------------------------------------------------------------------
+// .ovpn 分析：只认配置里已公开的 remote / 协议
+// ---------------------------------------------------------------------------
+
+class OvpnRemote {
+  const OvpnRemote(this.host, this.port, this.proto);
+  final String host;
+  final int port;
+
+  /// 'tcp' / 'udp' / ''（配置未写明，跟随全局 proto 或默认 udp）。
+  final String proto;
+  String get label => '$host:$port${proto.isEmpty ? '' : ' $proto'}';
+}
+
+class OvpnAnalysis {
+  const OvpnAnalysis({
+    required this.remotes,
+    required this.globalProto,
+    required this.hasTlsCrypt,
+    required this.hasTlsAuth,
+    required this.hasComp,
+    required this.cipher,
+    required this.hasRouteNopull,
+    required this.hasRedirectGateway,
+    required this.needsAuth,
+  });
+
+  final List<OvpnRemote> remotes;
+
+  /// 全局 proto 指令：'tcp' / 'udp' / ''。
+  final String globalProto;
+  final bool hasTlsCrypt;
+  final bool hasTlsAuth;
+  final bool hasComp;
+  final String cipher;
+  final bool hasRouteNopull;
+  final bool hasRedirectGateway;
+  final bool needsAuth;
+
+  /// 配置实际公开的协议集合（remote 后缀 + 全局 proto）。
+  Set<String> get publishedProtos {
+    final set = <String>{};
+    for (final r in remotes) {
+      if (r.proto.isNotEmpty) set.add(r.proto);
+    }
+    if (globalProto.isNotEmpty) set.add(globalProto);
+    return set;
+  }
+
+  bool get isTcp => publishedProtos.contains('tcp') && !publishedProtos.contains('udp');
+  bool get isUdp => !publishedProtos.contains('tcp');
+}
+
+final RegExp _lineBreaks = RegExp(r'\r?\n');
+
+OvpnAnalysis analyzeOvpn(String ovpn) {
+  final remotes = <OvpnRemote>[];
+  var globalProto = '';
+  var cipher = '';
+  var tlsCrypt = false, tlsAuth = false, comp = false;
+  var nopull = false, redirect = false, auth = false;
+  var inBlock = false;
+  for (final raw in ovpn.split(_lineBreaks)) {
+    final line = raw.trim();
+    final lower = line.toLowerCase();
+    if (lower.startsWith('<') && !lower.startsWith('</')) inBlock = true;
+    if (lower.startsWith('</')) inBlock = false;
+    if (inBlock || line.isEmpty || line.startsWith('#') || line.startsWith(';')) {
+      if (lower.startsWith('<tls-crypt')) tlsCrypt = true;
+      if (lower.startsWith('<tls-auth')) tlsAuth = true;
+      continue;
+    }
+    final parts = lower.split(RegExp(r'\s+'));
+    switch (parts.first) {
+      case 'remote':
+        if (parts.length >= 3) {
+          final port = int.tryParse(parts[2]);
+          if (port != null) {
+            var proto = parts.length >= 4 ? parts[3] : '';
+            if (proto.startsWith('tcp')) proto = 'tcp';
+            if (proto.startsWith('udp')) proto = 'udp';
+            if (proto != 'tcp' && proto != 'udp') proto = '';
+            remotes.add(OvpnRemote(parts[1], port, proto));
+          }
+        }
+      case 'proto':
+        if (parts.length >= 2) {
+          globalProto = parts[1].startsWith('tcp') ? 'tcp' : 'udp';
+        }
+      case 'cipher':
+      case 'data-ciphers':
+        if (parts.length >= 2) cipher = parts[1];
+      case 'tls-crypt':
+      case 'tls-crypt-v2':
+        tlsCrypt = true;
+      case 'tls-auth':
+        tlsAuth = true;
+      case 'comp-lzo':
+      case 'compress':
+        comp = true;
+      case 'route-nopull':
+        nopull = true;
+      case 'redirect-gateway':
+        redirect = true;
+      case 'auth-user-pass':
+        auth = true;
+    }
+  }
+  return OvpnAnalysis(
+    remotes: remotes,
+    globalProto: globalProto,
+    hasTlsCrypt: tlsCrypt,
+    hasTlsAuth: tlsAuth,
+    hasComp: comp,
+    cipher: cipher,
+    hasRouteNopull: nopull,
+    hasRedirectGateway: redirect,
+    needsAuth: auth,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// OpenVPN Buff 设置
+// ---------------------------------------------------------------------------
+
+/// 全部 OpenVPN 优化开关。单选字段天然互斥；跨项冲突由 [ovpnBuffConflicts]
+/// 提示，生成配置时自动跳过不兼容项，不写假指令。
+class OvpnBuffSettings {
+  const OvpnBuffSettings({
+    this.preset = 'allround',
+    this.mode = 'warp', // warp=WARP→OpenVPN / direct=直连 OpenVPN
+    this.preferProto = 'auto', // auto/tcp/udp（仅配置双公开时生效）
+    this.remoteRandom = false,
+    this.bufKb = 1024, // sndbuf/rcvbuf
+    this.mtu = 1400, // tun-mtu，0=不写
+    this.mssfix = true,
+    this.keepalive = 'normal', // off/normal/aggressive
+    this.inactiveSec = 0, // 0=不写
+    this.reconnect = 'normal', // off/normal/aggressive
+    this.connectTimeout = 30,
+    this.handWindow = 60,
+    this.tranWindow = 3600,
+    this.serverPoll = 10, // 0=不写
+    this.authRetry = true,
+    this.reneg = 0, // -1=默认不写 / 0=不断 / 3600
+    this.persist = true,
+    this.explicitExit = true,
+    this.replay = true,
+    this.tcpNoDelay = true,
+    this.fastIo = true, // 仅注释（Windows 不支持）
+    this.float = false,
+    this.nobind = true,
+    this.localPort = 0, // 0=不绑定
+    this.dco = 'auto', // auto/off(disable-dco)
+    this.cipherNegotiate = true,
+    this.stripComp = true,
+    this.dnsLeak = true,
+    this.routeMode = 'keep', // keep/redirect
+    this.ipv6Mode = 'keep', // keep/block
+    this.killSwitch = true,
+    this.verb = 3,
+    this.probeFirst = true, // 拨号前探测 remote 并按可达/延迟排序
+    this.dialStrategy = 'ranked', // ranked 探测排序快切 / sequential 顺序 / random 随机
+    this.cipherPref = 'negotiate', // negotiate/aesgcm/chacha/keep
+    this.dnsFast = false, // dhcp-option 快速 DNS（覆盖服务器下发）
+    this.watchdog = true, // ping/ping-restart 看门狗（覆盖 keepalive 的 ping 值）
+  });
+
+  final String preset;
+  final String mode;
+  final String preferProto;
+  final bool remoteRandom;
+  final int bufKb;
+  final int mtu;
+  final bool mssfix;
+  final String keepalive;
+  final int inactiveSec;
+  final String reconnect;
+  final int connectTimeout;
+  final int handWindow;
+  final int tranWindow;
+  final int serverPoll;
+  final bool authRetry;
+  final int reneg;
+  final bool persist;
+  final bool explicitExit;
+  final bool replay;
+  final bool tcpNoDelay;
+  final bool fastIo;
+  final bool float;
+  final bool nobind;
+  final int localPort;
+  final String dco;
+  final bool cipherNegotiate;
+  final bool stripComp;
+  final bool dnsLeak;
+  final String routeMode;
+  final String ipv6Mode;
+  final bool killSwitch;
+  final int verb;
+  final bool probeFirst;
+  final String dialStrategy;
+  final String cipherPref;
+  final bool dnsFast;
+  final bool watchdog;
+
+  OvpnBuffSettings copyWith({
+    String? preset, String? mode, String? preferProto, bool? remoteRandom,
+    int? bufKb, int? mtu, bool? mssfix, String? keepalive, int? inactiveSec,
+    String? reconnect, int? connectTimeout, int? handWindow, int? tranWindow,
+    int? serverPoll, bool? authRetry, int? reneg, bool? persist,
+    bool? explicitExit, bool? replay, bool? tcpNoDelay, bool? fastIo,
+    bool? float, bool? nobind, int? localPort, String? dco,
+    bool? cipherNegotiate, bool? stripComp, bool? dnsLeak, String? routeMode,
+    String? ipv6Mode, bool? killSwitch, int? verb,
+  }) => OvpnBuffSettings(
+    preset: preset ?? this.preset, mode: mode ?? this.mode,
+    preferProto: preferProto ?? this.preferProto,
+    remoteRandom: remoteRandom ?? this.remoteRandom,
+    bufKb: bufKb ?? this.bufKb, mtu: mtu ?? this.mtu,
+    mssfix: mssfix ?? this.mssfix, keepalive: keepalive ?? this.keepalive,
+    inactiveSec: inactiveSec ?? this.inactiveSec,
+    reconnect: reconnect ?? this.reconnect,
+    connectTimeout: connectTimeout ?? this.connectTimeout,
+    handWindow: handWindow ?? this.handWindow,
+    tranWindow: tranWindow ?? this.tranWindow,
+    serverPoll: serverPoll ?? this.serverPoll,
+    authRetry: authRetry ?? this.authRetry, reneg: reneg ?? this.reneg,
+    persist: persist ?? this.persist, explicitExit: explicitExit ?? this.explicitExit,
+    replay: replay ?? this.replay, tcpNoDelay: tcpNoDelay ?? this.tcpNoDelay,
+    fastIo: fastIo ?? this.fastIo, float: float ?? this.float,
+    nobind: nobind ?? this.nobind, localPort: localPort ?? this.localPort,
+    dco: dco ?? this.dco, cipherNegotiate: cipherNegotiate ?? this.cipherNegotiate,
+    stripComp: stripComp ?? this.stripComp, dnsLeak: dnsLeak ?? this.dnsLeak,
+    routeMode: routeMode ?? this.routeMode, ipv6Mode: ipv6Mode ?? this.ipv6Mode,
+    killSwitch: killSwitch ?? this.killSwitch, verb: verb ?? this.verb,
+    probeFirst: probeFirst ?? this.probeFirst,
+    dialStrategy: dialStrategy ?? this.dialStrategy,
+    cipherPref: cipherPref ?? this.cipherPref,
+    dnsFast: dnsFast ?? this.dnsFast, watchdog: watchdog ?? this.watchdog,
+  );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'preset': preset, 'mode': mode, 'preferProto': preferProto,
+    'remoteRandom': remoteRandom, 'bufKb': bufKb, 'mtu': mtu,
+    'mssfix': mssfix, 'keepalive': keepalive, 'inactiveSec': inactiveSec,
+    'reconnect': reconnect, 'connectTimeout': connectTimeout,
+    'handWindow': handWindow, 'tranWindow': tranWindow,
+    'serverPoll': serverPoll, 'authRetry': authRetry, 'reneg': reneg,
+    'persist': persist, 'explicitExit': explicitExit, 'replay': replay,
+    'tcpNoDelay': tcpNoDelay, 'fastIo': fastIo, 'float': float,
+    'nobind': nobind, 'localPort': localPort, 'dco': dco,
+    'cipherNegotiate': cipherNegotiate, 'stripComp': stripComp,
+    'dnsLeak': dnsLeak, 'routeMode': routeMode, 'ipv6Mode': ipv6Mode,
+    'killSwitch': killSwitch, 'verb': verb, 'probeFirst': probeFirst,
+    'dialStrategy': dialStrategy, 'cipherPref': cipherPref,
+    'dnsFast': dnsFast, 'watchdog': watchdog,
+  };
+
+  static OvpnBuffSettings fromJson(Object? raw) {
+    if (raw is! Map) return const OvpnBuffSettings();
+    const d = OvpnBuffSettings();
+    bool b(String k, bool v) => raw[k] is bool ? raw[k] as bool : v;
+    String s(String k, String v) => raw[k] is String ? raw[k] as String : v;
+    int i(String k, int v) => raw[k] is num ? (raw[k] as num).toInt() : v;
+    return OvpnBuffSettings(
+      preset: s('preset', d.preset), mode: s('mode', d.mode),
+      preferProto: s('preferProto', d.preferProto),
+      remoteRandom: b('remoteRandom', d.remoteRandom),
+      bufKb: i('bufKb', d.bufKb), mtu: i('mtu', d.mtu),
+      mssfix: b('mssfix', d.mssfix), keepalive: s('keepalive', d.keepalive),
+      inactiveSec: i('inactiveSec', d.inactiveSec),
+      reconnect: s('reconnect', d.reconnect),
+      connectTimeout: i('connectTimeout', d.connectTimeout),
+      handWindow: i('handWindow', d.handWindow),
+      tranWindow: i('tranWindow', d.tranWindow),
+      serverPoll: i('serverPoll', d.serverPoll),
+      authRetry: b('authRetry', d.authRetry), reneg: i('reneg', d.reneg),
+      persist: b('persist', d.persist), explicitExit: b('explicitExit', d.explicitExit),
+      replay: b('replay', d.replay), tcpNoDelay: b('tcpNoDelay', d.tcpNoDelay),
+      fastIo: b('fastIo', d.fastIo), float: b('float', d.float),
+      nobind: b('nobind', d.nobind), localPort: i('localPort', d.localPort),
+      dco: s('dco', d.dco), cipherNegotiate: b('cipherNegotiate', d.cipherNegotiate),
+      stripComp: b('stripComp', d.stripComp), dnsLeak: b('dnsLeak', d.dnsLeak),
+      routeMode: s('routeMode', d.routeMode), ipv6Mode: s('ipv6Mode', d.ipv6Mode),
+      killSwitch: b('killSwitch', d.killSwitch), verb: i('verb', d.verb),
+      probeFirst: b('probeFirst', d.probeFirst),
+      dialStrategy: s('dialStrategy', d.dialStrategy),
+      cipherPref: s('cipherPref', d.cipherPref),
+      dnsFast: b('dnsFast', d.dnsFast), watchdog: b('watchdog', d.watchdog),
+    );
+  }
+}
+
+/// 预设：冲突在此一并取舍；手动改任一项变「自定义」。
+OvpnBuffSettings ovpnBuffPreset(String id, OvpnBuffSettings cur) {
+  final base = cur.copyWith(preset: id);
+  return switch (id) {
+    'stable' => base.copyWith(bufKb: 1024, mtu: 1360, keepalive: 'aggressive',
+        reconnect: 'aggressive', connectTimeout: 30, handWindow: 120,
+        serverPoll: 5, persist: true, explicitExit: true, replay: true,
+        probeFirst: true, dialStrategy: 'ranked', watchdog: true,
+        reneg: 0, dnsLeak: true, killSwitch: true, remoteRandom: false),
+    'speed' => base.copyWith(bufKb: 2048, mtu: 1400, keepalive: 'normal',
+        reconnect: 'aggressive', connectTimeout: 10, handWindow: 30,
+        serverPoll: 5, tcpNoDelay: true, fastIo: true, dco: 'auto',
+        stripComp: true, reneg: 0, probeFirst: true,
+        dialStrategy: 'ranked', dnsFast: true, watchdog: true),
+    'antiblock' => base.copyWith(mtu: 1280, mssfix: true, keepalive: 'aggressive',
+        reconnect: 'aggressive', connectTimeout: 30, handWindow: 120,
+        tranWindow: 3600, dnsLeak: true, ipv6Mode: 'block',
+        routeMode: 'redirect', killSwitch: true, stripComp: true),
+    'powersave' => base.copyWith(bufKb: 256, mtu: 1400, keepalive: 'off',
+        reconnect: 'normal', connectTimeout: 60, handWindow: 120,
+        serverPoll: 20, explicitExit: false, verb: 1),
+    _ => const OvpnBuffSettings().copyWith(mode: cur.mode), // allround 全方面综合
+  };
+}
+
+const List<(String, String, String)> ovpnBuffPresets = <(String, String, String)>[
+  ('allround', '全方面综合', '速度/稳定/抗封锁/防护均衡，默认推荐'),
+  ('stable', '稳定优先', '激进保活+快重连，断线早发现早恢复'),
+  ('speed', '速度优先', '大缓冲+DCO+去压缩，吞吐拉满'),
+  ('antiblock', '抗封锁优先', '小 MTU 防分片+全流量走隧道+防泄漏'),
+  ('powersave', '省电', '少保活少轮询，适合挂机'),
+  ('custom', '自定义', '手动改任一项自动变自定义'),
+];
+
+/// 冲突/提醒：结合当前 .ovpn 分析。生成时不兼容项自动跳过。
+List<String> ovpnBuffConflicts(OvpnBuffSettings b, OvpnAnalysis? a) {
+  final out = <String>[];
+  if (b.nobind && b.localPort > 0) {
+    out.add('nobind 与固定本地端口冲突：生成时只写 nobind，端口被忽略。');
+  }
+  if (b.float && b.localPort > 0) {
+    out.add('float（允许服务器换源地址）与固定本地端口不建议同开。');
+  }
+  if (b.inactiveSec > 0 && b.keepalive == 'off') {
+    out.add('inactive 空闲断开 + 关保活：隧道可能被误判空闲断开。');
+  }
+  if (b.handWindow < b.connectTimeout) {
+    out.add('hand-window 小于 connect-timeout：握手窗口太短易超时，建议调大。');
+  }
+  if (b.dialStrategy == 'ranked' && b.remoteRandom) {
+    out.add('探测排序拨号与 remote-random 冲突：排序模式生成时关随机，按探测名次试。');
+  }
+  if (b.watchdog && b.keepalive == 'off') {
+    out.add('看门狗 ping/ping-restart 会覆盖省电保活：断线发现更快但更费电。');
+  }
+  if (b.dnsFast) {
+    out.add('快速 DNS 覆盖服务器下发 DNS：内网域名可能解析不了，异常时关掉。');
+  }
+  if (b.cipherPref == 'chacha') {
+    out.add('ChaCha20 优先适合无 AES 硬件加速的设备；服务器不支持会自动协商回退。');
+  }
+  if (b.dco == 'off') {
+    out.add('已关 DCO 内核加速：兼容性更好但吞吐下降；fragment/comp 本就与 DCO 冲突。');
+  }
+  if (a != null) {
+    final protos = a.publishedProtos;
+    if (b.preferProto != 'auto' && !protos.contains(b.preferProto)) {
+      out.add('配置只公开 ${protos.isEmpty ? '未写明协议' : protos.join('/')}，'
+          '没有 ${b.preferProto}——不猜未公开协议，偏好不生效。');
+    }
+    if (b.explicitExit && a.isTcp) {
+      out.add('explicit-exit-notify 只对 UDP 有效，TCP 配置生成时跳过。');
+    }
+    if (b.tcpNoDelay && a.isUdp) {
+      out.add('tcp-nodelay 只对 TCP 有效，UDP 配置生成时跳过。');
+    }
+    if (b.mode == 'warp' && a.isUdp) {
+      out.add('WARP→OpenVPN：UDP 不能走 socks-proxy，靠链式出口引擎承载；'
+          'TCP 则写 socks-proxy 127.0.0.1:1080。');
+    }
+    if (b.routeMode == 'redirect' && a.hasRouteNopull) {
+      out.add('配置有 route-nopull，与 redirect-gateway 冲突：生成时跳过 redirect。');
+    }
+    if (a.hasComp && b.stripComp) {
+      out.add('配置含 comp-lzo/compress：已按 Buff 移除（VORACLE 风险+DCO 冲突）；'
+          '若服务器强制压缩会连不上，关掉「去压缩」重试。');
+    }
+    if (a.hasTlsCrypt || a.hasTlsAuth) {
+      out.add('配置含 ${a.hasTlsCrypt ? 'tls-crypt' : 'tls-auth'} 密钥：原样保留，绝不剥离。');
+    }
+    if (b.cipherNegotiate && a.cipher.isEmpty) {
+      out.add('配置未写 cipher：协商开关无对象，跟随服务器下发。');
+    }
+    if (a.remotes.length > 1 && b.remoteRandom) {
+      out.add('remote-random 已开：多 remote 随机顺序，故障转移仍按列表重试。');
+    }
+  }
+  return out;
+}
+
+/// 生成优化后的 .ovpn：保留原 remote/proto/证书/密钥/tls-crypt/tls-auth，
+/// 只重写 Buff 管理的指令。绝不发明未公开的 remote/端口/协议；
+/// preferProto 仅在配置双公开时重排 remote 顺序（不增删）。
+String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
+    {List<OvpnRemote>? rankedRemotes}) {
+  final a = analyzeOvpn(ovpn);
+  const managed = <String>[
+    'socks-proxy', 'http-proxy', 'tcp-nodelay', 'sndbuf', 'rcvbuf', 'mssfix',
+    'keepalive', 'ping', 'ping-restart', 'ping-exit', 'persist-tun',
+    'persist-key', 'reneg-sec', 'connect-retry', 'connect-retry-max',
+    'resolv-retry', 'explicit-exit-notify', 'fast-io', 'replay-window',
+    'tun-mtu', 'fragment', 'auth-retry', 'server-poll-timeout',
+    'connect-timeout', 'hand-window', 'tran-window', 'inactive',
+    'remote-random', 'float', 'nobind', 'lport', 'local', 'disable-dco',
+    'block-outside-dns', 'redirect-gateway', 'verb', 'mute',
+  ];
+  final remoteLines = <String>[];
+  final kept = <String>[];
+  var inBlock = false;
+  for (final raw in ovpn.split(_lineBreaks)) {
+    final line = raw.trim();
+    final lower = line.toLowerCase();
+    if (lower.startsWith('<') && !lower.startsWith('</')) inBlock = true;
+    final wasBlock = inBlock;
+    if (lower.startsWith('</')) inBlock = false;
+    if (!wasBlock && line.isNotEmpty && !line.startsWith('#') && !line.startsWith(';')) {
+      final head = lower.split(RegExp(r'\s+')).first;
+      if (head == 'remote') {
+        remoteLines.add(line);
+        continue;
+      }
+      if (managed.contains(head)) continue;
+      if (b.stripComp && (head == 'comp-lzo' || head == 'compress')) continue;
+      if (b.cipherPref != 'keep' && head == 'data-ciphers') continue;
+      if (b.dnsFast && head == 'dhcp-option' &&
+          lower.contains('dns')) continue;
+      if (b.cipherNegotiate && head == 'cipher') {
+        // 保留为 fallback 并允许协商更强算法，不删原 cipher。
+        kept.add(line);
+        continue;
+      }
+    }
+    kept.add(raw);
+  }
+  // 探测排序优先：只重排已公开 remote，不增删不改端口/协议。
+  if (rankedRemotes != null && rankedRemotes.isNotEmpty) {
+    int rankOf(String line) {
+      final parts = line.toLowerCase().split(RegExp(r'\s+'));
+      for (var i = 0; i < rankedRemotes.length; i++) {
+        final r = rankedRemotes[i];
+        if (parts.length >= 3 && parts[1] == r.host &&
+            int.tryParse(parts[2]) == r.port) return i;
+      }
+      return rankedRemotes.length;
+    }
+    remoteLines.sort((x, y) => rankOf(x).compareTo(rankOf(y)));
+  }
+  // 双公开时按偏好重排 remote（只重排，不增删不改端口/协议）。
+  if (b.preferProto != 'auto' && a.publishedProtos.length > 1) {
+    remoteLines.sort((x, y) {
+      int rank(String l) => l.toLowerCase().contains(b.preferProto) ? 0 : 1;
+      return rank(x).compareTo(rank(y));
+    });
+  }
+  final isTcp = a.isTcp;
+  final ranked = b.dialStrategy == 'ranked';
+  final effConnectTimeout = ranked && b.connectTimeout > 10 ? 10 : b.connectTimeout;
+  final effRetryMax = b.reconnect == 'off'
+      ? 1
+      : (ranked ? (remoteLines.length * 2).clamp(2, 10) : 5);
+  final effServerPoll = ranked && (b.serverPoll == 0 || b.serverPoll > 5)
+      ? 5 : b.serverPoll;
+  final out = StringBuffer()
+    ..writeln('# ゼロ generated: OpenVPN Buff (${b.preset}, published remote only)')
+    ..writeln(remoteLines.join('\n'))
+    ..writeln(kept.join('\n').trim())
+    ..writeln()
+    ..writeln('verb ${b.verb}')
+    ..writeln('connect-timeout $effConnectTimeout')
+    ..writeln('hand-window ${b.handWindow}')
+    ..writeln('tran-window ${b.tranWindow}')
+    ..writeln('connect-retry ${b.reconnect == 'aggressive' ? 1 : 2} '
+        '${b.reconnect == 'aggressive' ? 5 : 10}')
+    ..writeln('connect-retry-max $effRetryMax')
+    ..writeln('resolv-retry ${b.reconnect == 'off' ? 0 : 5}')
+    ..writeln('sndbuf ${b.bufKb * 1024}')
+    ..writeln('rcvbuf ${b.bufKb * 1024}');
+  if ((b.remoteRandom || b.dialStrategy == 'random') &&
+      !ranked && remoteLines.length > 1) out.writeln('remote-random');
+  if (b.nobind) {
+    out.writeln('nobind');
+  } else if (b.localPort > 0) {
+    out.writeln('lport ${b.localPort}');
+  }
+  if (b.float) out.writeln('float');
+  if (b.persist) {
+    out
+      ..writeln('persist-tun')
+      ..writeln('persist-key');
+  }
+  if (b.reneg >= 0) out.writeln('reneg-sec ${b.reneg}');
+  if (b.authRetry) out.writeln('auth-retry nointeract');
+  if (effServerPoll > 0) out.writeln('server-poll-timeout $effServerPoll');
+  if (b.inactiveSec > 0) out.writeln('inactive ${b.inactiveSec}');
+  if (b.dco == 'off') out.writeln('disable-dco');
+  if (b.cipherNegotiate && a.cipher.isNotEmpty) {
+    out.writeln('data-ciphers-fallback ${a.cipher}');
+  }
+  // 保活：keepalive = ping + ping-restart 合写。
+  final ka = switch (b.keepalive) {
+    'aggressive' => isTcp ? '5 30' : '3 15',
+    'off' => '30 180',
+    _ => isTcp ? '10 60' : '5 30',
+  };
+  out.writeln('keepalive $ka');
+  if (!isTcp) {
+    if (b.explicitExit) out.writeln('explicit-exit-notify 1');
+    if (b.replay) out.writeln('replay-window 256 60');
+    if (b.mtu > 0) out.writeln('tun-mtu ${b.mtu}');
+    // mssfix 防外层分片；不写 fragment（与 DCO 冲突）。
+    if (b.mssfix) out.writeln('mssfix ${b.mtu > 0 ? b.mtu - 40 : 1360}');
+    if (b.fastIo) {
+      out.writeln('# fast-io  # Linux/macOS 可取消注释；Windows 不支持');
+    }
+  } else {
+    if (b.mssfix) out.writeln('mssfix ${b.mtu > 0 ? b.mtu : 1400}');
+    if (b.tcpNoDelay) out.writeln('tcp-nodelay');
+    if (b.mode == 'warp') out.writeln('socks-proxy 127.0.0.1 1080');
+  }
+  if (b.cipherPref != 'keep') {
+    final ciphers = switch (b.cipherPref) {
+      'chacha' => 'CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM',
+      'aesgcm' => 'AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305',
+      _ => 'AES-256-GCM:CHACHA20-POLY1305:AES-128-GCM',
+    };
+    out.writeln('data-ciphers $ciphers');
+  }
+  if (b.watchdog) {
+    // 看门狗覆盖 keepalive 的 ping 值：早发现死隧道触发重连。
+    out
+      ..writeln('ping ${isTcp ? 10 : 5}')
+      ..writeln('ping-restart ${isTcp ? 60 : 30}');
+  }
+  if (b.dnsFast) {
+    out
+      ..writeln('dhcp-option DNS 1.1.1.1')
+      ..writeln('dhcp-option DNS 8.8.8.8');
+  }
+  out.writeln('# txqueuelen: TUN 队列由引擎/系统管理，.ovpn 无此指令，不写假指令');
+  if (b.dnsLeak) {
+    // Windows 防 DNS 泄漏；其它平台忽略需注释说明，避免未知指令报错。
+    out.writeln('# block-outside-dns  # Windows 可取消注释防 DNS 泄漏');
+  }
+  if (b.routeMode == 'redirect' && !a.hasRouteNopull && !a.hasRedirectGateway) {
+    out.writeln('redirect-gateway def1');
+  }
+  if (b.ipv6Mode == 'block') {
+    out
+      ..writeln('pull-filter ignore "ifconfig-ipv6"')
+      ..writeln('pull-filter ignore "route-ipv6"');
+  }
+  return out.toString();
+}
+
+// ---------------------------------------------------------------------------
+// 连接前探测结果 / 排序 / MTU 建议 / 失败诊断（纯逻辑，探测在界面层）
+// ---------------------------------------------------------------------------
+
+/// remote 实际协议：后缀 > 全局 proto > 默认 udp（OpenVPN 默认）。
+String effectiveProto(OvpnRemote r, OvpnAnalysis a) =>
+    r.proto.isNotEmpty ? r.proto : (a.globalProto.isNotEmpty ? a.globalProto : 'udp');
+
+class RemoteProbe {
+  const RemoteProbe({
+    required this.remote, required this.proto, required this.reachable,
+    this.latencyMs, this.dnsMs, required this.detail,
+  });
+  final OvpnRemote remote;
+  final String proto;
+
+  /// true 可达 / false 不可达 / null 不确定（如 tls-crypt 服务器丢弃探测包）。
+  final bool? reachable;
+  final int? latencyMs;
+  final int? dnsMs;
+  final String detail;
+  String get label => '${remote.host}:${remote.port} $proto';
+}
+
+/// 排序：可达(延迟升序) > 不确定 > 不可达；同级保持原顺序。
+List<RemoteProbe> rankProbes(List<RemoteProbe> probes) {
+  final indexed = probes.asMap().entries.toList();
+  int tier(RemoteProbe p) => p.reachable == true ? 0 : (p.reachable == null ? 1 : 2);
+  indexed.sort((x, y) {
+    final t = tier(x.value).compareTo(tier(y.value));
+    if (t != 0) return t;
+    final l = (x.value.latencyMs ?? 1 << 30)
+        .compareTo(y.value.latencyMs ?? 1 << 30);
+    return l != 0 ? l : x.key.compareTo(y.key);
+  });
+  return indexed.map((e) => e.value).toList();
+}
+
+/// 探测结论 → 走法建议。探测是直连网络视角；全不可达时 WARP 链可能绕过封锁。
+String probeRecommendation(List<RemoteProbe> ranked, OvpnAnalysis a) {
+  if (ranked.isEmpty) return '无 remote 可探测。';
+  final best = ranked.first;
+  final anyTcpOk = ranked.any((p) => p.proto == 'tcp' && p.reachable == true);
+  final udpBad = ranked.where((p) => p.proto == 'udp')
+      .every((p) => p.reachable != true);
+  if (best.reachable == true) {
+    final ms = best.latencyMs ?? 0;
+    if (ms <= 150) return '直连探测 ${best.label} ${ms}ms 很快，建议直连 OpenVPN（少一层 WARP 更快）。';
+    if (ms <= 400) return '直连可达但 ${ms}ms 偏高，可直连；慢就切 WARP→OpenVPN 对比。';
+    return '直连延迟 ${ms}ms 很高，建议 WARP→OpenVPN 试试（WARP 入口可能更近）。';
+  }
+  if (anyTcpOk && udpBad) {
+    return 'UDP 无响应但 TCP 可达：网络可能封 UDP，建议优先 TCP remote（已公开才用）。';
+  }
+  if (a.hasTlsCrypt || a.hasTlsAuth) {
+    return '探测无响应不等于不可达：tls-crypt/tls-auth 服务器会丢弃无密钥探测包，建议直接拨号验证。';
+  }
+  return '直连探测全不可达：端口可能被封，建议 WARP→OpenVPN 绕行，或换网络再测。';
+}
+
+/// MTU 建议：高延迟/UDP 无响应倾向小 MTU 防分片黑洞。
+(int, String) suggestMtu(List<RemoteProbe> ranked, OvpnAnalysis a) {
+  final best = ranked.isEmpty ? null : ranked.first;
+  if (a.isTcp) return (1400, 'TCP 配置 mssfix 1400 即可，分片由 TCP 处理。');
+  if (best == null || best.reachable != true) {
+    return (1280, 'UDP 探测不佳：tun-mtu 1280+mssfix 1240 最抗分片黑洞，代价是吞吐略降。');
+  }
+  final ms = best.latencyMs ?? 0;
+  if (ms > 300) return (1360, '延迟 ${ms}ms 偏高：1360 平衡分片风险与吞吐。');
+  return (1400, '延迟 ${ms}ms 良好：1400 吞吐最好；若大文件卡顿再降 1360/1280。');
+}
+
+class OvpnDiagnosis {
+  const OvpnDiagnosis(this.stage, this.cause, this.advice, this.fixPreset);
+  final String stage; // DNS解析/端口连接/TLS握手/认证/路由下发/数据通道/压缩兼容
+  final String cause;
+  final String advice;
+  final String fixPreset; // 一键修复套用的预设 id
+}
+
+/// 粘贴 OpenVPN 日志 → 失败阶段分类 + 一键修复预设。只做模式匹配，不猜服务器。
+OvpnDiagnosis classifyOvpnLog(String log) {
+  final l = log.toLowerCase();
+  bool has(List<String> ks) => ks.any(l.contains);
+  if (has(['auth_failed', 'auth-failure', 'authentication failed'])) {
+    return const OvpnDiagnosis('认证', '账号密码被拒或需二次验证。',
+        '到链式出口页核对凭据；auth-retry 已开仍失败就是凭据问题。', 'stable');
+  }
+  if (has(['cannot resolve', 'name resolution', 'getaddrinfo', 'resolv'])) {
+    return const OvpnDiagnosis('DNS解析', 'remote 域名解析失败（本地 DNS 污染/无网）。',
+        '开快速 DNS 或换 DNS 预设；resolv-retry 已开。', 'stable');
+  }
+  if (has(['connection refused', 'connection reset', 'errno=111', 'errno=104'])) {
+    return const OvpnDiagnosis('端口连接', '端口被拒/重置：服务未开或被防火墙拦截。',
+        '探测排序换 remote；TCP 公开时优先 TCP；或 WARP→OpenVPN 绕行。', 'antiblock');
+  }
+  if (has(['tls error', 'tls handshake', 'certificate', 'verify error', 'expired'])) {
+    return const OvpnDiagnosis('TLS握手', '证书/TLS 校验失败或系统时间偏差。',
+        '校准系统时间；证书过期只能换新配置，Buff 修不了。', 'stable');
+  }
+  if (has(['comp-lzo', 'compress', 'bad compression'])) {
+    return const OvpnDiagnosis('压缩兼容', '服务器强制压缩而本地已去压缩（或反之）。',
+        '关掉「去压缩」重试。', 'stable');
+  }
+  if (has(['route', 'add_route', 'ipconfig', 'ifconfig'])) {
+    return const OvpnDiagnosis('路由下发', '路由/TUN 配置失败（权限或残留路由）。',
+        '重连让引擎回收 TUN；关 redirect-gateway 跟随配置。', 'stable');
+  }
+  if (has(['replay', 'packet id', 'auth packet'])) {
+    return const OvpnDiagnosis('数据通道', '重放窗口/包序异常，网络抖动或中间设备改包。',
+        'replay-window 已开；降 MTU 1280 试。', 'antiblock');
+  }
+  if (has(['inactivity timeout', 'ping-restart', 'connection timed out', 'handshake timeout'])) {
+    return const OvpnDiagnosis('端口连接', '握手超时：UDP 被封/丢包或服务器无响应。',
+        '探测排序+抗封锁预设（小 MTU/激进保活）；TCP 公开时切 TCP。', 'antiblock');
+  }
+  if (has(['initialization sequence completed'])) {
+    return const OvpnDiagnosis('数据通道', '日志显示已连通，慢多半是 MTU/缓冲/线路问题。',
+        '套速度预设（大缓冲+DCO+去压缩），MTU 按探测建议。', 'speed');
+  }
+  return const OvpnDiagnosis('未知阶段', '日志未命中已知模式。',
+      'verb 调 4 重连，贴最后 30 行再诊断；先套全方面综合。', 'allround');
+}
+
+// ---------------------------------------------------------------------------
+// 错误指南（错误中心）
+// ---------------------------------------------------------------------------
+
+abstract final class ErrorFixAction {
+  static const String tutorial = 'tutorial';
+  static const String clearCache = 'clear_cache';
+  static const String openDiagnostics = 'open_diagnostics';
+  static const String openOpenVpn = 'open_openvpn';
+  static const String openAdvanced = 'open_advanced';
+}
+
+class ErrorGuide {
+  const ErrorGuide({
+    required this.id,
+    required this.title,
+    required this.cause,
+    required this.fixActionId,
+    required this.fixLabel,
+    required this.steps,
+  });
+
+  final String id;
+  final String title;
+  final String cause;
+  final String fixActionId;
+  final String fixLabel;
+  final List<String> steps;
+
+  bool get hasOneTapFix => fixActionId != ErrorFixAction.tutorial;
+}
+
+const List<ErrorGuide> errorGuides = <ErrorGuide>[
+  ErrorGuide(
+    id: 'system_proxy_mismatch',
+    title: '系统代理不一致（开了没生效 / 关了还在走代理）',
+    cause: '保存的系统代理开关与系统实际设置对不上，常见于其他代理软件改过系统代理、或异常退出没还原。',
+    fixActionId: ErrorFixAction.openDiagnostics,
+    fixLabel: '去诊断页核对',
+    steps: <String>[
+      '打开完整诊断，看「系统代理」是否提示不一致。',
+      '不一致就把系统代理开关关掉再打开，重新写入。',
+      '检查其他代理软件是否也在改系统代理，先退出它们。',
+      '改完重启浏览器再试。',
+    ],
+  ),
+  ErrorGuide(
+    id: 'kill_switch_blocking',
+    title: 'Kill Switch 拦截导致断网',
+    cause: 'Kill Switch 在隧道未连通时阻断全部流量防泄漏，隧道断开时看起来像连上 Wi-Fi 却没网。',
+    fixActionId: ErrorFixAction.tutorial,
+    fixLabel: '看教程',
+    steps: <String>[
+      '先看首页状态：隧道断开/重连中时拦截是预期行为。',
+      '点连接等隧道恢复，网络自动放行。',
+      '急需上网可临时关 Kill Switch，恢复后记得打开。',
+    ],
+  ),
+  ErrorGuide(
+    id: 'dns_bypass_leak',
+    title: 'DNS 跳过隧道（泄漏 / 解析与出口不一致）',
+    cause: 'DNS 查询没走隧道而从本地运营商出去，会暴露域名，解析地区也可能与出口不一致。',
+    fixActionId: ErrorFixAction.openAdvanced,
+    fixLabel: '去高级设置改 DNS',
+    steps: <String>[
+      '高级设置 DNS 区确认不是系统/明文本地 DNS。',
+      '推荐 DoH 预设（如 Cloudflare），加密且经隧道解析。',
+      '安卓私人 DNS 若设了第三方 DoT 可能绕过，改回自动。',
+      '改完跑完整诊断确认 DNS 不再报警。',
+    ],
+  ),
+  ErrorGuide(
+    id: 'cache_corrupt',
+    title: '缓存损坏（界面数据错乱 / 列表不刷新）',
+    cause: '本地缓存损坏或与新版本不兼容。清缓存只删缓存类数据，不动账号和设置。',
+    fixActionId: ErrorFixAction.clearCache,
+    fixLabel: '一键清缓存',
+    steps: <String>[
+      '点一键清缓存，确认范围（只清缓存）。',
+      '清完重启应用让缓存重新生成。',
+    ],
+  ),
+  ErrorGuide(
+    id: 'endpoint_unreachable_udp_blocked',
+    title: '端点不可达 / UDP 被封（一直连接中）',
+    cause: 'WARP 端点连不上或网络封 UDP（校园网/公司网常见），MASQUE/QUIC 依赖 UDP。',
+    fixActionId: ErrorFixAction.openOpenVpn,
+    fixLabel: '去 OpenVPN 优化',
+    steps: <String>[
+      '先换网络（如热点）确认是不是当前网络问题。',
+      '若 .ovpn 公开了 TCP remote，可走 WARP→OpenVPN(TCP) 链式出口绕过 UDP 封锁；没公开 TCP 就没有，不猜。',
+      '高级设置换传输策略/端点预设再连。',
+      '检查系统时间，偏差也会握手失败。',
+    ],
+  ),
+  ErrorGuide(
+    id: 'openvpn_connect_fail',
+    title: 'OpenVPN 出口连不上',
+    cause: '常见于凭据缺失、服务器强制压缩、tls-crypt 密钥不匹配，或配置只公开 UDP 而网络封 UDP。',
+    fixActionId: ErrorFixAction.openOpenVpn,
+    fixLabel: '去 OpenVPN 优化',
+    steps: <String>[
+      '需账号密码的配置到链式出口页补凭据。',
+      'Buff 里关掉「去压缩」重试（服务器强制 comp 时）。',
+      '确认 remote/端口/协议是配置已公开的，不改猜。',
+      '看 verb 日志最后几行定位握手失败原因。',
+    ],
+  ),
+  ErrorGuide(
+    id: 'tun_residue',
+    title: 'TUN 残留（断开后仍无网 / 路由错乱）',
+    cause: '异常退出后虚拟网卡或路由没清干净，流量还导向已不存在的 TUN。',
+    fixActionId: ErrorFixAction.tutorial,
+    fixLabel: '看教程',
+    steps: <String>[
+      '重新打开应用，连接一次再正常断开，让它回收 TUN。',
+      'Windows 设备管理器残留虚拟网卡可禁用再启用。',
+      '安卓系统 VPN 设置确认无残留常开 VPN。',
+    ],
+  ),
+];

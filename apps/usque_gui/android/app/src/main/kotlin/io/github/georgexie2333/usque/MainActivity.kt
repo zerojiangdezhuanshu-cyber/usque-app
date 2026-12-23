@@ -556,28 +556,6 @@ class MainActivity : FlutterFragmentActivity() {
                 methodHandler.handle(call, result)
             }
         }
-        // Mono 前置核心（sing-box / Xray）安卓启动通道。start 含 700ms
-        // 存活等待，放后台线程，结果回主线程交付。
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.roi.mono/front_core")
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "start" -> {
-                        val core = call.argument<String>("core") ?: ""
-                        val config = call.argument<String>("config") ?: ""
-                        Thread {
-                            val outcome = FrontCoreProcess.start(this, core, config)
-                            runOnUiThread { result.success(outcome) }
-                        }.apply {
-                            isDaemon = true
-                            name = "mono-front-core-start"
-                            start()
-                        }
-                    }
-                    "stop" -> result.success(FrontCoreProcess.stop())
-                    "status" -> result.success(FrontCoreProcess.status())
-                    else -> result.notImplemented()
-                }
-            }
         AndroidUpdateInstaller.terminalListener = { success, message ->
             runOnUiThread { publishUpdateInstallResult(success, message) }
         }

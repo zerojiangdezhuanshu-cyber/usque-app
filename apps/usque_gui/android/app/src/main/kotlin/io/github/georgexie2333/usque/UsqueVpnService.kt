@@ -1955,9 +1955,8 @@ class UsqueVpnService : VpnService() {
         }
         when (val plan = currentPerAppPlan()) {
             PerAppPlan.None -> {
-                // Mono 自身不进 TUN：WARP 引擎 socket 已 protect，前置核心
-                // 子进程（sing-box/Xray）无法 protect，出站必须直连机场
-                // 节点，进 TUN 会成环。
+                // ゼロ 自身不进 TUN：WARP 引擎 socket 已 protect，
+                // 自身流量进 TUN 会成环。
                 try {
                     builder.addDisallowedApplication(packageName)
                 } catch (_: PackageManager.NameNotFoundException) {
