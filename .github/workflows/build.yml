@@ -505,6 +505,52 @@ jobs:
             -validity 1 \
             -dname "CN=Untrusted Mono CI Build, O=Mono Development, C=XX"
 
+# Mono: bundle pinned front-proxy cores (sing-box + Xray) as jniLibs
+      # executables (libsingbox.so / libxray.so). They only dial out through
+      # a local SOCKS inbound; the WARP tunnel keeps the single TUN.
+      - name: Bundle Mono front-proxy cores (sing-box + Xray)
+        run: |
+          set -euo pipefail
+          jni=apps/usque_gui/android/app/src/main/jniLibs
+          tmp="$RUNNER_TEMP/mono-cores"
+          mkdir -p "$tmp"
+          declare -A sing_asset=(
+            [arm64-v8a]=sing-box-1.14.10-android-arm64.tar.gz
+            [armeabi-v7a]=sing-box-1.14.10-android-arm.tar.gz
+            [x86_64]=sing-box-1.14.10-android-amd64.tar.gz
+          )
+          # Xray-core has no android/arm32 release; its linux-arm32 binary is
+          # a non-PIE ET_EXEC Android cannot run, so armeabi-v7a ships only
+          # sing-box (full protocol coverage) and no libxray.so.
+          declare -A xray_asset=(
+            [arm64-v8a]=Xray-android-arm64-v8a.zip
+            [x86_64]=Xray-android-amd64.zip
+          )
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p "$jni/$abi" "$tmp/$abi/sing" "$tmp/$abi/xray"
+            curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v1.14.10/${sing_asset[$abi]}" -o "$tmp/$abi/sing.tgz"
+            tar -xzf "$tmp/$abi/sing.tgz" -C "$tmp/$abi/sing"
+            sing_bin="$(find "$tmp/$abi/sing" -name sing-box -type f | head -1)"
+            test -n "$sing_bin"
+            cp "$sing_bin" "$jni/$abi/libsingbox.so"
+            if [ -n "${xray_asset[$abi]:-}" ]; then
+              curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/${xray_asset[$abi]}" -o "$tmp/$abi/xray.zip"
+              unzip -o -q "$tmp/$abi/xray.zip" -d "$tmp/$abi/xray"
+              xray_bin="$(find "$tmp/$abi/xray" -name xray -type f | head -1)"
+              test -n "$xray_bin"
+              cp "$xray_bin" "$jni/$abi/libxray.so"
+            fi
+            # NaïveProxy outbound needs cronet; bundle it if the official
+            # sing-box Android asset ships it.
+            cronet="$(find "$tmp/$abi/sing" -name 'libcronet.so' -type f | head -1)"
+            if [ -n "$cronet" ]; then cp "$cronet" "$jni/$abi/libcronet.so"; else echo "CRONET_SO_NOT_IN_ASSET $abi"; fi
+            chmod +x "$jni/$abi"/lib*.so
+            ls -l "$jni/$abi"
+          done
+          mkdir -p apps/usque_gui/assets/licenses
+          curl -fsSL "https://raw.githubusercontent.com/SagerNet/sing-box/v1.14.10/LICENSE" -o apps/usque_gui/assets/licenses/sing-box.txt
+          curl -fsSL "https://raw.githubusercontent.com/XTLS/Xray-core/v26.11.9/LICENSE" -o apps/usque_gui/assets/licenses/xray.txt
+
       - name: Build split and universal APKs
         working-directory: apps/usque_gui
         env:
