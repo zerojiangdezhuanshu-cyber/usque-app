@@ -1052,6 +1052,13 @@ const List<DnsPreset> dnsPresets = <DnsPreset>[
     dotHost: 'dot.pub',
     note: '国内直连解析快；同上，出口视角偏国内。',
   ),
+  DnsPreset(id:'adguard',name:'AdGuard',plainV4:'94.140.14.14',plainV6:'2a10:50c0::ad1:ff',dohUrl:'https://dns.adguard-dns.com/dns-query',dotHost:'dns.adguard-dns.com',note:'拦截广告/追踪域名。'),
+  DnsPreset(id:'opendns',name:'OpenDNS',plainV4:'208.67.222.222',plainV6:'2620:119:35::35',dohUrl:'https://doh.opendns.com/dns-query',dotHost:'',note:'Cisco 运营，稳定。'),
+  DnsPreset(id:'nextdns',name:'NextDNS',plainV4:'45.90.28.0',plainV6:'2a07:a8c0::',dohUrl:'https://dns.nextdns.io/dns-query',dotHost:'dns.nextdns.io',note:'公共端点；个人配置 ID 可填自定义。'),
+  DnsPreset(id:'mullvad',name:'Mullvad',plainV4:'194.242.2.2',plainV6:'2a07:e340::2',dohUrl:'https://dns.mullvad.net/dns-query',dotHost:'dns.mullvad.net',note:'隐私取向，不记录。'),
+  DnsPreset(id:'controld',name:'Control D',plainV4:'76.76.2.0',plainV6:'2606:1a40::',dohUrl:'https://freedns.controld.com/p0',dotHost:'p0.freedns.controld.com',note:'无过滤公共端点，另有去广告档位。'),
+  DnsPreset(id:'cleanbrowsing',name:'CleanBrowsing',plainV4:'185.228.168.9',plainV6:'2a0d:2a00:1::2',dohUrl:'https://security-filter-dns.cleanbrowsing.org/dns-query',dotHost:'security-filter-dns.cleanbrowsing.org',note:'安全过滤档。'),
+  DnsPreset(id:'yandex',name:'Yandex',plainV4:'77.88.8.8',plainV6:'2a02:6b8::feed:0ff',dohUrl:'https://common.dot.dns.yandex.net/dns-query',dotHost:'common.dot.dns.yandex.net',note:'备用解析。'),
   DnsPreset(
     id: 'custom',
     name: '自定义',
@@ -1195,6 +1202,7 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       ...base,
       'uuid': node.credential,
       if (node.flow.isNotEmpty) 'flow': node.flow,
+      if (node.method.isNotEmpty && node.method != 'none') 'encryption': node.method,
       if (node.tls || node.isReality) 'tls': _singBoxTls(node),
       if (transport != null) 'transport': transport,
     },
@@ -1209,6 +1217,10 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       'type': 'hysteria2',
       ...base,
       'password': node.credential,
+      if ((node.extra['server_ports'] ?? node.extra['mport'] ?? '').isNotEmpty) 'server_ports': (node.extra['server_ports'] ?? node.extra['mport']!).split(',').map((e)=>e.trim()).where((e)=>e.isNotEmpty).toList(),
+      if ((node.extra['hop_interval'] ?? '').isNotEmpty) 'hop_interval': node.extra['hop_interval'],
+      if (int.tryParse(node.extra['up_mbps'] ?? '') != null) 'up_mbps': int.parse(node.extra['up_mbps']!),
+      if (int.tryParse(node.extra['down_mbps'] ?? '') != null) 'down_mbps': int.parse(node.extra['down_mbps']!),
       if (node.obfs.isNotEmpty)
         'obfs': <String, Object?>{
           'type': node.obfs,
@@ -1240,6 +1252,8 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
         'congestion_control': node.extra['congestion_control'],
       if ((node.extra['udp_relay_mode'] ?? '').isNotEmpty)
         'udp_relay_mode': node.extra['udp_relay_mode'],
+      'zero_rtt_handshake': node.extra['zero_rtt'] != 'false',
+      'heartbeat': node.extra['heartbeat'] ?? '10s',
       'tls': <String, Object?>{
         ..._singBoxTls(node),
         if (node.alpn.isEmpty) 'alpn': <String>['h3'],
@@ -1249,6 +1263,9 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       'type': 'anytls',
       ...base,
       'password': node.credential,
+      'idle_session_check_interval': '30s',
+      'idle_session_timeout': '5m',
+      'min_idle_session': 2,
       'tls': _singBoxTls(node),
     },
     FrontProtocol.shadowtls => <String, Object?>{
@@ -1373,7 +1390,7 @@ Map<String, Object?> _singBoxConfig(
 ) {
   final isWireGuard = node.protocol == FrontProtocol.wireguard;
   return <String, Object?>{
-    'log': <String, Object?>{'level': 'warn', 'timestamp': true},
+    'log': <String, Object?>{'level': 'error', 'timestamp': true},
     'dns': <String, Object?>{
       'servers': <Object?>[
         <String, Object?>{
@@ -1385,6 +1402,8 @@ Map<String, Object?> _singBoxConfig(
       ],
       'final': 'doh',
       'strategy': 'prefer_ipv4',
+      'cache_capacity': 4096,
+      'disable_cache': false,
     },
     'inbounds': <Object?>[
       <String, Object?>{
@@ -1392,6 +1411,8 @@ Map<String, Object?> _singBoxConfig(
         'tag': 'in',
         'listen': frontCoreListenAddress,
         'listen_port': listenPort,
+        'sniff': true,
+        'sniff_timeout': '300ms',
         // sing-box 的 socks 入站默认就转发 UDP，无单独开关字段。
       },
     ],
@@ -1536,6 +1557,7 @@ Map<String, Object?> _xrayOutbound(FrontNode node) {
                 'id': node.credential,
                 'encryption': 'none',
                 if (node.flow.isNotEmpty) 'flow': node.flow,
+      if (node.method.isNotEmpty && node.method != 'none') 'encryption': node.method,
               },
             ],
           },
@@ -1879,3 +1901,52 @@ const List<ErrorGuide> errorGuides = <ErrorGuide>[
     ],
   ),
 ];
+
+// ---------------------------------------------------------------------------
+// OpenVPN 出口前置（机场前置 / WARP 前置）
+// ---------------------------------------------------------------------------
+
+/// 给 .ovpn 注入前置拨号与 TCP/UDP 优化，保留原 remote（只用配置里
+/// 已公开的服务器/端口/协议，不猜测其它端口）。
+/// [proxyHost]/[proxyPort] 为本地前置 SOCKS（机场核心 2080 或 WARP 1080）。
+/// OpenVPN 的 socks-proxy 只对 TCP remote 生效；UDP remote 无法经
+/// SOCKS5 UDP ASSOCIATE 由 OpenVPN 自身承载，如实标注并建议改用
+/// 配置中已有的 TCP remote（若有）或 WARP 前置链式出口。
+String buildOpenVpnFrontConfig(String ovpn, {required int proxyPort, String proxyHost = '127.0.0.1'}) {
+  final lines = ovpn.split(_lineBreaks).where((l) {
+    final t = l.trim().toLowerCase();
+    return !t.startsWith('socks-proxy') && !t.startsWith('http-proxy') &&
+        !t.startsWith('tcp-nodelay') && !t.startsWith('sndbuf') &&
+        !t.startsWith('rcvbuf') && !t.startsWith('mssfix') &&
+        !t.startsWith('keepalive') && !t.startsWith('persist-') &&
+        !t.startsWith('reneg-sec') && !t.startsWith('connect-retry') &&
+        !t.startsWith('resolv-retry') && !t.startsWith('explicit-exit-notify');
+  }).toList();
+  final isTcp = lines.any((l) => RegExp(r'^\s*proto\s+tcp', caseSensitive: false).hasMatch(l));
+  final isUdp = lines.any((l) => RegExp(r'^\s*proto\s+udp', caseSensitive: false).hasMatch(l));
+  final out = StringBuffer()
+    ..writeln('# ゼロ generated: front-proxy OpenVPN (published remote only)')
+    ..writeln(lines.join('\n').trim())
+    ..writeln()
+    ..writeln('persist-tun')
+    ..writeln('persist-key')
+    ..writeln('keepalive 10 60')
+    ..writeln('connect-retry 2 10')
+    ..writeln('connect-retry-max 5')
+    ..writeln('resolv-retry 5')
+    ..writeln('reneg-sec 0')
+    ..writeln('sndbuf 524288')
+    ..writeln('rcvbuf 524288')
+    ..writeln('mssfix 1400');
+  if (isTcp) {
+    out
+      ..writeln('tcp-nodelay')
+      ..writeln('socks-proxy $proxyHost $proxyPort');
+  } else if (isUdp) {
+    out.writeln('# NOTE: UDP remote cannot use socks-proxy; use WARP-front chain exit or a published TCP remote from this profile.');
+  }
+  return out.toString();
+}
+
+bool openVpnIsTcp(String ovpn) =>
+    RegExp(r'^\s*proto\s+tcp', caseSensitive: false, multiLine: true).hasMatch(ovpn);

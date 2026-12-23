@@ -171,6 +171,7 @@ abstract final class _FrontCoreProcess {
 class _FrontProxyScreenState extends State<FrontProxyScreen> {
   final TextEditingController _urlController = TextEditingController();
   final TextEditingController _pasteController = TextEditingController();
+  final TextEditingController _ovpnController = TextEditingController();
 
   bool _loaded = false;
   bool _enabled = false;
@@ -204,6 +205,7 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
   void dispose() {
     _urlController.dispose();
     _pasteController.dispose();
+    _ovpnController.dispose();
     super.dispose();
   }
 
@@ -306,7 +308,7 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
       ..connectionTimeout = const Duration(seconds: 15);
     try {
       final request = await client.getUrl(uri);
-      request.headers.set(HttpHeaders.userAgentHeader, 'Mono/0.4 front-proxy');
+      request.headers.set(HttpHeaders.userAgentHeader, 'Zero/0.6 front-proxy');
       request.headers.set(HttpHeaders.acceptHeader, '*/*');
       final response = await request.close().timeout(
         const Duration(seconds: 20),
@@ -375,11 +377,27 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
       final socket = await Socket.connect(
         node.server,
         node.port,
-        timeout: const Duration(seconds: 3),
+        timeout: const Duration(milliseconds: 1200),
       );
-      watch.stop();
-      socket.destroy();
-      result = '${watch.elapsedMilliseconds} ms（TCP 连接）';
+      if (node.tls) {
+        try {
+          final secure = await SecureSocket.secure(socket,
+              host: node.sni.isNotEmpty ? node.sni : node.server,
+              onBadCertificate: (_) => true)
+              .timeout(const Duration(milliseconds: 1500));
+          watch.stop();
+          secure.destroy();
+          result = '${watch.elapsedMilliseconds} ms（TCP+TLS）';
+        } on Object {
+          watch.stop();
+          socket.destroy();
+          result = '${watch.elapsedMilliseconds} ms（TCP，TLS 未完成）';
+        }
+      } else {
+        watch.stop();
+        socket.destroy();
+        result = '${watch.elapsedMilliseconds} ms（TCP 连接）';
+      }
     } on TimeoutException {
       result = '超时';
     } on Object {
@@ -394,7 +412,7 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
     if (_testingAll || _nodes.isEmpty) return;
     setState(() => _testingAll = true);
     // 16 路并发分批：串行测几千节点（单个最长 3 秒超时）要等几小时。
-    const batchSize = 16;
+    const batchSize = 48;
     for (var start = 0; start < _nodes.length; start += batchSize) {
       if (!mounted) break;
       final end = start + batchSize > _nodes.length
@@ -406,7 +424,14 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
       ]);
       if (mounted) setState(() {});
     }
-    if (mounted) setState(() => _testingAll = false);
+    if (mounted) {
+      setState(() {
+        _testingAll = false;
+        int ms(FrontNode n) => int.tryParse((_latency[n.id] ?? '').split(' ').first) ?? 1 << 30;
+        _nodes = <FrontNode>[..._nodes]..sort((a, b) => ms(a).compareTo(ms(b)));
+      });
+      unawaited(_save(nodesChanged: true));
+    }
   }
 
   Future<void> _setEnabled(bool value) async {
@@ -427,7 +452,7 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
     }
     setState(() {
       _enabled = true;
-      _topology = 'front';
+      if (_topology == 'direct') _topology = 'front';
       _busy = true;
     });
     final kind = routeCore(node, _defaultCore);
@@ -447,7 +472,7 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
   }
 
   Future<void> _restartIfRunning() async {
-    if (!_enabled || _topology != 'front') return;
+    if (!_enabled || _topology == 'direct') return;
     final node = _selected;
     if (node == null) return;
     final message = await _FrontCoreProcess.start(
@@ -463,7 +488,7 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
     final theme = Theme.of(context);
     final selected = _selected;
     return SubPage(
-      title: '前置代理（机场订阅）',
+      title: '前置代理 · ゼロ',
       backLabel: widget.controller.strings.get('back'),
       subtitle: '本地 → 机场节点 → WARP → 出口',
       child: !_loaded
@@ -488,30 +513,24 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
                     ContentSection(
                       padding: RowInsets.row,
                       children: <Widget>[
-                        SegmentedButton<String>(
-                          segments: const <ButtonSegment<String>>[
-                            ButtonSegment<String>(
-                              value: 'direct',
-                              label: Text('直连 WARP'),
-                              icon: Icon(LucideIcons.globe, size: 16),
-                            ),
-                            ButtonSegment<String>(
-                              value: 'front',
-                              label: Text('前置 → WARP'),
-                              icon: Icon(LucideIcons.waypoints, size: 16),
-                            ),
-                          ],
-                          selected: <String>{_topology},
-                          onSelectionChanged: _busy
-                              ? null
-                              : (values) =>
-                                    unawaited(_setEnabled(values.first == 'front')),
-                        ),
+                        Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
+                          for (final mode in const <(String,String)>[
+                            ('direct','直连 WARP'),('front','机场 → WARP'),
+                            ('front_open','机场 → OpenVPN'),('warp_open','WARP → OpenVPN')])
+                            ChoiceChip(label: Text(mode.$2), selected: _topology == mode.$1,
+                              onSelected: _busy ? null : (_) {
+                                if (mode.$1 == 'direct') { unawaited(_setEnabled(false)); }
+                                else { setState(() => _topology = mode.$1); unawaited(_setEnabled(true)); }
+                              }),
+                        ]),
                         const SizedBox(height: 12),
                         Text(
-                          _topology == 'front'
-                              ? '本地 → ${selected?.displayName ?? '（未选节点）'} → WARP → 出口'
-                              : '本地 → WARP → 出口',
+                          switch (_topology) {
+                            'front' => '本地 → ${selected?.displayName ?? '（未选节点）'} → WARP → 出口',
+                            'front_open' => '本地 → ${selected?.displayName ?? '（未选节点）'} → OpenVPN → 出口',
+                            'warp_open' => '本地 → WARP → OpenVPN → 出口（链式出口页导入 .ovpn）',
+                            _ => '本地 → WARP → 出口',
+                          },
                           style: theme.textTheme.bodyMedium?.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
@@ -534,7 +553,7 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
                                       '核心 ${routeCore(selected, _defaultCore).label} · '
                                       '本地 SOCKS $frontCoreListenAddress:$frontCoreListenPort',
                           ),
-                          value: _enabled && _topology == 'front',
+                          value: _enabled && _topology != 'direct',
                           onChanged: _busy
                               ? null
                               : (value) => unawaited(_setEnabled(value)),
@@ -656,6 +675,34 @@ class _FrontProxyScreenState extends State<FrontProxyScreen> {
                             isSelected: node.id == _selectedId,
                           ),
                     ],
+                  ],
+                ),
+                ContentGroup(
+                  title: 'OpenVPN 出口',
+                  hint: '机场→OpenVPN：先启用机场前置，再生成带 socks-proxy 的 .ovpn 导入 OpenVPN 客户端/链式出口；'
+                      '只用配置里已公开的 remote。UDP 配置无法用 socks-proxy，请用 WARP→OpenVPN 链式出口。',
+                  children: <Widget>[
+                    ContentSection(padding: RowInsets.row, children: <Widget>[
+                      TextField(controller: _ovpnController, minLines: 3, maxLines: 8,
+                        autocorrect: false, enableSuggestions: false,
+                        decoration: const InputDecoration(labelText: '粘贴 .ovpn 内容', hintText: 'client\nproto tcp\nremote …')),
+                      const SizedBox(height: 12),
+                      Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
+                        FilledButton.icon(
+                          onPressed: () {
+                            final raw = _ovpnController.text.trim();
+                            if (raw.isEmpty) { _setNotice('先粘贴 .ovpn 内容'); return; }
+                            final port = _topology == 'warp_open' ? 1080 : frontCoreListenPort;
+                            final out = buildOpenVpnFrontConfig(raw, proxyPort: port);
+                            Clipboard.setData(ClipboardData(text: out));
+                            _setNotice(openVpnIsTcp(raw)
+                              ? '已生成并复制：经 127.0.0.1:$port 前置拨号（含 tcp-nodelay/缓冲/mssfix/重连优化）'
+                              : '已生成并复制；注意 UDP 配置不能走 socks-proxy，建议 WARP→OpenVPN 链式出口');
+                          },
+                          icon: const Icon(LucideIcons.copy, size: 16),
+                          label: const Text('生成前置 .ovpn 并复制')),
+                      ]),
+                    ]),
                   ],
                 ),
                 ContentGroup(

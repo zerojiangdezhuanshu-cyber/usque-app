@@ -57,9 +57,9 @@ class UsqueFonts {
 class UsqueRadii {
   const UsqueRadii._();
 
-  static const double card = 18;
-  static const double control = 12;
-  static const double chip = 10;
+  static const double card = 24;
+  static const double control = 16;
+  static const double chip = 14;
   static const double pill = 999;
 }
 
