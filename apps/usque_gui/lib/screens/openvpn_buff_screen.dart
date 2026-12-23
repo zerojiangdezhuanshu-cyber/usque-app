@@ -9,7 +9,9 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/chain_exit_models.dart';
+import '../models/app_models.dart';
 import '../models/openvpn_buff.dart';
+import '../models/warp_endpoint_auto.dart';
 import '../state/app_controller.dart';
 import '../widgets/common.dart';
 
@@ -36,6 +38,10 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   List<RemoteProbe> _probes = const <RemoteProbe>[];
   final TextEditingController _log = TextEditingController();
   OvpnDiagnosis? _diagnosis;
+  bool _warpProbing = false;
+  bool _warpAuto = false;
+  List<WarpEndpointProbe> _warpProbes = const <WarpEndpointProbe>[];
+  Timer? _warpWatch;
 
   OvpnAnalysis? get _analysis =>
       _ovpn.text.trim().isEmpty ? null : analyzeOvpn(_ovpn.text);
@@ -48,6 +54,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
 
   @override
   void dispose() {
+    _warpWatch?.cancel();
     _ovpn.dispose();
     _log.dispose();
     super.dispose();
@@ -84,6 +91,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     final before = ovpnBuffConflicts(prev, _analysis).toSet();
     setState(() => _buff = preset ? next : next.copyWith(preset: 'custom'));
     unawaited(_save());
+    if (preset && next.preset == 'china') {
+      unawaited(_applyChinaWarp());
+    }
     final fresh = ovpnBuffConflicts(_buff, _analysis)
         .where((c) => !before.contains(c))
         .toList();
@@ -125,7 +135,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       final results = await Future.wait(
         analysis.remotes.map((r) => _probeOne(r, analysis)),
       );
-      final ranked = rankProbes(results);
+      final ranked = rankProbes(results, china: _buff.preset == 'china');
       if (mounted) setState(() => _probes = ranked);
       return ranked;
     } finally {
@@ -202,6 +212,125 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     } finally {
       sock?.close();
     }
+  }
+
+
+  int? get _ovpnBestMs {
+    for (final p in _probes) {
+      if (p.reachable == true && p.latencyMs != null) return p.latencyMs;
+    }
+    return null;
+  }
+
+  /// 探测 WARP 候选端点：每候选 3 次 TCP 连接计时（延迟/抖动/丢包）。
+  /// 注意：WARP 已连接时探测走隧道视角，建议断开或刚启动时测更准。
+  Future<List<WarpEndpointProbe>> _probeWarp() async {
+    setState(() => _warpProbing = true);
+    try {
+      final results = await Future.wait(warpEndpointCandidates.map((c) async {
+        final samples = <int>[];
+        for (var i = 0; i < 3; i++) {
+          final sw = Stopwatch()..start();
+          try {
+            final sock = await Socket.connect(c.ipv4, c.port,
+                timeout: const Duration(seconds: 2));
+            samples.add(sw.elapsedMilliseconds);
+            sock.destroy();
+          } on Object {
+            // 计入丢包
+          }
+        }
+        return WarpEndpointProbe(candidate: c, samplesMs: samples, attempts: 3);
+      }));
+      final ranked = rankWarpEndpoints(results, _ovpnBestMs);
+      if (mounted) setState(() => _warpProbes = ranked);
+      return ranked;
+    } finally {
+      if (mounted) setState(() => _warpProbing = false);
+    }
+  }
+
+  /// 把最优端点写入当前配置（自定义端点）；下次连接生效，连接中需重连。
+  Future<void> _applyWarpBest({bool silent = false}) async {
+    final ranked = _warpProbes.isEmpty ? await _probeWarp() : _warpProbes;
+    if (ranked.isEmpty || ranked.first.avgMs == null) {
+      if (!silent) _setNotice('WARP 候选全不可达，保持引擎自动模式');
+      return;
+    }
+    final best = ranked.first.candidate;
+    final profile = widget.controller.activeProfile;
+    if (profile.endpointSelection == EndpointSelection.custom &&
+        profile.endpointIpv4 == best.ipv4 &&
+        profile.endpointPort == best.port) {
+      if (!silent) _setNotice('当前已是最优 WARP 端点 ${best.ipv4}:${best.port}');
+      return;
+    }
+    final saved = await widget.controller.saveNetwork(
+      profile.copyWith(
+        endpointSelection: EndpointSelection.custom,
+        endpointIpv4: best.ipv4,
+        endpointIpv6: best.ipv6,
+        endpointPort: best.port,
+        clearEndpointPresetRegion: true,
+        clearEndpointSubscriptionId: true,
+      ),
+      changedFields: const <String>[
+        'endpoint.selection', 'endpoint.ipv4', 'endpoint.ipv6', 'endpoint.port',
+        'endpoint.preset_region', 'endpoint.subscription_id',
+      ],
+    );
+    _setNotice(saved
+        ? '已自动分配最优 WARP 端点 ${best.ipv4}:${best.port}'
+            '（${ranked.first.detail(_ovpnBestMs)}）；'
+            '${widget.controller.snapshot.isConnected ? '重连后生效' : '连接即生效'}'
+        : '保存失败：${widget.controller.lastError ?? ''}');
+  }
+
+  /// 恢复引擎自动竞速端点。
+  Future<void> _warpBackToAuto() async {
+    final profile = widget.controller.activeProfile;
+    final saved = await widget.controller.saveNetwork(
+      profile.copyWith(endpointSelection: EndpointSelection.automatic),
+      changedFields: const <String>['endpoint.selection'],
+    );
+    _setNotice(saved ? '已恢复 WARP 引擎自动选端点（内部竞速）' : '保存失败');
+  }
+
+  void _setWarpAuto(bool v) {
+    setState(() => _warpAuto = v);
+    _warpWatch?.cancel();
+    if (v) {
+      unawaited(_applyWarpBest());
+      // 每 5 分钟复测：当前端点劣化（差 40%+）自动切换。
+      _warpWatch = Timer.periodic(const Duration(minutes: 5), (_) async {
+        final ranked = await _probeWarp();
+        if (ranked.isEmpty || ranked.first.avgMs == null) return;
+        final profile = widget.controller.activeProfile;
+        final current = ranked.where((p) =>
+            p.candidate.ipv4 == profile.endpointIpv4 &&
+            p.candidate.port == profile.endpointPort);
+        if (current.isEmpty ||
+            warpEndpointDegraded(current.first, ranked.first, _ovpnBestMs)) {
+          await _applyWarpBest(silent: true);
+        }
+      });
+    }
+  }
+
+  /// 大陆专项 WARP 侧：QUIC/HTTP3 常被封 → MASQUE 切 HTTP/2（TCP 443），
+  /// 并自动分配最优端点（避开被封端口，探测选可达的 443/8443/4443）。
+  /// 与速度优先冲突：HTTP/2 延迟略高但连接率优先；恢复在高级设置改回自动。
+  Future<void> _applyChinaWarp() async {
+    final profile = widget.controller.activeProfile;
+    if (profile.transport != TransportPolicy.http2) {
+      await widget.controller.saveNetwork(
+        profile.copyWith(transport: TransportPolicy.http2),
+        changedFields: const <String>['transport'],
+      );
+    }
+    await _applyWarpBest(silent: true);
+    _setNotice('大陆专项已生效：WARP 切 HTTP/2（抗 QUIC 封锁）+端点自动分配'
+        '+OpenVPN 已公开 TCP 优先（没公开不猜）+防污染 DNS+MTU 1280+抗 NAT 保活');
   }
 
   void _diagnose() {
@@ -422,6 +551,60 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                           _buff.mode,
                           (v) => _apply(_buff.copyWith(mode: v)),
                         ),
+                      ],
+                    ),
+                  ],
+                ),
+
+                ContentGroup(
+                  title: 'WARP 自动分配最优节点（给 OpenVPN）',
+                  hint: '探测 MASQUE 候选端点 162.159.198/199.x（443/8443/4443）'
+                      '延迟/抖动/丢包，结合 OpenVPN remote 延迟估全路径，选最优写入配置。'
+                      'WireGuard 的 192/193 段与 2408 等端口本引擎不支持，不猜。'
+                      '与引擎自动竞速互斥：自动分配=自定义端点；关掉可恢复引擎自动。'
+                      'WARP 已连接时探测走隧道视角，断开时测更准。',
+                  children: <Widget>[
+                    ContentSection(
+                      padding: RowInsets.row,
+                      children: <Widget>[
+                        Text(
+                          '当前端点：${widget.controller.activeProfile.endpointSelection == EndpointSelection.automatic ? '引擎自动竞速' : '${widget.controller.activeProfile.endpointIpv4}:${widget.controller.activeProfile.endpointPort}（自定义）'}'
+                          '${widget.controller.snapshot.endpointSource != null ? ' · 来源 ${widget.controller.snapshot.endpointSource}' : ''}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        _switch('自动分配+劣化切换',
+                            '开：立即探测选最优，每 5 分钟复测，当前劣化 40%+ 自动换；连接中切换需重连生效。',
+                            _warpAuto, _setWarpAuto),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: <Widget>[
+                            OutlinedButton.icon(
+                              onPressed: _warpProbing ? null : _probeWarp,
+                              icon: const Icon(LucideIcons.radar, size: 16),
+                              label: Text(_warpProbing ? '探测中…' : '探测 WARP 节点'),
+                            ),
+                            FilledButton.icon(
+                              onPressed: _warpProbing ? null : () => _applyWarpBest(),
+                              icon: const Icon(LucideIcons.zap, size: 16),
+                              label: const Text('分配最优'),
+                            ),
+                            OutlinedButton(
+                              onPressed: _warpBackToAuto,
+                              child: const Text('恢复引擎自动'),
+                            ),
+                          ],
+                        ),
+                        if (_warpProbes.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 8),
+                          for (var i = 0; i < _warpProbes.length; i++)
+                            Text(
+                              '${i + 1}. ${_warpProbes[i].label} · ${_warpProbes[i].detail(_ovpnBestMs)}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: i == 0 ? theme.colorScheme.primary : null,
+                              ),
+                            ),
+                        ],
                       ],
                     ),
                   ],

@@ -266,6 +266,8 @@ class OvpnBuffSettings {
     bool? float, bool? nobind, int? localPort, String? dco,
     bool? cipherNegotiate, bool? stripComp, bool? dnsLeak, String? routeMode,
     String? ipv6Mode, bool? killSwitch, int? verb,
+    bool? probeFirst, String? dialStrategy, String? cipherPref,
+    bool? dnsFast, bool? watchdog,
   }) => OvpnBuffSettings(
     preset: preset ?? this.preset, mode: mode ?? this.mode,
     preferProto: preferProto ?? this.preferProto,
@@ -363,6 +365,18 @@ OvpnBuffSettings ovpnBuffPreset(String id, OvpnBuffSettings cur) {
         reconnect: 'aggressive', connectTimeout: 30, handWindow: 120,
         tranWindow: 3600, dnsLeak: true, ipv6Mode: 'block',
         routeMode: 'redirect', killSwitch: true, stripComp: true),
+    // 中国大陆专项：UDP 常被封/QoS→已公开 TCP 优先；保守 MTU 防分片黑洞；
+    // 激进保活抗运营商 NAT 超时；快重连；防污染 DNS（国内 DoH 注释+Ali/DNSPod）；
+    // IPv6 阻断防泄漏/绕行；WARP 侧界面同步切 HTTP/2（QUIC 被封时）+端点优选 443。
+    'china' => base.copyWith(mode: 'warp', preferProto: 'tcp', mtu: 1280,
+        mssfix: true, bufKb: 1024, keepalive: 'aggressive',
+        reconnect: 'aggressive', connectTimeout: 15, handWindow: 120,
+        tranWindow: 3600, serverPoll: 5, persist: true, explicitExit: true,
+        replay: true, tcpNoDelay: true, stripComp: true, dnsLeak: true,
+        dnsFast: true, ipv6Mode: 'block', routeMode: 'redirect',
+        killSwitch: true, probeFirst: true, dialStrategy: 'ranked',
+        watchdog: true, reneg: 0, remoteRandom: false, float: true,
+        nobind: true, localPort: 0),
     'powersave' => base.copyWith(bufKb: 256, mtu: 1400, keepalive: 'off',
         reconnect: 'normal', connectTimeout: 60, handWindow: 120,
         serverPoll: 20, explicitExit: false, verb: 1),
@@ -375,6 +389,7 @@ const List<(String, String, String)> ovpnBuffPresets = <(String, String, String)
   ('stable', '稳定优先', '激进保活+快重连，断线早发现早恢复'),
   ('speed', '速度优先', '大缓冲+DCO+去压缩，吞吐拉满'),
   ('antiblock', '抗封锁优先', '小 MTU 防分片+全流量走隧道+防泄漏'),
+  ('china', '中国大陆专项', 'UDP封锁→已公开TCP回退+WARP HTTP/2+防污染DNS+保守MTU+抗NAT保活'),
   ('powersave', '省电', '少保活少轮询，适合挂机'),
   ('custom', '自定义', '手动改任一项自动变自定义'),
 ];
@@ -399,6 +414,12 @@ List<String> ovpnBuffConflicts(OvpnBuffSettings b, OvpnAnalysis? a) {
   }
   if (b.watchdog && b.keepalive == 'off') {
     out.add('看门狗 ping/ping-restart 会覆盖省电保活：断线发现更快但更费电。');
+  }
+  if (b.preset == 'china') {
+    out.add('大陆专项：preferProto=TCP 只在配置已公开 TCP 时生效，没公开不猜；'
+        'UDP-only 配置靠 WARP→OpenVPN 承载绕 UDP 封锁。');
+    out.add('大陆专项与省电冲突：激进保活/看门狗更费电，换抗 NAT 超时与快重连。');
+    out.add('tls-crypt 保留原样（抗探测）；SNI 不改——OpenVPN 无 SNI 字段，不写假指令。');
   }
   if (b.dnsFast) {
     out.add('快速 DNS 覆盖服务器下发 DNS：内网域名可能解析不了，异常时关掉。');
@@ -588,10 +609,24 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       ..writeln('ping ${isTcp ? 10 : 5}')
       ..writeln('ping-restart ${isTcp ? 60 : 30}');
   }
+  if (b.preset == 'china') {
+    out.add('大陆专项：preferProto=TCP 只在配置已公开 TCP 时生效，没公开不猜；'
+        'UDP-only 配置靠 WARP→OpenVPN 承载绕 UDP 封锁。');
+    out.add('大陆专项与省电冲突：激进保活/看门狗更费电，换抗 NAT 超时与快重连。');
+    out.add('tls-crypt 保留原样（抗探测）；SNI 不改——OpenVPN 无 SNI 字段，不写假指令。');
+  }
   if (b.dnsFast) {
-    out
-      ..writeln('dhcp-option DNS 1.1.1.1')
-      ..writeln('dhcp-option DNS 8.8.8.8');
+    if (b.preset == 'china') {
+      // 防污染：隧道内用国内解析（结果经隧道返回不易被投毒），DoH 见注释。
+      out
+        ..writeln('dhcp-option DNS 223.5.5.5')
+        ..writeln('dhcp-option DNS 119.29.29.29')
+        ..writeln('# DoH 防污染可选: https://dns.alidns.com/dns-query / https://doh.pub/dns-query（在 WARP DNS 设置里选）');
+    } else {
+      out
+        ..writeln('dhcp-option DNS 1.1.1.1')
+        ..writeln('dhcp-option DNS 8.8.8.8');
+    }
   }
   out.writeln('# txqueuelen: TUN 队列由引擎/系统管理，.ovpn 无此指令，不写假指令');
   if (b.dnsLeak) {
@@ -634,14 +669,23 @@ class RemoteProbe {
 }
 
 /// 排序：可达(延迟升序) > 不确定 > 不可达；同级保持原顺序。
-List<RemoteProbe> rankProbes(List<RemoteProbe> probes) {
+/// [china] 大陆加权：TCP 可达优先于 UDP（UDP 易被 QoS/封），443/8443 等
+/// 常见端口加分，非标准 UDP 端口降权；仍只排已公开 remote。
+List<RemoteProbe> rankProbes(List<RemoteProbe> probes, {bool china = false}) {
   final indexed = probes.asMap().entries.toList();
   int tier(RemoteProbe p) => p.reachable == true ? 0 : (p.reachable == null ? 1 : 2);
   indexed.sort((x, y) {
     final t = tier(x.value).compareTo(tier(y.value));
     if (t != 0) return t;
-    final l = (x.value.latencyMs ?? 1 << 30)
-        .compareTo(y.value.latencyMs ?? 1 << 30);
+    int adj(RemoteProbe p) {
+      var v = p.latencyMs ?? 1 << 30;
+      if (china && p.reachable == true) {
+        if (p.proto == 'udp') v += 120; // UDP QoS/丢包风险惩罚
+        if (!<int>[443, 8443, 4443, 1194].contains(p.remote.port)) v += 40;
+      }
+      return v;
+    }
+    final l = adj(x.value).compareTo(adj(y.value));
     return l != 0 ? l : x.key.compareTo(y.key);
   });
   return indexed.map((e) => e.value).toList();
