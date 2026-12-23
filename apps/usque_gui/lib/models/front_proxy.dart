@@ -1122,6 +1122,28 @@ String frontCoreConfigJson(
   ),
 );
 
+/// 极简容错配置：核心秒退时剥掉可选字段重试，避免一个可选字段
+/// 不兼容就整条链路用不了。只剥调优/可选字段，不动节点凭据。
+String frontCoreConfigJsonMinimal(FrontNode node, CoreKind core, {DnsPreset? dns}) {
+  final config = buildFrontCoreConfig(node, core, dns: dns ?? dnsPresets.first);
+  const strip = <String>{
+    'encryption', 'server_ports', 'hop_interval', 'up_mbps', 'down_mbps',
+    'congestion_control', 'udp_relay_mode', 'zero_rtt_handshake', 'heartbeat',
+    'idle_session_check_interval', 'idle_session_timeout', 'min_idle_session',
+    'recv_window_conn', 'recv_window', 'cache_capacity', 'independent_cache',
+    'sniff', 'sniff_timeout',
+  };
+  Object? clean(Object? v) => switch (v) {
+        Map<String, Object?> m => <String, Object?>{
+            for (final e in m.entries)
+              if (!strip.contains(e.key)) e.key: clean(e.value),
+          },
+        List<Object?> l => <Object?>[for (final e in l) clean(e)],
+        _ => v,
+      };
+  return const JsonEncoder.withIndent('  ').convert(clean(config));
+}
+
 Map<String, Object?> _singBoxTls(FrontNode node) => <String, Object?>{
   'enabled': true,
   if (node.sni.isNotEmpty) 'server_name': node.sni,
@@ -1218,7 +1240,7 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       ...base,
       'password': node.credential,
       if ((node.extra['server_ports'] ?? node.extra['mport'] ?? '').isNotEmpty) 'server_ports': (node.extra['server_ports'] ?? node.extra['mport']!).split(',').map((e)=>e.trim()).where((e)=>e.isNotEmpty).toList(),
-      if ((node.extra['hop_interval'] ?? '').isNotEmpty) 'hop_interval': node.extra['hop_interval'] ?? '30s',
+      if ((node.extra['server_ports'] ?? node.extra['mport'] ?? '').isNotEmpty) 'hop_interval': (node.extra['hop_interval'] ?? '').isNotEmpty ? node.extra['hop_interval'] : '30s',
       if (int.tryParse(node.extra['up_mbps'] ?? '') != null) 'up_mbps': int.parse(node.extra['up_mbps']!),
       if (int.tryParse(node.extra['down_mbps'] ?? '') != null) 'down_mbps': int.parse(node.extra['down_mbps']!),
       if (node.obfs.isNotEmpty)
@@ -1250,12 +1272,15 @@ List<Map<String, Object?>> _singBoxOutbounds(FrontNode node) {
       ...base,
       'uuid': node.credential,
       'password': node.username,
-      'congestion_control': (node.extra['congestion_control'] ?? '').isNotEmpty
-          ? node.extra['congestion_control']
-          : 'bbr',
-      'udp_relay_mode': (node.extra['udp_relay_mode'] ?? '').isNotEmpty
-          ? node.extra['udp_relay_mode']
-          : 'native',
+      'congestion_control':
+          const <String>{'cubic', 'new_reno', 'bbr'}
+                  .contains(node.extra['congestion_control'])
+              ? node.extra['congestion_control']
+              : 'bbr',
+      'udp_relay_mode':
+          const <String>{'native', 'quic'}.contains(node.extra['udp_relay_mode'])
+              ? node.extra['udp_relay_mode']
+              : 'native',
       'zero_rtt_handshake': node.extra['zero_rtt'] != 'false',
       'heartbeat': node.extra['heartbeat'] ?? '10s',
       'tls': <String, Object?>{
@@ -1393,22 +1418,29 @@ Map<String, Object?> _singBoxConfig(
   int listenPort,
 ) {
   final isWireGuard = node.protocol == FrontProtocol.wireguard;
+  // sing-box 1.14 已移除旧 DNS address 格式、入站 sniff 字段与
+  // independent_cache，写旧格式核心直接退出码 1。必须用新格式：
+  // DNS server type https + server/path，sniff 改 route rule action。
+  final doh = Uri.tryParse(dohUrl);
   return <String, Object?>{
-    'log': <String, Object?>{'level': 'error', 'timestamp': true},
+    'log': <String, Object?>{'level': 'warn', 'timestamp': true},
     'dns': <String, Object?>{
       'servers': <Object?>[
         <String, Object?>{
+          'type': 'https',
           'tag': 'doh',
-          'address': dohUrl,
+          'server': (doh != null && doh.host.isNotEmpty)
+              ? doh.host
+              : 'cloudflare-dns.com',
+          if (doh != null && doh.path.isNotEmpty) 'path': doh.path,
           // 经前置节点解析：防本地明文泄漏，解析视角与出口一致。
           'detour': 'proxy',
+          'domain_resolver': 'local',
         },
+        <String, Object?>{'type': 'local', 'tag': 'local'},
       ],
       'final': 'doh',
       'strategy': 'prefer_ipv4',
-      'cache_capacity': 4096,
-      'disable_cache': false,
-      'independent_cache': true,
     },
     'inbounds': <Object?>[
       <String, Object?>{
@@ -1416,9 +1448,6 @@ Map<String, Object?> _singBoxConfig(
         'tag': 'in',
         'listen': frontCoreListenAddress,
         'listen_port': listenPort,
-        'sniff': true,
-        'sniff_timeout': '300ms',
-        // sing-box 的 socks 入站默认就转发 UDP，无单独开关字段。
       },
     ],
     if (isWireGuard)
@@ -1428,8 +1457,12 @@ Map<String, Object?> _singBoxConfig(
       <String, Object?>{'type': 'direct', 'tag': 'direct'},
     ],
     'route': <String, Object?>{
+      'rules': <Object?>[
+        <String, Object?>{'action': 'sniff', 'timeout': '300ms'},
+      ],
       'final': 'proxy',
       'auto_detect_interface': true,
+      'default_domain_resolver': 'local',
     },
   };
 }

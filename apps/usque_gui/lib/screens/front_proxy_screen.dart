@@ -70,6 +70,20 @@ abstract final class _FrontCoreProcess {
             });
         _androidRunning = outcome?['running'] == true;
         message = '${outcome?['message'] ?? '核心未启动：安卓通道无返回'}';
+        if (!_androidRunning) {
+          // 容错：剥可选字段的极简配置重试一次。
+          final retry = await _androidChannel
+              .invokeMapMethod<String, Object?>('start', <String, Object?>{
+                'core': kind.name,
+                'config': frontCoreConfigJsonMinimal(node, kind, dns: dns),
+              });
+          if (retry?['running'] == true) {
+            _androidRunning = true;
+            message = '核心运行中（极简配置容错启动），本地 SOCKS 127.0.0.1:2080';
+          } else {
+            message = '$message；极简重试也失败：${retry?['message'] ?? ''}';
+          }
+        }
         if (_androidRunning) {
           core = kind;
           nodeId = node.id;
@@ -117,8 +131,8 @@ abstract final class _FrontCoreProcess {
     var stderrTail = '';
     started.stderr.transform(utf8.decoder).listen((chunk) {
       stderrTail = (stderrTail + chunk);
-      if (stderrTail.length > 400) {
-        stderrTail = stderrTail.substring(stderrTail.length - 400);
+      if (stderrTail.length > 2000) {
+        stderrTail = stderrTail.substring(stderrTail.length - 2000);
       }
     });
     unawaited(started.stdout.drain<void>());
@@ -132,7 +146,7 @@ abstract final class _FrontCoreProcess {
           nodeId = null;
           message =
               '核心已退出（退出码 $code）'
-              '${stderrTail.trim().isEmpty ? '' : '：${stderrTail.trim().split('\n').last}'}';
+              '${stderrTail.trim().isEmpty ? '' : '：${stderrTail.trim().split('\n').reversed.take(3).toList().reversed.join(' | ')}'}';
         }
       }),
     );

@@ -66,7 +66,7 @@ object FrontCoreProcess {
             try {
                 started.inputStream.bufferedReader().forEachLine { line ->
                     synchronized(this) {
-                        outputTail = (outputTail + line + "\n").takeLast(400)
+                        outputTail = (outputTail + line + "\n").takeLast(2000)
                     }
                 }
             } catch (_: Exception) {
@@ -78,7 +78,7 @@ object FrontCoreProcess {
             start()
         }
         // 给核心一点时间绑端口/校验配置，秒退就能当场报出来。
-        Thread.sleep(700)
+        Thread.sleep(900)
         if (!started.isAlive) {
             val code = try {
                 started.exitValue()
@@ -90,7 +90,7 @@ object FrontCoreProcess {
             coreName = null
             return failure(
                 "核心已退出（退出码 $code）" +
-                    if (tail.isEmpty()) "" else "：${tail.lines().last()}",
+                    if (tail.isEmpty()) "" else "：${tail.lines().takeLast(3).joinToString(" | ")}",
             )
         }
         return mapOf(
@@ -123,7 +123,7 @@ object FrontCoreProcess {
             coreName = null
             return failure(
                 "核心已退出（退出码 $code）" +
-                    if (tail.isEmpty()) "" else "：${tail.lines().last()}",
+                    if (tail.isEmpty()) "" else "：${tail.lines().takeLast(3).joinToString(" | ")}",
             )
         }
         return mapOf(
