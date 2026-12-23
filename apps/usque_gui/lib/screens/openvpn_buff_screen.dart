@@ -26,6 +26,12 @@ class OpenVpnBuffScreen extends StatefulWidget {
 }
 
 const String _kBuff = 'zero_ovpn_buff';
+const Duration _dnsTimeout = Duration(seconds: 4);
+const Duration _tcpProbeTimeout = Duration(seconds: 3);
+const Duration _udpProbeTimeout = Duration(milliseconds: 1400);
+const Duration _warpProbeTimeout = Duration(seconds: 2);
+const Duration _warpWatchInterval = Duration(minutes: 5);
+const int _warpProbeSamples = 3;
 const String _kOvpn = 'zero_ovpn_text';
 
 class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
@@ -152,7 +158,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     List<InternetAddress> addrs;
     try {
       addrs = await InternetAddress.lookup(r.host)
-          .timeout(const Duration(seconds: 4));
+          .timeout(_dnsTimeout);
     } on Object {
       return RemoteProbe(remote: r, proto: proto, reachable: false,
           detail: 'DNS 解析失败');
@@ -167,7 +173,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       final sw = Stopwatch()..start();
       try {
         final socket = await Socket.connect(addr, r.port,
-            timeout: const Duration(seconds: 3));
+            timeout: _tcpProbeTimeout);
         final ms = sw.elapsedMilliseconds;
         socket.destroy();
         return RemoteProbe(remote: r, proto: proto, reachable: true,
@@ -192,7 +198,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         sock.send(packet, addr, r.port);
         final reply = await sock
             .firstWhere((e) => e == RawSocketEvent.read)
-            .timeout(const Duration(milliseconds: 1400),
+            .timeout(_udpProbeTimeout,
                 onTimeout: () => RawSocketEvent.closed);
         if (reply == RawSocketEvent.read) {
           final dg = sock.receive();
@@ -217,7 +223,6 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     }
   }
 
-
   int? get _ovpnBestMs {
     for (final p in _probes) {
       if (p.reachable == true && p.latencyMs != null) return p.latencyMs;
@@ -232,18 +237,18 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     try {
       final results = await Future.wait(warpEndpointCandidates.map((c) async {
         final samples = <int>[];
-        for (var i = 0; i < 3; i++) {
+        for (var i = 0; i < _warpProbeSamples; i++) {
           final sw = Stopwatch()..start();
           try {
             final sock = await Socket.connect(c.ipv4, c.port,
-                timeout: const Duration(seconds: 2));
+                timeout: _warpProbeTimeout);
             samples.add(sw.elapsedMilliseconds);
             sock.destroy();
           } on Object {
             // 计入丢包
           }
         }
-        return WarpEndpointProbe(candidate: c, samplesMs: samples, attempts: 3);
+        return WarpEndpointProbe(candidate: c, samplesMs: samples, attempts: _warpProbeSamples);
       }));
       final ranked = rankWarpEndpoints(results, _ovpnBestMs);
       if (mounted) setState(() => _warpProbes = ranked);
@@ -305,7 +310,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     if (v) {
       unawaited(_applyWarpBest());
       // 每 5 分钟复测：当前端点劣化（差 40%+）自动切换。
-      _warpWatch = Timer.periodic(const Duration(minutes: 5), (_) async {
+      _warpWatch = Timer.periodic(_warpWatchInterval, (_) async {
         final ranked = await _probeWarp();
         if (ranked.isEmpty || ranked.first.avgMs == null) return;
         final profile = widget.controller.activeProfile;

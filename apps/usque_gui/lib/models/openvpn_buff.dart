@@ -105,6 +105,7 @@ class OvpnAnalysis {
 }
 
 final RegExp _lineBreaks = RegExp(r'\r?\n');
+final RegExp _whitespace = _whitespace;
 
 OvpnAnalysis analyzeOvpn(String ovpn) {
   final remotes = <OvpnRemote>[];
@@ -123,7 +124,7 @@ OvpnAnalysis analyzeOvpn(String ovpn) {
       if (lower.startsWith('<tls-auth')) tlsAuth = true;
       continue;
     }
-    final parts = lower.split(RegExp(r'\s+'));
+    final parts = lower.split(_whitespace);
     switch (parts.first) {
       case 'remote':
         if (parts.length >= 3) {
@@ -471,16 +472,8 @@ List<String> ovpnBuffConflicts(OvpnBuffSettings b, OvpnAnalysis? a) {
   if (b.watchdog && b.keepalive == 'off') {
     out.add('看门狗 ping/ping-restart 会覆盖省电保活：断线发现更快但更费电。');
   }
-  if (b.preset == 'china') {
-    out.writeln('# 大陆专项: 已公开TCP优先(没公开不猜) + 防污染DNS + MTU1280');
-  }
-  if (b.routeMetric > 0) out.writeln('route-metric ${b.routeMetric}');
-  if (b.dnsRace) {
-    // 多 DNS 下发并行竞速：系统/解析器取先回的，慢 DNS 不拖首包。
-    out
-      ..writeln('dhcp-option DNS 1.1.1.1')
-      ..writeln('dhcp-option DNS 8.8.8.8')
-      ..writeln('# DNS race: 多解析器并行，先回者胜');
+  if (b.dnsRace && b.dnsFast && b.preset != 'china') {
+    out.add('DNS 竞速与快速 DNS 同开：生成时只下发竞速组，避免重复 dhcp-option。');
   }
   if (b.preset == 'extreme') {
     out.add('极限模式仅可选、非默认：日常请用「日常稳定」，稳定性优先。');
@@ -577,7 +570,7 @@ List<ExtremeItem> extremeChecklist(OvpnBuffSettings b) => <ExtremeItem>[
 String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
     {List<OvpnRemote>? rankedRemotes}) {
   final a = analyzeOvpn(ovpn);
-  const managed = <String>[
+  const managed = <String>{
     'socks-proxy', 'http-proxy', 'tcp-nodelay', 'sndbuf', 'rcvbuf', 'mssfix',
     'keepalive', 'ping', 'ping-restart', 'ping-exit', 'persist-tun',
     'persist-key', 'reneg-sec', 'connect-retry', 'connect-retry-max',
@@ -586,7 +579,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
     'connect-timeout', 'hand-window', 'tran-window', 'inactive',
     'remote-random', 'float', 'nobind', 'lport', 'local', 'disable-dco',
     'block-outside-dns', 'redirect-gateway', 'verb', 'mute', 'route-metric',
-  ];
+  };
   final remoteLines = <String>[];
   final kept = <String>[];
   var inBlock = false;
@@ -597,7 +590,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
     final wasBlock = inBlock;
     if (lower.startsWith('</')) inBlock = false;
     if (!wasBlock && line.isNotEmpty && !line.startsWith('#') && !line.startsWith(';')) {
-      final head = lower.split(RegExp(r'\s+')).first;
+      final head = lower.split(_whitespace).first;
       if (head == 'remote') {
         remoteLines.add(line);
         continue;
@@ -617,14 +610,14 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   }
   // 探测排序优先：只重排已公开 remote，不增删不改端口/协议。
   if (rankedRemotes != null && rankedRemotes.isNotEmpty) {
+    final rankByKey = <String, int>{
+      for (var i = 0; i < rankedRemotes.length; i++)
+        '${rankedRemotes[i].host}:${rankedRemotes[i].port}': i,
+    };
     int rankOf(String line) {
-      final parts = line.toLowerCase().split(RegExp(r'\s+'));
-      for (var i = 0; i < rankedRemotes.length; i++) {
-        final r = rankedRemotes[i];
-        if (parts.length >= 3 && parts[1] == r.host &&
-            int.tryParse(parts[2]) == r.port) return i;
-      }
-      return rankedRemotes.length;
+      final parts = line.toLowerCase().split(_whitespace);
+      if (parts.length < 3) return rankedRemotes.length;
+      return rankByKey['${parts[1]}:${parts[2]}'] ?? rankedRemotes.length;
     }
     remoteLines.sort((x, y) => rankOf(x).compareTo(rankOf(y)));
   }
@@ -715,12 +708,11 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       ..writeln('ping-restart ${isTcp ? 60 : 30}');
   }
   if (b.preset == 'china') {
-    out.add('大陆专项：preferProto=TCP 只在配置已公开 TCP 时生效，没公开不猜；'
-        'UDP-only 配置靠 WARP→OpenVPN 承载绕 UDP 封锁。');
-    out.add('大陆专项与省电冲突：激进保活/看门狗更费电，换抗 NAT 超时与快重连。');
-    out.add('tls-crypt 保留原样（抗探测）；SNI 不改——OpenVPN 无 SNI 字段，不写假指令。');
+    out
+      ..writeln('# 大陆专项: 已公开 TCP 优先(没公开不猜), UDP-only 靠 WARP 承载')
+      ..writeln('# tls-crypt 原样保留; OpenVPN 无 SNI 字段, 不写假指令');
   }
-  if (b.dnsFast) {
+  if (b.dnsFast && !(b.dnsRace && b.preset != 'china')) {
     if (b.preset == 'china') {
       // 防污染：隧道内用国内解析（结果经隧道返回不易被投毒），DoH 见注释。
       out
@@ -732,6 +724,14 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
         ..writeln('dhcp-option DNS 1.1.1.1')
         ..writeln('dhcp-option DNS 8.8.8.8');
     }
+  }
+  if (b.routeMetric > 0) out.writeln('route-metric ${b.routeMetric}');
+  if (b.dnsRace) {
+    // 多 DNS 并行竞速: 解析器取先回者, 慢 DNS 不拖首包。
+    out
+      ..writeln('dhcp-option DNS 1.1.1.1')
+      ..writeln('dhcp-option DNS 8.8.8.8')
+      ..writeln('# DNS race: 多解析器并行, 先回者胜');
   }
   out.writeln('# txqueuelen: TUN 队列由引擎/系统管理，.ovpn 无此指令，不写假指令');
   if (b.dnsLeak) {
@@ -776,21 +776,24 @@ class RemoteProbe {
 /// 排序：可达(延迟升序) > 不确定 > 不可达；同级保持原顺序。
 /// [china] 大陆加权：TCP 可达优先于 UDP（UDP 易被 QoS/封），443/8443 等
 /// 常见端口加分，非标准 UDP 端口降权；仍只排已公开 remote。
+const Set<int> _chinaPreferredPorts = <int>{443, 8443, 4443, 1194};
+
 List<RemoteProbe> rankProbes(List<RemoteProbe> probes, {bool china = false}) {
   final indexed = probes.asMap().entries.toList();
   int tier(RemoteProbe p) => p.reachable == true ? 0 : (p.reachable == null ? 1 : 2);
+  int adjusted(RemoteProbe p) {
+    var v = p.latencyMs ?? 1 << 30;
+    if (china && p.reachable == true) {
+      if (p.proto == 'udp') v += 120; // UDP QoS/丢包风险惩罚
+      if (!_chinaPreferredPorts.contains(p.remote.port)) v += 40;
+    }
+    return v;
+  }
+  final score = <int, int>{for (final e in indexed) e.key: adjusted(e.value)};
   indexed.sort((x, y) {
     final t = tier(x.value).compareTo(tier(y.value));
     if (t != 0) return t;
-    int adj(RemoteProbe p) {
-      var v = p.latencyMs ?? 1 << 30;
-      if (china && p.reachable == true) {
-        if (p.proto == 'udp') v += 120; // UDP QoS/丢包风险惩罚
-        if (!<int>[443, 8443, 4443, 1194].contains(p.remote.port)) v += 40;
-      }
-      return v;
-    }
-    final l = adj(x.value).compareTo(adj(y.value));
+    final l = score[x.key]!.compareTo(score[y.key]!);
     return l != 0 ? l : x.key.compareTo(y.key);
   });
   return indexed.map((e) => e.value).toList();
