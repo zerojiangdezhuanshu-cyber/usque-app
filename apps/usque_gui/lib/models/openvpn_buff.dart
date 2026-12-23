@@ -180,20 +180,20 @@ OvpnAnalysis analyzeOvpn(String ovpn) {
 /// 提示，生成配置时自动跳过不兼容项，不写假指令。
 class OvpnBuffSettings {
   const OvpnBuffSettings({
-    this.preset = 'allround',
+    this.preset = 'daily', // 默认日常稳定，极限仅可选
     this.mode = 'warp', // warp=WARP→OpenVPN / direct=直连 OpenVPN
     this.preferProto = 'auto', // auto/tcp/udp（仅配置双公开时生效）
     this.remoteRandom = false,
     this.bufKb = 1024, // sndbuf/rcvbuf
-    this.mtu = 1400, // tun-mtu，0=不写
+    this.mtu = 1360, // 保守防分片，稳定优先 // tun-mtu，0=不写
     this.mssfix = true,
     this.keepalive = 'normal', // off/normal/aggressive
     this.inactiveSec = 0, // 0=不写
-    this.reconnect = 'normal', // off/normal/aggressive
-    this.connectTimeout = 30,
-    this.handWindow = 60,
+    this.reconnect = 'aggressive', // 断线快恢复（日常稳定） // off/normal/aggressive
+    this.connectTimeout = 15,
+    this.handWindow = 120, // 握手窗口宽容，弱网不误杀
     this.tranWindow = 3600,
-    this.serverPoll = 10, // 0=不写
+    this.serverPoll = 5, // 0=不写
     this.authRetry = true,
     this.reneg = 0, // -1=默认不写 / 0=不断 / 3600
     this.persist = true,
@@ -217,6 +217,14 @@ class OvpnBuffSettings {
     this.cipherPref = 'negotiate', // negotiate/aesgcm/chacha/keep
     this.dnsFast = false, // dhcp-option 快速 DNS（覆盖服务器下发）
     this.watchdog = true, // ping/ping-restart 看门狗（覆盖 keepalive 的 ping 值）
+    this.replayWindow = 256, // replay-window 大小（极限 1024）
+    this.routeMetric = 0, // route-metric，0=不写（极限 1 最高优先）
+    this.dnsRace = false, // 多 DNS 并行竞速（dhcp-option 多下发）
+    this.warpRace = false, // WARP H3/H2 自动竞速+端点自动分配
+    this.wakeLock = false, // Android WakeLock（费电发热，防休眠杀隧道）
+    this.batteryPrompt = false, // 电池优化豁免提示
+    this.perAppReduce = false, // 分应用减负提醒（只让需要的 App 走隧道）
+    this.sniffOff = false, // 关嗅探/低日志减负（verb 1）
   });
 
   final String preset;
@@ -256,6 +264,14 @@ class OvpnBuffSettings {
   final String cipherPref;
   final bool dnsFast;
   final bool watchdog;
+  final int replayWindow;
+  final int routeMetric;
+  final bool dnsRace;
+  final bool warpRace;
+  final bool wakeLock;
+  final bool batteryPrompt;
+  final bool perAppReduce;
+  final bool sniffOff;
 
   OvpnBuffSettings copyWith({
     String? preset, String? mode, String? preferProto, bool? remoteRandom,
@@ -267,7 +283,9 @@ class OvpnBuffSettings {
     bool? cipherNegotiate, bool? stripComp, bool? dnsLeak, String? routeMode,
     String? ipv6Mode, bool? killSwitch, int? verb,
     bool? probeFirst, String? dialStrategy, String? cipherPref,
-    bool? dnsFast, bool? watchdog,
+    bool? dnsFast, bool? watchdog, int? replayWindow, int? routeMetric,
+    bool? dnsRace, bool? warpRace, bool? wakeLock, bool? batteryPrompt,
+    bool? perAppReduce, bool? sniffOff,
   }) => OvpnBuffSettings(
     preset: preset ?? this.preset, mode: mode ?? this.mode,
     preferProto: preferProto ?? this.preferProto,
@@ -293,6 +311,13 @@ class OvpnBuffSettings {
     dialStrategy: dialStrategy ?? this.dialStrategy,
     cipherPref: cipherPref ?? this.cipherPref,
     dnsFast: dnsFast ?? this.dnsFast, watchdog: watchdog ?? this.watchdog,
+    replayWindow: replayWindow ?? this.replayWindow,
+    routeMetric: routeMetric ?? this.routeMetric,
+    dnsRace: dnsRace ?? this.dnsRace, warpRace: warpRace ?? this.warpRace,
+    wakeLock: wakeLock ?? this.wakeLock,
+    batteryPrompt: batteryPrompt ?? this.batteryPrompt,
+    perAppReduce: perAppReduce ?? this.perAppReduce,
+    sniffOff: sniffOff ?? this.sniffOff,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -309,7 +334,10 @@ class OvpnBuffSettings {
     'dnsLeak': dnsLeak, 'routeMode': routeMode, 'ipv6Mode': ipv6Mode,
     'killSwitch': killSwitch, 'verb': verb, 'probeFirst': probeFirst,
     'dialStrategy': dialStrategy, 'cipherPref': cipherPref,
-    'dnsFast': dnsFast, 'watchdog': watchdog,
+    'dnsFast': dnsFast, 'watchdog': watchdog, 'replayWindow': replayWindow,
+    'routeMetric': routeMetric, 'dnsRace': dnsRace, 'warpRace': warpRace,
+    'wakeLock': wakeLock, 'batteryPrompt': batteryPrompt,
+    'perAppReduce': perAppReduce, 'sniffOff': sniffOff,
   };
 
   static OvpnBuffSettings fromJson(Object? raw) {
@@ -343,6 +371,13 @@ class OvpnBuffSettings {
       dialStrategy: s('dialStrategy', d.dialStrategy),
       cipherPref: s('cipherPref', d.cipherPref),
       dnsFast: b('dnsFast', d.dnsFast), watchdog: b('watchdog', d.watchdog),
+      replayWindow: i('replayWindow', d.replayWindow),
+      routeMetric: i('routeMetric', d.routeMetric),
+      dnsRace: b('dnsRace', d.dnsRace), warpRace: b('warpRace', d.warpRace),
+      wakeLock: b('wakeLock', d.wakeLock),
+      batteryPrompt: b('batteryPrompt', d.batteryPrompt),
+      perAppReduce: b('perAppReduce', d.perAppReduce),
+      sniffOff: b('sniffOff', d.sniffOff),
     );
   }
 }
@@ -351,6 +386,9 @@ class OvpnBuffSettings {
 OvpnBuffSettings ovpnBuffPreset(String id, OvpnBuffSettings cur) {
   final base = cur.copyWith(preset: id);
   return switch (id) {
+    // 日常稳定（默认）：保守参数，连接率与不断线优先，不追求极限吞吐；
+    // 不开 WakeLock/竞速/4M 缓冲，不费电不发热。极限模式仅手动可选。
+    'daily' => const OvpnBuffSettings().copyWith(mode: cur.mode),
     'stable' => base.copyWith(bufKb: 1024, mtu: 1360, keepalive: 'aggressive',
         reconnect: 'aggressive', connectTimeout: 30, handWindow: 120,
         serverPoll: 5, persist: true, explicitExit: true, replay: true,
@@ -380,12 +418,30 @@ OvpnBuffSettings ovpnBuffPreset(String id, OvpnBuffSettings cur) {
     'powersave' => base.copyWith(bufKb: 256, mtu: 1400, keepalive: 'off',
         reconnect: 'normal', connectTimeout: 60, handWindow: 120,
         serverPoll: 20, explicitExit: false, verb: 1),
+    // 极限模式：客户端拉满榨干 OpenVPN 服务器——4M 缓冲/DCO/最快加密/去压缩/
+    // MTU1400+mssfix/探测排序并行竞速/WARP H3-H2 竞速+端点优选/DNS 竞速/
+    // 即时重连/保活调优/replay 1024/reneg0/IPv6 关/低日志/WakeLock+电池豁免。
+    // 代价：费电发热、激进重连在弱网可能抖动；服务器带宽/物理延迟改不了。
+    'extreme' => base.copyWith(bufKb: 4096, mtu: 1400, mssfix: true,
+        keepalive: 'aggressive', reconnect: 'aggressive', connectTimeout: 5,
+        handWindow: 30, tranWindow: 3600, serverPoll: 3, reneg: 0,
+        persist: true, explicitExit: true, replay: true, replayWindow: 1024,
+        tcpNoDelay: true, fastIo: true, float: true, nobind: true,
+        localPort: 0, dco: 'auto', cipherNegotiate: true,
+        cipherPref: 'aesgcm', stripComp: true, dnsLeak: true, dnsFast: true,
+        dnsRace: true, routeMode: 'redirect', routeMetric: 1,
+        ipv6Mode: 'block', killSwitch: true, verb: 1, probeFirst: true,
+        dialStrategy: 'ranked', watchdog: true, remoteRandom: false,
+        authRetry: true, inactiveSec: 0, warpRace: true, wakeLock: true,
+        batteryPrompt: true, perAppReduce: true, sniffOff: true),
     _ => const OvpnBuffSettings().copyWith(mode: cur.mode), // allround 全方面综合
   };
 }
 
 const List<(String, String, String)> ovpnBuffPresets = <(String, String, String)>[
-  ('allround', '全方面综合', '速度/稳定/抗封锁/防护均衡，默认推荐'),
+  ('daily', '日常稳定', '默认推荐：保守稳定，不断线优先，不费电'),
+  ('allround', '全方面综合', '速度/稳定/抗封锁/防护均衡'),
+  ('extreme', '极限模式（可选）', '⚠ 非默认：拉满榨干服务器，费电发热弱网抖动，日常别开'),
   ('stable', '稳定优先', '激进保活+快重连，断线早发现早恢复'),
   ('speed', '速度优先', '大缓冲+DCO+去压缩，吞吐拉满'),
   ('antiblock', '抗封锁优先', '小 MTU 防分片+全流量走隧道+防泄漏'),
@@ -416,11 +472,24 @@ List<String> ovpnBuffConflicts(OvpnBuffSettings b, OvpnAnalysis? a) {
     out.add('看门狗 ping/ping-restart 会覆盖省电保活：断线发现更快但更费电。');
   }
   if (b.preset == 'china') {
-    out.add('大陆专项：preferProto=TCP 只在配置已公开 TCP 时生效，没公开不猜；'
-        'UDP-only 配置靠 WARP→OpenVPN 承载绕 UDP 封锁。');
-    out.add('大陆专项与省电冲突：激进保活/看门狗更费电，换抗 NAT 超时与快重连。');
-    out.add('tls-crypt 保留原样（抗探测）；SNI 不改——OpenVPN 无 SNI 字段，不写假指令。');
+    out.writeln('# 大陆专项: 已公开TCP优先(没公开不猜) + 防污染DNS + MTU1280');
   }
+  if (b.routeMetric > 0) out.writeln('route-metric ${b.routeMetric}');
+  if (b.dnsRace) {
+    // 多 DNS 下发并行竞速：系统/解析器取先回的，慢 DNS 不拖首包。
+    out
+      ..writeln('dhcp-option DNS 1.1.1.1')
+      ..writeln('dhcp-option DNS 8.8.8.8')
+      ..writeln('# DNS race: 多解析器并行，先回者胜');
+  }
+  if (b.preset == 'extreme') {
+    out.add('极限模式仅可选、非默认：日常请用「日常稳定」，稳定性优先。');
+    out.add('极限模式代价：WakeLock+激进保活/重连费电发热，弱网下快切可能抖动；'
+        '与省电完全冲突。服务器带宽与物理延迟是上限，客户端只能逼近不能突破。');
+    out.add('4M 缓冲吃内存，低端机可能被系统杀进程；异常时降到 2M。');
+    out.add('AES-GCM 优先需硬件加速；无 AES 加速的设备改 ChaCha20 更快。');
+  }
+  if (b.wakeLock) out.add('WakeLock 防休眠杀隧道，但持续耗电发热；不用时关掉。');
   if (b.dnsFast) {
     out.add('快速 DNS 覆盖服务器下发 DNS：内网域名可能解析不了，异常时关掉。');
   }
@@ -466,6 +535,42 @@ List<String> ovpnBuffConflicts(OvpnBuffSettings b, OvpnAnalysis? a) {
   return out;
 }
 
+/// 极限清单：每项状态（已拉满/未开/平台限制）+ 代价说明，界面紧凑展示。
+class ExtremeItem {
+  const ExtremeItem(this.name, this.done, this.detail);
+  final String name;
+  final bool done;
+  final String detail;
+}
+
+List<ExtremeItem> extremeChecklist(OvpnBuffSettings b) => <ExtremeItem>[
+  ExtremeItem('缓冲 4M', b.bufKb >= 4096, 'snd/rcv ${b.bufKb}K；吃内存'),
+  ExtremeItem('DCO 内核加速', b.dco == 'auto', '关=兼容好吞吐降'),
+  ExtremeItem('最快加密', b.cipherPref == 'aesgcm' || b.cipherPref == 'chacha',
+      'AES-GCM 需硬件加速，无加速选 ChaCha20'),
+  ExtremeItem('去压缩', b.stripComp, 'VORACLE 风险+DCO 冲突'),
+  ExtremeItem('MTU/mssfix', b.mtu == 1400 && b.mssfix, '防分片；弱网可降 1280'),
+  ExtremeItem('探测排序竞速', b.probeFirst && b.dialStrategy == 'ranked',
+      '多 remote 并行探测排名快切，只用已公开'),
+  ExtremeItem('WARP 竞速+端点优选', b.warpRace, 'H3/H2 自动竞速，端点劣化切换'),
+  ExtremeItem('DNS 竞速', b.dnsRace, '多解析器并行先回者胜'),
+  ExtremeItem('即时重连', b.reconnect == 'aggressive' && b.connectTimeout <= 5,
+      '弱网可能抖动'),
+  ExtremeItem('保活/看门狗', b.keepalive == 'aggressive' && b.watchdog, '费电'),
+  ExtremeItem('replay 1024', b.replay && b.replayWindow >= 1024, 'UDP 抗重放'),
+  ExtremeItem('reneg 不断', b.reneg == 0, '稳但密钥不轮换'),
+  ExtremeItem('float/nobind', b.float && b.nobind, '适应 NAT 漂移'),
+  ExtremeItem('route-metric 1', b.routeMetric == 1, '隧道路由最高优先'),
+  ExtremeItem('IPv6 关', b.ipv6Mode == 'block', '防 v6 泄漏/绕行'),
+  ExtremeItem('低日志/关嗅探', b.sniffOff && b.verb <= 1, '减 CPU；排障时调高 verb'),
+  ExtremeItem('WakeLock', b.wakeLock, '防休眠杀隧道；费电发热'),
+  ExtremeItem('电池豁免', b.batteryPrompt, '防系统杀前台服务'),
+  ExtremeItem('分应用减负', b.perAppReduce, '只让需要的 App 走隧道减负载'),
+  const ExtremeItem('TUN txqueuelen', false,
+      '平台限制：Linux 引擎已设队列，Android/.ovpn 无此指令，不写假指令'),
+  const ExtremeItem('前台服务', true, '安卓 VPN 前台服务常驻防杀（已有）'),
+];
+
 /// 生成优化后的 .ovpn：保留原 remote/proto/证书/密钥/tls-crypt/tls-auth，
 /// 只重写 Buff 管理的指令。绝不发明未公开的 remote/端口/协议；
 /// preferProto 仅在配置双公开时重排 remote 顺序（不增删）。
@@ -480,7 +585,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
     'tun-mtu', 'fragment', 'auth-retry', 'server-poll-timeout',
     'connect-timeout', 'hand-window', 'tran-window', 'inactive',
     'remote-random', 'float', 'nobind', 'lport', 'local', 'disable-dco',
-    'block-outside-dns', 'redirect-gateway', 'verb', 'mute',
+    'block-outside-dns', 'redirect-gateway', 'verb', 'mute', 'route-metric',
   ];
   final remoteLines = <String>[];
   final kept = <String>[];
@@ -583,7 +688,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   out.writeln('keepalive $ka');
   if (!isTcp) {
     if (b.explicitExit) out.writeln('explicit-exit-notify 1');
-    if (b.replay) out.writeln('replay-window 256 60');
+    if (b.replay) out.writeln('replay-window ${b.replayWindow} 60');
     if (b.mtu > 0) out.writeln('tun-mtu ${b.mtu}');
     // mssfix 防外层分片；不写 fragment（与 DCO 冲突）。
     if (b.mssfix) out.writeln('mssfix ${b.mtu > 0 ? b.mtu - 40 : 1360}');

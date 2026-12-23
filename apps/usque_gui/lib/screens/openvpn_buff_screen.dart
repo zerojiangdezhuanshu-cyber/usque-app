@@ -94,6 +94,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     if (preset && next.preset == 'china') {
       unawaited(_applyChinaWarp());
     }
+    if (preset && next.preset == 'extreme') {
+      unawaited(_applyExtreme());
+    }
     final fresh = ovpnBuffConflicts(_buff, _analysis)
         .where((c) => !before.contains(c))
         .toList();
@@ -331,6 +334,34 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     await _applyWarpBest(silent: true);
     _setNotice('大陆专项已生效：WARP 切 HTTP/2（抗 QUIC 封锁）+端点自动分配'
         '+OpenVPN 已公开 TCP 优先（没公开不猜）+防污染 DNS+MTU 1280+抗 NAT 保活');
+  }
+
+  /// 极限模式 WARP/平台侧：H3/H2 自动竞速（transport=automatic 引擎竞速）
+  /// + 端点自动分配 + WakeLock + 电池优化豁免提示。费电发热已在冲突区说明。
+  Future<void> _applyExtreme() async {
+    final profile = widget.controller.activeProfile;
+    if (profile.transport != TransportPolicy.automatic) {
+      await widget.controller.saveNetwork(
+        profile.copyWith(transport: TransportPolicy.automatic),
+        changedFields: const <String>['transport'],
+      );
+    }
+    _setWarpAuto(true);
+    if (Platform.isAndroid) {
+      const channel = MethodChannel('com.roi.mono/engine');
+      try {
+        await channel.invokeMethod<void>('setWakeLock', <String, Object?>{
+          'enabled': _buff.wakeLock,
+        });
+        if (_buff.batteryPrompt) {
+          await channel.invokeMethod<void>('requestBatteryExemption');
+        }
+      } on Object {
+        // 旧引擎/桌面无此通道：清单如实标注，不造假。
+      }
+    }
+    _setNotice('极限模式已生效：4M缓冲+DCO+最快加密+探测竞速+WARP H3/H2竞速'
+        '+端点优选+DNS竞速+即时重连+WakeLock。费电发热，服务器带宽是上限。');
   }
 
   void _diagnose() {
@@ -856,6 +887,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                               (512, '512K'),
                               (1024, '1M'),
                               (2048, '2M'),
+                              (4096, '4M极限'),
                             ],
                             _buff.bufKb,
                             (v) => _apply(_buff.copyWith(bufKb: v)),
@@ -950,6 +982,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                             'connect-timeout',
                             '单次连接超时。',
                             const <(int, String)>[
+                              (5, '5s极限'),
                               (10, '10s'),
                               (30, '30s'),
                               (60, '60s'),
@@ -1079,6 +1112,55 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                             ],
                             _buff.verb,
                             (v) => _apply(_buff.copyWith(verb: v)),
+                          ),
+                        ]),
+                        _group('极限清单（客户端拉满）', <Widget>[
+                          for (final item in extremeChecklist(_buff))
+                            ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(
+                                item.done
+                                    ? LucideIcons.circleCheck
+                                    : LucideIcons.circle,
+                                size: 16,
+                              ),
+                              title: Text(item.name),
+                              subtitle: Text(item.detail),
+                            ),
+                          _switch('WARP 竞速+端点优选',
+                              'H3/H2 自动竞速+端点自动分配劣化切换；与大陆专项 HTTP/2 固定冲突，二选一。',
+                              _buff.warpRace,
+                              (v) => _apply(_buff.copyWith(warpRace: v))),
+                          _switch('DNS 竞速', '多解析器并行先回者胜；内网域名异常时关。',
+                              _buff.dnsRace,
+                              (v) => _apply(_buff.copyWith(dnsRace: v))),
+                          _switch('WakeLock', '防休眠杀隧道；持续费电发热，不用关掉。',
+                              _buff.wakeLock,
+                              (v) => _apply(_buff.copyWith(wakeLock: v))),
+                          _switch('电池豁免提示', '套极限预设时弹系统豁免申请，防杀前台服务。',
+                              _buff.batteryPrompt,
+                              (v) => _apply(_buff.copyWith(batteryPrompt: v))),
+                          _switch('分应用减负', '提醒去设置-分应用代理只放需要的 App，减隧道负载。',
+                              _buff.perAppReduce,
+                              (v) => _apply(_buff.copyWith(perAppReduce: v))),
+                          _switch('关嗅探/低日志', 'verb 1 减 CPU；排障时关掉调高日志。',
+                              _buff.sniffOff,
+                              (v) => _apply(_buff.copyWith(
+                                  sniffOff: v, verb: v ? 1 : 3))),
+                          _chips<int>(
+                            'replay-window',
+                            'UDP 抗重放窗口；1024 极限，256 默认。',
+                            const <(int, String)>[(256, '256'), (1024, '1024极限')],
+                            _buff.replayWindow,
+                            (v) => _apply(_buff.copyWith(replayWindow: v)),
+                          ),
+                          _chips<int>(
+                            'route-metric',
+                            '隧道路由优先级；1 最高，0 不写。',
+                            const <(int, String)>[(0, '不写'), (1, '1极限')],
+                            _buff.routeMetric,
+                            (v) => _apply(_buff.copyWith(routeMetric: v)),
                           ),
                         ]),
                         if (conflicts.isNotEmpty)

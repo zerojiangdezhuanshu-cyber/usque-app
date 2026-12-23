@@ -15,6 +15,8 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
+import android.os.PowerManager
+import android.net.Uri
 import android.provider.Settings
 import android.widget.FrameLayout
 import androidx.activity.result.contract.ActivityResultContracts
@@ -186,6 +188,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val updateInstaller by lazy { AndroidUpdateInstaller(this) }
     private var eventSink: EventChannel.EventSink? = null
     private var engineMethodChannel: MethodChannel? = null
+    private var extremeWakeLock: PowerManager.WakeLock? = null
 
     private lateinit var controlClient: VpnControlClient
     private lateinit var methodHandler: AndroidEngineMethodHandler
@@ -549,6 +552,41 @@ class MainActivity : FlutterFragmentActivity() {
                         pendingConfigurationFileResult = null
                         result.error("IMPORT_FILE_UNAVAILABLE", "No Android document provider is available.", null)
                     }
+                }
+            } else if (call.method == "setWakeLock") {
+                // 极限模式 WakeLock：防休眠杀隧道；费电发热，Dart 侧开关控制。
+                val enabled = call.argument<Boolean>("enabled") ?: false
+                try {
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    if (enabled) {
+                        if (extremeWakeLock?.isHeld != true) {
+                            extremeWakeLock = pm.newWakeLock(
+                                PowerManager.PARTIAL_WAKE_LOCK, "zero:extreme"
+                            ).apply { setReferenceCounted(false); acquire() }
+                        }
+                    } else {
+                        extremeWakeLock?.let { if (it.isHeld) it.release() }
+                        extremeWakeLock = null
+                    }
+                    result.success(null)
+                } catch (e: Exception) {
+                    result.error("WAKELOCK_FAILED", e.message, null)
+                }
+            } else if (call.method == "requestBatteryExemption") {
+                // 电池优化豁免：防系统杀 VPN 前台服务；已豁免则不弹窗。
+                try {
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:$packageName")
+                            )
+                        )
+                    }
+                    result.success(null)
+                } catch (e: Exception) {
+                    result.error("BATTERY_EXEMPTION_FAILED", e.message, null)
                 }
             } else if (call.method == "updatePlatformLocale") {
                 updatePlatformLocale(call.argument<String>("catalog_id"), result)
