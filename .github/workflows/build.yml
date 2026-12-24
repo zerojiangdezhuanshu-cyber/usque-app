@@ -505,53 +505,7 @@ jobs:
             -validity 1 \
             -dname "CN=Untrusted Mono CI Build, O=Mono Development, C=XX"
 
-# Mono: bundle pinned front-proxy cores (sing-box + Xray) as jniLibs
-      # executables (libsingbox.so / libxray.so). They only dial out through
-      # a local SOCKS inbound; the WARP tunnel keeps the single TUN.
-      - name: Bundle Mono front-proxy cores (sing-box + Xray)
-        run: |
-          set -euo pipefail
-          jni=apps/usque_gui/android/app/src/main/jniLibs
-          tmp="$RUNNER_TEMP/mono-cores"
-          mkdir -p "$tmp"
-          declare -A sing_asset=(
-            [arm64-v8a]=sing-box-1.14.10-android-arm64.tar.gz
-            [armeabi-v7a]=sing-box-1.14.10-android-arm.tar.gz
-            [x86_64]=sing-box-1.14.10-android-amd64.tar.gz
-          )
-          # Xray-core has no android/arm32 release; its linux-arm32 binary is
-          # a non-PIE ET_EXEC Android cannot run, so armeabi-v7a ships only
-          # sing-box (full protocol coverage) and no libxray.so.
-          declare -A xray_asset=(
-            [arm64-v8a]=Xray-android-arm64-v8a.zip
-            [x86_64]=Xray-android-amd64.zip
-          )
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            mkdir -p "$jni/$abi" "$tmp/$abi/sing" "$tmp/$abi/xray"
-            curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v1.14.10/${sing_asset[$abi]}" -o "$tmp/$abi/sing.tgz"
-            tar -xzf "$tmp/$abi/sing.tgz" -C "$tmp/$abi/sing"
-            sing_bin="$(find "$tmp/$abi/sing" -name sing-box -type f | head -1)"
-            test -n "$sing_bin"
-            cp "$sing_bin" "$jni/$abi/libsingbox.so"
-            if [ -n "${xray_asset[$abi]:-}" ]; then
-              curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/${xray_asset[$abi]}" -o "$tmp/$abi/xray.zip"
-              unzip -o -q "$tmp/$abi/xray.zip" -d "$tmp/$abi/xray"
-              xray_bin="$(find "$tmp/$abi/xray" -name xray -type f | head -1)"
-              test -n "$xray_bin"
-              cp "$xray_bin" "$jni/$abi/libxray.so"
-            fi
-            # NaïveProxy outbound needs cronet; bundle it if the official
-            # sing-box Android asset ships it.
-            cronet="$(find "$tmp/$abi/sing" -name 'libcronet.so' -type f | head -1)"
-            if [ -n "$cronet" ]; then cp "$cronet" "$jni/$abi/libcronet.so"; else echo "CRONET_SO_NOT_IN_ASSET $abi"; fi
-            chmod +x "$jni/$abi"/lib*.so
-            ls -l "$jni/$abi"
-          done
-          mkdir -p apps/usque_gui/assets/licenses
-          curl -fsSL "https://raw.githubusercontent.com/SagerNet/sing-box/v1.14.10/LICENSE" -o apps/usque_gui/assets/licenses/sing-box.txt
-          curl -fsSL "https://raw.githubusercontent.com/XTLS/Xray-core/v26.11.9/LICENSE" -o apps/usque_gui/assets/licenses/xray.txt
-
-      - name: Build split and universal APKs
+      - name: Build arm64-v8a split and universal APKs
         working-directory: apps/usque_gui
         env:
           USQUE_ANDROID_ABI: all
@@ -567,7 +521,7 @@ jobs:
           flutter --suppress-analytics build apk \
             --release \
             --split-per-abi \
-            --target-platform android-arm,android-arm64,android-x64 \
+            --target-platform android-arm64 \
             --split-debug-info="$symbol_root/build" \
             --no-pub
           cp -- "$symbol_root"/build/*.symbols "$symbol_root/split/"
@@ -578,7 +532,7 @@ jobs:
             --no-pub
           cp -- "$symbol_root"/build/*.symbols "$symbol_root/universal/"
 
-      - name: Verify all APK architectures and release hygiene
+      - name: Verify produced APK architectures and release hygiene
         run: |
           set -euo pipefail
           android_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
@@ -590,14 +544,14 @@ jobs:
           [[ "$base_version_code" =~ ^[1-9][0-9]*$ ]]
           declare -A abi_codes=(
             [app-arm64-v8a-release.apk]=2
-            [app-armeabi-v7a-release.apk]=1
-            [app-x86_64-release.apk]=4
+            
+            
             [app-release.apk]=0
           )
           declare -A expected_abis=(
             [app-arm64-v8a-release.apk]="arm64-v8a"
-            [app-armeabi-v7a-release.apk]="armeabi-v7a"
-            [app-x86_64-release.apk]="x86_64"
+            
+            
             [app-release.apk]="arm64-v8a armeabi-v7a x86_64"
           )
           count=0
@@ -641,7 +595,7 @@ jobs:
             "$apksigner" verify --verbose --print-certs "$apk"
             count=$((count + 1))
           done
-          test "$count" -eq 4
+          test "$count" -eq 2
           echo "ANDROID_BUILD_OK=$source_dir"
 
       - name: Archive matching Android Flutter symbols separately
@@ -651,7 +605,7 @@ jobs:
           set -euo pipefail
           version="$(sed -n 's/^version: //p' pubspec.yaml | tr -d '\r')"
           commit="$(git rev-parse HEAD)"
-          for abi in armeabi-v7a arm64-v8a x86_64; do
+          for abi in arm64-v8a; do
             python ../../tool/archive_flutter_symbols.py archive \
               --artifact "build/app/outputs/flutter-apk/app-$abi-release.apk" \
               --symbols "$RUNNER_TEMP/flutter-symbols-android/split" \
