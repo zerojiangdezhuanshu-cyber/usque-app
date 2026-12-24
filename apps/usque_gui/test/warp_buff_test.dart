@@ -28,6 +28,66 @@ void main() {
     expect(back.sameCountry, '日本');
     expect(warpBuffConflicts(w).join(), contains('同时叠加'));
   });
+  test('standalone throughput settings roundtrip and turbo preset', () {
+    const w = WarpBuffSettings(
+        useMode: 'standalone', masqueConnections: 6, mtu: 1400,
+        congestion: 'bbr3', speedStreams: 8);
+    final back = WarpBuffSettings.fromJson(w.toJson());
+    expect(back.standalone, isTrue);
+    expect(back.masqueConnections, 6);
+    expect(back.mtu, 1400);
+    expect(back.congestion, 'bbr3');
+    final turbo = warpBuffPreset('turbo', const WarpBuffSettings());
+    expect(turbo.masqueConnections, 6);
+    expect(turbo.watchdog, isTrue);
+    expect(turbo.autoFailover, isTrue);
+  });
+  test('japan rank by latency plus measured throughput, failover next', () {
+    WarpEndpointProbe p(String ip, int ms) => WarpEndpointProbe(
+        candidate: WarpEndpointCandidate(ip, '::1', 443, ip),
+        samplesMs: [ms, ms], attempts: 2);
+    final probes = [p('162.159.199.3', 60), p('162.159.199.4', 70),
+        p('162.159.199.5', 40)];
+    final colo = {
+      '162.159.199.3:443': 'NRT',
+      '162.159.199.4:443': 'KIX',
+      '162.159.199.5:443': 'LAX',
+    };
+    final speed = {
+      '162.159.199.4:443': const WarpSpeedResult(
+          endpointKey: '162.159.199.4:443',
+          downMbps: 300, upMbps: 100, atMs: 1),
+    };
+    final jp = rankWarpJapan(probes, colo, speed);
+    expect(jp.length, 2); // 非日本不进榜，哪怕延迟最低
+    expect(jp.first.candidate.ipv4, '162.159.199.4'); // 实测吞吐反超
+    expect(warpNextJapanFailover(jp, jp.first.candidate.key)!
+        .candidate.ipv4, '162.159.199.3');
+  });
+  test('watchdog reconnect failover sticky', () {
+    const w = WarpBuffSettings(targetMs: 80);
+    expect(
+        warpWatchdogDecide(
+            expectConnected: true, isConnected: false, isError: true,
+            settings: w),
+        WarpWatchdogAction.reconnect);
+    expect(
+        warpWatchdogDecide(
+            expectConnected: true, isConnected: true, isError: false,
+            settings: w, currentAvgMs: 300, consecutiveBad: 2),
+        WarpWatchdogAction.failover);
+    // 只是略差不切（粘性）
+    expect(
+        warpWatchdogDecide(
+            expectConnected: true, isConnected: true, isError: false,
+            settings: w, currentAvgMs: 90, jitterMs: 5, consecutiveBad: 0),
+        WarpWatchdogAction.none);
+    expect(
+        warpWatchdogDecide(
+            expectConnected: false, isConnected: false, isError: true,
+            settings: w),
+        WarpWatchdogAction.none);
+  });
   test('tcp udp buff directives generated, daily default kept', () {
     const daily = OvpnBuffSettings();
     expect(daily.preset, 'daily');
