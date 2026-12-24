@@ -208,3 +208,208 @@ class WarpEndpointHistoryEntry {
     );
   }
 }
+
+/// v1.8 扩候选找低延迟（目标 ~50ms）：198/199 两段 .2-.250 步进采样，
+/// 两段式探测——第一段每候选 1 次快速采样并行筛，第二段前 24 名 5 次精测。
+/// 443 主端口；8443/4443 备用只测 .2（抗封锁保命，不铺开拖慢）。
+/// 找不到 50ms 就如实显示最优实际延迟，不造假。
+List<WarpEndpointCandidate> warpEndpointCandidatesExpanded(
+    {bool lowLatencyHunt = true}) {
+  if (!lowLatencyHunt) return warpEndpointCandidates;
+  final out = <WarpEndpointCandidate>[];
+  for (final (seg, v6seg) in <(int, int)>[(199, 104), (198, 103)]) {
+    for (var host = 1; host <= 250; host += host < 16 ? 1 : 6) {
+      out.add(WarpEndpointCandidate(
+        '162.159.$seg.$host',
+        '2606:4700:$v6seg::$host',
+        443,
+        '$seg.$host',
+        h3: host <= 2,
+      ));
+    }
+  }
+  out.addAll(const <WarpEndpointCandidate>[
+    WarpEndpointCandidate('162.159.199.2', '2606:4700:104::2', 8443, '199.2 · 8443 备用', h3: true),
+    WarpEndpointCandidate('162.159.198.2', '2606:4700:103::2', 8443, '198.2 · 8443 备用', h3: true),
+    WarpEndpointCandidate('162.159.199.2', '2606:4700:104::2', 4443, '199.2 · 4443 备用', h3: true),
+    WarpEndpointCandidate('162.159.198.2', '2606:4700:103::2', 4443, '198.2 · 4443 备用', h3: true),
+  ]);
+  return out;
+}
+
+/// WARP Buff（v1.8）：与 OpenVPN TCP/UDP Buff 独立叠加，可同时开。
+class WarpBuffSettings {
+  const WarpBuffSettings({
+    this.preset = 'daily',
+    this.lowLatencyHunt = true, // 扩候选两段式找 ~50ms
+    this.targetMs = 50, // 目标延迟，达标高亮
+    this.preferH3 = false, // 偏好 H3/QUIC（与偏好 H2 互斥）
+    this.preferH2 = false, // 偏好 H2/TCP（大陆抗封锁）
+    this.prefer443 = true, // 443 端口优先
+    this.ipv6Prefer = false, // IPv6 可达加分更多
+    this.sameCountry = '', // 同国家筛选（中文名，空=不限）；anycast 仅供参考
+    this.jitterGuard = true, // 抖动重罚，稳优先
+    this.lossGuard = true, // 丢包重罚
+    this.sticky = true, // 粘性防抖不乱跳
+    this.failover = true, // 当前死了自动故障转移
+    this.cacheResults = true, // 缓存探测结果，打开秒显
+    this.retestMinutes = 5, // 自动复测间隔
+    this.parallel = 32, // 并行探测并发
+  });
+  final String preset;
+  final bool lowLatencyHunt;
+  final int targetMs;
+  final bool preferH3;
+  final bool preferH2;
+  final bool prefer443;
+  final bool ipv6Prefer;
+  final String sameCountry;
+  final bool jitterGuard;
+  final bool lossGuard;
+  final bool sticky;
+  final bool failover;
+  final bool cacheResults;
+  final int retestMinutes;
+  final int parallel;
+
+  WarpBuffSettings copyWith({
+    String? preset, bool? lowLatencyHunt, int? targetMs, bool? preferH3,
+    bool? preferH2, bool? prefer443, bool? ipv6Prefer, String? sameCountry,
+    bool? jitterGuard, bool? lossGuard, bool? sticky, bool? failover,
+    bool? cacheResults, int? retestMinutes, int? parallel,
+  }) => WarpBuffSettings(
+        preset: preset ?? this.preset,
+        lowLatencyHunt: lowLatencyHunt ?? this.lowLatencyHunt,
+        targetMs: targetMs ?? this.targetMs,
+        preferH3: preferH3 ?? this.preferH3,
+        preferH2: preferH2 ?? this.preferH2,
+        prefer443: prefer443 ?? this.prefer443,
+        ipv6Prefer: ipv6Prefer ?? this.ipv6Prefer,
+        sameCountry: sameCountry ?? this.sameCountry,
+        jitterGuard: jitterGuard ?? this.jitterGuard,
+        lossGuard: lossGuard ?? this.lossGuard,
+        sticky: sticky ?? this.sticky,
+        failover: failover ?? this.failover,
+        cacheResults: cacheResults ?? this.cacheResults,
+        retestMinutes: retestMinutes ?? this.retestMinutes,
+        parallel: parallel ?? this.parallel,
+      );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'preset': preset, 'lowLatencyHunt': lowLatencyHunt,
+        'targetMs': targetMs, 'preferH3': preferH3, 'preferH2': preferH2,
+        'prefer443': prefer443, 'ipv6Prefer': ipv6Prefer,
+        'sameCountry': sameCountry, 'jitterGuard': jitterGuard,
+        'lossGuard': lossGuard, 'sticky': sticky, 'failover': failover,
+        'cacheResults': cacheResults, 'retestMinutes': retestMinutes,
+        'parallel': parallel,
+      };
+
+  static WarpBuffSettings fromJson(Object? raw) {
+    if (raw is! Map) return const WarpBuffSettings();
+    const d = WarpBuffSettings();
+    bool b(String k, bool v) => raw[k] is bool ? raw[k] as bool : v;
+    int i(String k, int v) => raw[k] is num ? (raw[k] as num).toInt() : v;
+    return WarpBuffSettings(
+      preset: raw['preset'] is String ? raw['preset'] as String : d.preset,
+      lowLatencyHunt: b('lowLatencyHunt', d.lowLatencyHunt),
+      targetMs: i('targetMs', d.targetMs),
+      preferH3: b('preferH3', d.preferH3), preferH2: b('preferH2', d.preferH2),
+      prefer443: b('prefer443', d.prefer443),
+      ipv6Prefer: b('ipv6Prefer', d.ipv6Prefer),
+      sameCountry: raw['sameCountry'] is String
+          ? raw['sameCountry'] as String : d.sameCountry,
+      jitterGuard: b('jitterGuard', d.jitterGuard),
+      lossGuard: b('lossGuard', d.lossGuard), sticky: b('sticky', d.sticky),
+      failover: b('failover', d.failover),
+      cacheResults: b('cacheResults', d.cacheResults),
+      retestMinutes: i('retestMinutes', d.retestMinutes),
+      parallel: i('parallel', d.parallel),
+    );
+  }
+}
+
+WarpBuffSettings warpBuffPreset(String id, WarpBuffSettings cur) =>
+    switch (id) {
+      'daily' => const WarpBuffSettings(),
+      'lowlat' => cur.copyWith(preset: id, lowLatencyHunt: true, targetMs: 50,
+          parallel: 48, jitterGuard: true, lossGuard: true, sticky: true),
+      'antiblock' => cur.copyWith(preset: id, preferH2: true, preferH3: false,
+          prefer443: true, lowLatencyHunt: true),
+      'speed' => cur.copyWith(preset: id, preferH3: true, preferH2: false,
+          lowLatencyHunt: true, parallel: 48),
+      _ => cur.copyWith(preset: id),
+    };
+
+const List<(String, String, String)> warpBuffPresets =
+    <(String, String, String)>[
+  ('daily', '日常稳定', '默认：扩候选找低延迟+粘性防抖+故障转移'),
+  ('lowlat', '50ms 狩猎', '两段式大范围探测，目标 50ms，达不到如实显示最优'),
+  ('antiblock', '抗封锁', '偏好 H2/443，QUIC 被封也能连'),
+  ('speed', '速度优先', '偏好 H3/QUIC，低延迟优先'),
+  ('custom', '自定义', '手动改任一项自动变自定义'),
+];
+
+List<String> warpBuffConflicts(WarpBuffSettings w) {
+  final out = <String>[];
+  if (w.preferH3 && w.preferH2) {
+    out.add('偏好 H3 与偏好 H2 互斥：评分时 H2 优先（连接率），关掉一个更明确。');
+  }
+  if (w.sameCountry.isNotEmpty) {
+    out.add('同国家筛选「${w.sameCountry}」：WARP 是 anycast，ipinfo 国家是注册地'
+        '仅供参考，实际机房以连上后出口地区为准；筛完无节点会如实显示 0。');
+  }
+  if (!w.sticky) out.add('关粘性防抖：端点可能来回跳，链式 OpenVPN 会反复重连。');
+  if (w.parallel > 48) out.add('并行探测过高可能被网络限速/误判丢包，建议 ≤48。');
+  out.add('WARP Buff 与 OpenVPN TCP/UDP Buff 独立，可同时叠加，互不覆盖。');
+  return out;
+}
+
+/// Buff 加权评分（越低越好），在基础分上叠加偏好。
+double warpBuffScore(WarpEndpointProbe p, int? ovpnMs, WarpBuffSettings w,
+    {bool china = false, String country = ''}) {
+  var s = p.score(ovpnMs, china: china);
+  if (s.isInfinite) return s;
+  if (w.preferH2 && p.candidate.h3) s += 25;
+  if (w.preferH3 && !w.preferH2 && p.candidate.h3 && p.udpResponded == true) {
+    s -= 25;
+  }
+  if (w.prefer443 && p.candidate.port != 443) s += 20;
+  if (w.ipv6Prefer && p.ipv6Ms != null) s -= 15;
+  if (w.jitterGuard) s += p.jitterMs * 1.5;
+  if (w.lossGuard) s += p.lossPercent * 8;
+  if (w.sameCountry.isNotEmpty && country == w.sameCountry) s -= 40;
+  if ((p.minMs ?? 9999) <= w.targetMs) s -= 30; // 达标 50ms 大加分
+  return s;
+}
+
+List<WarpEndpointProbe> rankWarpBuff(List<WarpEndpointProbe> probes,
+    int? ovpnMs, WarpBuffSettings w,
+    {bool china = false, Map<String, String> countryByKey = const {}}) {
+  final list = List<WarpEndpointProbe>.of(probes);
+  list.sort((a, b) => warpBuffScore(a, ovpnMs, w,
+          china: china, country: countryByKey[a.candidate.key] ?? '')
+      .compareTo(warpBuffScore(b, ovpnMs, w,
+          china: china, country: countryByKey[b.candidate.key] ?? '')));
+  return list;
+}
+
+/// H2 / H3 分组（手动选择列表）：H3=.1/.2 且 QUIC 有响应或可测；
+/// 其余归 H2。组内已按 Buff 分排序。
+({List<WarpEndpointProbe> h3, List<WarpEndpointProbe> h2}) warpH2H3Groups(
+    List<WarpEndpointProbe> ranked) {
+  final h3 = ranked.where((p) => p.candidate.h3).toList();
+  final h2 = ranked.where((p) => !p.candidate.h3).toList();
+  return (h3: h3, h2: h2);
+}
+
+/// 按国家分组（ipinfo 注册地中文名；未知归「未知地区」），组内保序。
+Map<String, List<WarpEndpointProbe>> warpCountryGroups(
+    List<WarpEndpointProbe> ranked, Map<String, String> countryByKey) {
+  final out = <String, List<WarpEndpointProbe>>{};
+  for (final p in ranked) {
+    final c = countryByKey[p.candidate.key] ?? '未知地区';
+    out.putIfAbsent(c, () => <WarpEndpointProbe>[]).add(p);
+  }
+  return out;
+}

@@ -43,11 +43,13 @@ class _EndpointSubscriptionsViewState extends State<EndpointSubscriptionsView> {
   _EndpointFilter _filter = _EndpointFilter.all;
   _EndpointSort _sort = _EndpointSort.defaultOrder;
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
 
   AppController get app => widget.controller;
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -961,7 +963,12 @@ class _EndpointSubscriptionsViewState extends State<EndpointSubscriptionsView> {
         tvTextFormField(
           key: const ValueKey('subscription-search'),
           controller: _searchController,
-          onChanged: (value) => setState(() => _searchQuery = value),
+          onChanged: (value) {
+            _searchDebounce?.cancel();
+            _searchDebounce = Timer(const Duration(milliseconds: 140), () {
+              if (mounted) setState(() => _searchQuery = value);
+            });
+          },
           decoration: InputDecoration(
             prefixIcon: const Icon(LucideIcons.search, size: 18),
             hintText: strings.get('sub_search_hint'),
@@ -970,6 +977,7 @@ class _EndpointSubscriptionsViewState extends State<EndpointSubscriptionsView> {
                 : IconButton(
                     icon: const Icon(LucideIcons.x, size: 16),
                     onPressed: () {
+                      _searchDebounce?.cancel();
                       _searchController.clear();
                       setState(() => _searchQuery = '');
                     },

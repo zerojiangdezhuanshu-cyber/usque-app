@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -25,6 +27,7 @@ class GeoDirectSettingsScreen extends StatefulWidget {
 
 class _GeoDirectSettingsScreenState extends State<GeoDirectSettingsScreen> {
   final _search = TextEditingController();
+  Timer? _searchDebounce;
   late Set<String> _enabled;
   late RoutingSettings _routing;
   late String _countriesBaseline;
@@ -94,6 +97,7 @@ class _GeoDirectSettingsScreenState extends State<GeoDirectSettingsScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -390,7 +394,15 @@ class _GeoDirectSettingsScreenState extends State<GeoDirectSettingsScreen> {
             child: tvTextField(
               key: const ValueKey('bypass-country-search'),
               controller: _search,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) {
+                _searchDebounce?.cancel();
+                _searchDebounce = Timer(
+                  const Duration(milliseconds: 140),
+                  () {
+                    if (mounted) setState(() {});
+                  },
+                );
+              },
               decoration: InputDecoration(
                 labelText: strings.get('geo_search'),
                 prefixIcon: const Icon(LucideIcons.search),

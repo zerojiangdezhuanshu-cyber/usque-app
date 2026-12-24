@@ -8,6 +8,7 @@ import '../../models/network_quality_models.dart';
 import '../../state/app_controller.dart';
 import '../common.dart';
 import '../controller_selector.dart';
+import '../listenable_selector.dart';
 import '../traffic_chart.dart';
 
 /// Both home layouts describe the same observed history, not just its capacity.
@@ -33,6 +34,18 @@ String homeTrafficNoteKey(
       ? 'home_traffic_stale'
       : 'home_traffic_window';
 }
+
+typedef _TrafficView = ({
+  String catalogId,
+  bool connected,
+  int? downloadRate,
+  int? uploadRate,
+  List<int?> down,
+  List<int?> up,
+  String noteKey,
+  int? minRate,
+  int? maxRate,
+});
 
 /// Live rates over one shared chart.
 ///
@@ -61,18 +74,17 @@ class HomeTrafficCard extends StatelessWidget {
     controller: controller,
     observeWhenHidden: true,
     selector: (app) => app.uiVisible && app.section == AppSection.home,
-    builder: (context, active) => ListenableBuilder(
-      listenable: Listenable.merge(
-        active ? [controller, controller.quality] : [],
-      ),
-      builder: (context, _) => _build(context),
+    // Rebuild only when a displayed traffic value actually changes, not on
+    // every controller/quality notification (stats tick ~1/s). Traces are
+    // cached unmodifiable lists, so record equality is identity for them.
+    builder: (context, active) => ListenableSelector<_TrafficView>(
+      listenables: active ? [controller, controller.quality] : const [],
+      selector: _select,
+      builder: (context, view) => _build(context, view),
     ),
   );
 
-  Widget _build(BuildContext context) {
-    final strings = controller.strings;
-    final theme = Theme.of(context);
-    final tokens = UsqueTokens.of(context);
+  _TrafficView _select() {
     final snapshot = controller.snapshot;
     final quality = controller.quality;
     final connected = snapshot.isConnected;
@@ -82,18 +94,41 @@ class HomeTrafficCard extends StatelessWidget {
     final up = connected
         ? quality.traceFor(NetworkQualityTrace.upload)
         : const <int?>[];
-    final hasSamples =
-        down.any((value) => value != null) || up.any((value) => value != null);
-    final note = strings.get(
-      homeTrafficNoteKey(controller, hasSamples: hasSamples),
+    int? minRate;
+    int? maxRate;
+    for (final samples in [down, up]) {
+      for (final value in samples) {
+        if (value == null) continue;
+        if (minRate == null || value < minRate) minRate = value;
+        if (maxRate == null || value > maxRate) maxRate = value;
+      }
+    }
+    return (
+      catalogId: controller.strings.catalogId,
+      connected: connected,
+      downloadRate: connected ? snapshot.downloadBytesPerSecond : null,
+      uploadRate: connected ? snapshot.uploadBytesPerSecond : null,
+      down: down,
+      up: up,
+      noteKey: homeTrafficNoteKey(controller, hasSamples: minRate != null),
+      minRate: minRate,
+      maxRate: maxRate,
     );
-    final present = [...down, ...up].whereType<int>().toList(growable: false);
-    final summary = present.isEmpty
+  }
+
+  Widget _build(BuildContext context, _TrafficView view) {
+    final strings = controller.strings;
+    final theme = Theme.of(context);
+    final tokens = UsqueTokens.of(context);
+    final down = view.down;
+    final up = view.up;
+    final hasSamples = view.minRate != null;
+    final note = strings.get(view.noteKey);
+    final summary = !hasSamples
         ? '${strings.get('home_traffic')} · $note'
         : '${strings.get('home_traffic')} · $note · '
               '${strings.get('nq_range')}: '
-              '${formatRate(present.reduce((a, b) => a < b ? a : b))}–'
-              '${formatRate(present.reduce((a, b) => a > b ? a : b))}';
+              '${formatRate(view.minRate!)}–${formatRate(view.maxRate!)}';
     final keyPrefix = compact ? 'home' : 'home-desktop';
 
     Widget rate(bool download) => _RateReadout(
@@ -101,11 +136,7 @@ class HomeTrafficCard extends StatelessWidget {
       valueKey: ValueKey('$keyPrefix-${download ? 'download' : 'upload'}-rate'),
       icon: download ? LucideIcons.arrowDown : LucideIcons.arrowUp,
       label: strings.get(download ? 'download' : 'upload'),
-      bytesPerSecond: !connected
-          ? null
-          : download
-          ? snapshot.downloadBytesPerSecond
-          : snapshot.uploadBytesPerSecond,
+      bytesPerSecond: download ? view.downloadRate : view.uploadRate,
       color: download ? tokens.inbound : tokens.outbound,
       size: compact ? 20 : 22,
     );
@@ -233,7 +264,7 @@ class HomeTrafficCard extends StatelessWidget {
         children: [
           header,
           const SizedBox(height: UsqueSpace.s),
-          plot,
+          RepaintBoundary(child: plot),
         ],
       ),
     );
@@ -276,7 +307,7 @@ class _RateReadout extends StatelessWidget {
         color: theme.brightness == Brightness.dark
             ? const Color(0x991C1C20)
             : theme.colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: const BorderRadius.all(Radius.circular(18)),
         border: Border.all(color: UsqueTokens.of(context).hairline),
       ),
       child: Column(

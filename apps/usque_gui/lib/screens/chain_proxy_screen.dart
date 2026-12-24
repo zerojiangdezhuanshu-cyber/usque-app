@@ -10,6 +10,7 @@ import '../core/usque_motion.dart';
 import '../core/usque_theme.dart';
 import '../core/warp_strings.dart';
 import '../models/app_models.dart';
+import '../models/chain_country_group.dart';
 import '../services/engine_client.dart';
 import '../state/app_controller.dart';
 import '../state/scenario_gate_leases.dart';
@@ -387,6 +388,21 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
   final _protonPanel = GlobalKey<ProtonVpnPanelState>();
   late ChainExitSettings _baseline, _draft;
   List<ChainProfileSummary> _profiles = const [];
+
+  /// Country groups the user opened / closed by hand. A group holding the
+  /// selected or currently connected configuration (or the only group)
+  /// starts open; every other group starts collapsed and builds no rows.
+  final _expandedGroups = <String>{};
+  final _collapsedGroups = <String>{};
+
+  /// Rows built per group so far (“显示更多” adds one page at a time).
+  final _groupVisibleCounts = <String, int>{};
+
+  /// Memoised grouping, keyed by the loaded library instance and source,
+  /// so rebuilds never re-parse every configuration name.
+  List<ChainProfileSummary>? _groupedLibrary;
+  ChainSource? _groupedSource;
+  List<ChainProfileGroup<ChainProfileSummary>> _groupedProfiles = const [];
   bool _loading = true, _saving = false, _importing = false;
   bool _warpEndpointValid = true;
   bool _wasSupported = false;
@@ -416,6 +432,42 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
       : ChainExitSettings(source: widget.source, enabled: _baseline.enabled);
   ChainProfileSummary? get _selected =>
       _profiles.where((p) => p.id == _draft.profileId).firstOrNull;
+  /// [profiles] auto-grouped by the country parsed from each name.
+  List<ChainProfileGroup<ChainProfileSummary>> _groupsFor(
+    List<ChainProfileSummary> profiles,
+  ) {
+    if (!identical(_groupedLibrary, _profiles) ||
+        _groupedSource != widget.source) {
+      _groupedLibrary = _profiles;
+      _groupedSource = widget.source;
+      _groupedProfiles = groupChainProfilesByCountry(
+        profiles,
+        (profile) => profile.name,
+      );
+    }
+    return _groupedProfiles;
+  }
+
+  bool _groupExpanded(
+    ChainCountryGroup group, {
+    required bool hasFocus,
+    required bool onlyGroup,
+  }) =>
+      _expandedGroups.contains(group.key) ||
+      (!_collapsedGroups.contains(group.key) && (hasFocus || onlyGroup));
+
+  void _toggleGroup(ChainCountryGroup group, bool expanded) {
+    setState(() {
+      if (expanded) {
+        _expandedGroups.remove(group.key);
+        _collapsedGroups.add(group.key);
+      } else {
+        _collapsedGroups.remove(group.key);
+        _expandedGroups.add(group.key);
+      }
+    });
+  }
+
   bool get _l4 => _profile.dataPlane == DataPlaneMode.l4Proxy;
   bool get _modeConflict =>
       _draft.enabled && _selected?.requiresUdp == true && _l4;
@@ -525,6 +577,11 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
     final saved = outcome?.saved;
     if (!mounted || saved == null || !outcome!.select || _saving) return;
     if (!_profiles.any((profile) => profile.id == saved.id)) return;
+    // The newly selected configuration must be visible, not hidden inside
+    // a group the user collapsed earlier.
+    final savedGroup = chainCountryGroupForName(saved.name);
+    _collapsedGroups.remove(savedGroup.key);
+    _expandedGroups.add(savedGroup.key);
     setState(
       () => _setDraft(
         _draft.copyWith(
@@ -844,6 +901,228 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
     );
   }
 
+  /// Configurations auto-grouped by the country parsed from each name
+  /// （日本组， 香港组， …). Collapsed groups build no rows at all; an open
+  /// group builds one page of rows at a time, so a library of hundreds
+  /// never builds hundreds of rows in one frame.
+  Widget _groupedProfileList(
+    List<ChainProfileSummary> profiles,
+    ChainProfileSummary? current,
+    (String, StatusTone)? marker,
+  ) {
+    if (profiles.isEmpty) return const SizedBox.shrink();
+    final groups = _groupsFor(profiles);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final entry in groups)
+          _countryGroupCard(
+            entry,
+            current,
+            marker,
+            onlyGroup: groups.length == 1,
+          ),
+      ],
+    );
+  }
+
+  Widget _countryGroupCard(
+    ChainProfileGroup<ChainProfileSummary> entry,
+    ChainProfileSummary? current,
+    (String, StatusTone)? marker, {
+    required bool onlyGroup,
+  }) {
+    final group = entry.group;
+    final items = entry.items;
+    final total = items.length;
+    final hasSelected = items.any((p) => p.id == _draft.profileId);
+    final hasCurrent =
+        current != null && items.any((p) => p.id == current.id);
+    final expanded = _groupExpanded(
+      group,
+      hasFocus: hasSelected || hasCurrent,
+      onlyGroup: onlyGroup,
+    );
+    // The selected/current row is never hidden behind “显示更多”: the
+    // visible page stretches just far enough to include it.
+    var focusEnd = 0;
+    for (var index = 0; index < total; index++) {
+      if (items[index].id == _draft.profileId ||
+          items[index].id == current?.id) {
+        focusEnd = index + 1;
+      }
+    }
+    var visible = _groupVisibleCounts[group.key] ?? chainGroupPageSize;
+    if (visible < focusEnd) visible = focusEnd;
+    if (visible > total) visible = total;
+    final remaining = total - visible;
+    final theme = Theme.of(context);
+    final tokens = UsqueTokens.of(context);
+    final subtitle = hasSelected
+        ? '已选配置在此组'
+        : hasCurrent
+        ? '当前连接在此组'
+        : !expanded
+        ? '点按展开'
+        : remaining > 0
+        ? '已显示 $visible / $total 个'
+        : '共 $total 个配置';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Panel(
+        padding: EdgeInsets.zero,
+        accent: hasSelected || hasCurrent ? tokens.brand : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              button: true,
+              expanded: expanded,
+              label: '${group.label}，共 $total 个配置',
+              child: InkWell(
+                key: ValueKey('chain-group-${group.key}'),
+                onTap: () => _toggleGroup(group, expanded),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 18, 16, 18),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: tokens.brandSoft,
+                          border: Border.all(color: tokens.hairlineStrong),
+                          boxShadow: [
+                            BoxShadow(
+                              color: tokens.glow.withValues(alpha: 0.16),
+                              blurRadius: 18,
+                            ),
+                          ],
+                        ),
+                        child: Icon(
+                          LucideIcons.globe,
+                          size: 22,
+                          color: tokens.brand,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              group.label,
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              subtitle,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.brandSoft,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: tokens.hairline),
+                        ),
+                        child: Text(
+                          '$total',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      AnimatedRotation(
+                        turns: expanded ? 0.5 : 0,
+                        duration: UsqueMotion.of(context, UsqueMotion.base),
+                        curve: UsqueMotion.standard,
+                        child: const Icon(LucideIcons.chevronDown, size: 26),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (expanded) ...[
+              Divider(height: 1, color: tokens.hairline),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: ContentList(
+                  children: [
+                    for (final profile in items.take(visible))
+                      _ProfileRow(
+                        controller: _app,
+                        profile: profile,
+                        enabled: !_saving && _supported,
+                        busy: _saving,
+                        selected: profile.id == _draft.profileId,
+                        saved:
+                            _baseline.enabled &&
+                            profile.id == _baseline.profileId,
+                        current: profile.id == current?.id ? marker : null,
+                        inUse:
+                            profile.id == _draft.profileId ||
+                            profile.id == _baseline.profileId ||
+                            profile.id ==
+                                _app.activeProfile.chainExit?.profileId ||
+                            profile.id == current?.id,
+                        needsConnectIp: _l4 && profile.requiresUdp,
+                        onAction: (action) =>
+                            unawaited(_manage(profile, action)),
+                      ),
+                  ],
+                ),
+              ),
+              if (remaining > 0)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+                  child: OutlinedButton.icon(
+                    key: ValueKey('chain-group-more-${group.key}'),
+                    onPressed: () => setState(
+                      () => _groupVisibleCounts[group.key] =
+                          visible + chainGroupPageSize,
+                    ),
+                    icon: const Icon(LucideIcons.chevronDown),
+                    label: Text('显示更多（还剩 $remaining 个）'),
+                  ),
+                )
+              else if (visible > chainGroupPageSize &&
+                  focusEnd <= chainGroupPageSize)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+                  child: TextButton.icon(
+                    key: ValueKey('chain-group-less-${group.key}'),
+                    onPressed: () => setState(
+                      () =>
+                          _groupVisibleCounts[group.key] = chainGroupPageSize,
+                    ),
+                    icon: const Icon(LucideIcons.chevronUp),
+                    label: Text('收起到前 $chainGroupPageSize 个'),
+                  ),
+                )
+              else
+                const SizedBox(height: 8),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = _app.strings;
@@ -1145,31 +1424,7 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
                         ),
                       );
                     },
-                    child: ContentList(
-                      children: [
-                        for (final profile in profiles)
-                          _ProfileRow(
-                            controller: _app,
-                            profile: profile,
-                            enabled: !_saving && _supported,
-                            busy: _saving,
-                            selected: profile.id == _draft.profileId,
-                            saved:
-                                _baseline.enabled &&
-                                profile.id == _baseline.profileId,
-                            current: profile.id == current?.id ? marker : null,
-                            inUse:
-                                profile.id == _draft.profileId ||
-                                profile.id == _baseline.profileId ||
-                                profile.id ==
-                                    _app.activeProfile.chainExit?.profileId ||
-                                profile.id == current?.id,
-                            needsConnectIp: _l4 && profile.requiresUdp,
-                            onAction: (action) =>
-                                unawaited(_manage(profile, action)),
-                          ),
-                      ],
-                    ),
+                    child: _groupedProfileList(profiles, current, marker),
                   ),
                 ],
               ),

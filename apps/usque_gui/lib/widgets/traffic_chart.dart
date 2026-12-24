@@ -124,12 +124,14 @@ class _TrafficChartPainter extends CustomPainter {
       ..strokeWidth = 1
       ..color = guide;
     var peak = 0;
-    for (final sample in [...download, ...upload]) {
-      if (sample != null && sample > peak) peak = sample;
+    var empty = true;
+    for (final samples in [download, upload]) {
+      for (final sample in samples) {
+        if (sample == null) continue;
+        empty = false;
+        if (sample > peak) peak = sample;
+      }
     }
-    final empty =
-        download.every((sample) => sample == null) &&
-        upload.every((sample) => sample == null);
     final plot = Rect.fromLTRB(0, _labelBand, size.width, size.height - 1);
     final baseline = plot.bottom.roundToDouble() + 0.5;
     final top = plot.top.roundToDouble() + 0.5;

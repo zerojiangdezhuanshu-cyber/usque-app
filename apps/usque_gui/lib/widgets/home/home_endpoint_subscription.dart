@@ -237,6 +237,13 @@ class _QuickSwitchContent extends StatefulWidget {
 
 class _QuickSwitchContentState extends State<_QuickSwitchContent> {
   String _query = '';
+  Timer? _searchDebounce;
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -297,7 +304,12 @@ class _QuickSwitchContentState extends State<_QuickSwitchContent> {
         if (sub.endpoints.length > 8) ...[
           tvTextFormField(
             key: const ValueKey('home-sub-quick-search'),
-            onChanged: (value) => setState(() => _query = value),
+            onChanged: (value) {
+              _searchDebounce?.cancel();
+              _searchDebounce = Timer(const Duration(milliseconds: 140), () {
+                if (mounted) setState(() => _query = value);
+              });
+            },
             decoration: InputDecoration(
               prefixIcon: const Icon(LucideIcons.search, size: 18),
               hintText: strings.get('sub_search_hint'),

@@ -70,7 +70,8 @@ class ZeroEmotionArea extends StatelessWidget {
       liveRegion: true,
       label: 'ゼロ ${zeroEmotionLineOf(state)}',
       child: ExcludeSemantics(
-        child: AnimatedContainer(
+        child: RepaintBoundary(
+          child: AnimatedContainer(
           duration: UsqueMotion.of(context, const Duration(milliseconds: 600)),
           curve: Curves.easeOutCubic,
           padding: EdgeInsets.symmetric(vertical: compact ? 6 : 10),
@@ -152,6 +153,7 @@ class ZeroEmotionArea extends StatelessWidget {
                 ),
               ),
             ],
+          ),
           ),
         ),
       ),
@@ -290,7 +292,9 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
       button: true,
       enabled: enabled,
       label: widget.semanticLabel,
-      child: SizedBox.square(
+      // Isolate the halo + large soft shadows from page repaints/scroll.
+      child: RepaintBoundary(
+        child: SizedBox.square(
         dimension: size * 1.28,
         child: Stack(
           alignment: Alignment.center,
@@ -466,6 +470,7 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
               ),
             ),
           ],
+        ),
         ),
       ),
     );

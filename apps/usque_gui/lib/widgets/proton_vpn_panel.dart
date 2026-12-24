@@ -1129,8 +1129,10 @@ class _ProtonServerPicker extends StatefulWidget {
 class _ProtonServerPickerState extends State<_ProtonServerPicker> {
   final _search = TextEditingController();
   final _scroll = ScrollController();
+  Timer? _searchDebounce;
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _search.dispose();
     _scroll.dispose();
     super.dispose();
@@ -1161,7 +1163,15 @@ class _ProtonServerPickerState extends State<_ProtonServerPicker> {
           children: [
             tvTextField(
               controller: _search,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) {
+                _searchDebounce?.cancel();
+                _searchDebounce = Timer(
+                  const Duration(milliseconds: 140),
+                  () {
+                    if (mounted) setState(() {});
+                  },
+                );
+              },
               decoration: InputDecoration(
                 labelText: widget.text('search_servers'),
                 prefixIcon: const Icon(LucideIcons.search),

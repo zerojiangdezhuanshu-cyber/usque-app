@@ -61,7 +61,7 @@ class ZeroMark extends StatelessWidget {
               color: (dark ? Colors.white : Colors.black).withValues(
                 alpha: dark ? 0.14 : 0.08,
               ),
-              blurRadius: size * 0.45,
+              blurRadius: size * 0.32,
             ),
           ],
         ),
@@ -172,7 +172,18 @@ class _OrbitBackdropState extends State<OrbitBackdrop>
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(seconds: 9),
-  )..repeat(reverse: true);
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Under reduced motion the glow is static: don't tick/repaint per frame.
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat(reverse: true);
+    }
+  }
 
   @override
   void dispose() {
@@ -185,7 +196,8 @@ class _OrbitBackdropState extends State<OrbitBackdrop>
     final tokens = UsqueTokens.of(context);
     final reduce = MediaQuery.disableAnimationsOf(context);
     return IgnorePointer(
-      child: SizedBox(
+      child: RepaintBoundary(
+        child: SizedBox(
         width: widget.size,
         height: widget.size,
         child: AnimatedBuilder(
@@ -197,6 +209,7 @@ class _OrbitBackdropState extends State<OrbitBackdrop>
               turn: reduce ? 0.5 : _controller.value,
             ),
           ),
+        ),
         ),
       ),
     );
@@ -317,13 +330,14 @@ class ZeroCapsuleNav extends StatelessWidget {
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-        child: Container(
+        child: RepaintBoundary(
+          child: Container(
           height: 76,
           decoration: BoxDecoration(
             color: dark
                 ? const Color(0xD9141418)
                 : const Color(0xE6FFFFFF),
-            borderRadius: BorderRadius.circular(38),
+            borderRadius: const BorderRadius.all(Radius.circular(38)),
             border: Border.all(
               color: dark
                   ? Colors.white.withValues(alpha: 0.12)
@@ -332,7 +346,7 @@ class ZeroCapsuleNav extends StatelessWidget {
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withValues(alpha: dark ? 0.5 : 0.22),
-                blurRadius: 24,
+                blurRadius: 18,
                 offset: const Offset(0, 10),
               ),
             ],
@@ -348,6 +362,7 @@ class ZeroCapsuleNav extends StatelessWidget {
                   onTap: () => onSelect(i),
                 ),
             ],
+          ),
           ),
         ),
       ),
@@ -407,7 +422,7 @@ class _CapsuleItemState extends State<_CapsuleItem> {
                       ? Colors.white
                       : Colors.black)
                 : Colors.transparent,
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: const BorderRadius.all(Radius.circular(24)),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -513,18 +528,16 @@ class ZeroInkColumn extends StatelessWidget {
                   bottom: 8,
                   child: Container(width: 1, color: tokens.hairline),
                 ),
-                ListView(
+                ListView.builder(
                   padding: const EdgeInsets.symmetric(vertical: 4),
-                  children: [
-                    for (var i = 0; i < icons.length; i++)
-                      _InkNode(
-                        icon: icons[i],
-                        label: labels[i],
-                        selected: i == selected,
-                        extended: extended,
-                        onTap: () => onSelect(i),
-                      ),
-                  ],
+                  itemCount: icons.length,
+                  itemBuilder: (context, i) => _InkNode(
+                    icon: icons[i],
+                    label: labels[i],
+                    selected: i == selected,
+                    extended: extended,
+                    onTap: () => onSelect(i),
+                  ),
                 ),
               ],
             ),

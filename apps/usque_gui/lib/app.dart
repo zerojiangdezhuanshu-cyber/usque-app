@@ -50,6 +50,34 @@ class UsqueBootstrap extends StatefulWidget {
 
 class _UsqueBootstrapState extends State<UsqueBootstrap>
     with WidgetsBindingObserver {
+  // Theme construction is the expensive part of a MaterialApp rebuild
+  // (uiVisible/theme/locale ticks); build each once and reuse.
+  static final ThemeData _lightTheme = UsqueTheme.light();
+  static final ThemeData _darkTheme = UsqueTheme.dark();
+  static const List<Locale> _supportedLocales = <Locale>[
+    Locale('en'),
+    Locale('zh', 'CN'),
+    Locale('zh', 'HK'),
+    Locale('zh', 'TW'),
+    Locale('ja'),
+    Locale('ko'),
+    Locale('es'),
+    Locale('pt', 'BR'),
+    Locale('fr'),
+    Locale('nl'),
+    Locale('tr'),
+    Locale('ru'),
+    Locale('fa'),
+    Locale('ar'),
+    Locale('de'),
+    Locale('id'),
+    Locale('it'),
+    Locale('pl'),
+    Locale('th'),
+    Locale('uk'),
+    Locale('vi'),
+  ];
+
   late final AppController controller;
   late final PlatformShellBridge shellBridge;
 
@@ -150,37 +178,15 @@ class _UsqueBootstrapState extends State<UsqueBootstrap>
           return MaterialApp(
             title: 'ゼロ',
             debugShowCheckedModeBanner: false,
-            theme: UsqueTheme.light(),
-            darkTheme: UsqueTheme.dark(),
+            theme: _lightTheme,
+            darkTheme: _darkTheme,
             themeMode: themeMode,
             locale: locale,
             localeListResolutionCallback: (locales, _) => AppStrings(
               view.locale,
               systemLocale: locales?.firstOrNull,
             ).locale,
-            supportedLocales: const <Locale>[
-              Locale('en'),
-              Locale('zh', 'CN'),
-              Locale('zh', 'HK'),
-              Locale('zh', 'TW'),
-              Locale('ja'),
-              Locale('ko'),
-              Locale('es'),
-              Locale('pt', 'BR'),
-              Locale('fr'),
-              Locale('nl'),
-              Locale('tr'),
-              Locale('ru'),
-              Locale('fa'),
-              Locale('ar'),
-              Locale('de'),
-              Locale('id'),
-              Locale('it'),
-              Locale('pl'),
-              Locale('th'),
-              Locale('uk'),
-              Locale('vi'),
-            ],
+            supportedLocales: _supportedLocales,
             localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
               GlobalMaterialLocalizations.delegate,
               GlobalWidgetsLocalizations.delegate,

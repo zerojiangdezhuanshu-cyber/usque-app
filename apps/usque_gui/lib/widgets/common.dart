@@ -66,6 +66,8 @@ class PageFrame extends StatelessWidget {
     return Material(
       color: UsqueTokens.of(context).canvas,
       child: CustomScrollView(
+        // Pre-build a little further ahead so fast scrolls stay smooth.
+        cacheExtent: 600,
         key: PageStorageKey<String>(title),
         slivers: <Widget>[
           if (showHeading)
@@ -708,7 +710,7 @@ class LinkRow extends StatelessWidget {
                     color: theme.colorScheme.primary.withValues(
                       alpha: UsqueTokens.of(context).tint,
                     ),
-                    borderRadius: BorderRadius.circular(11),
+                    borderRadius: const BorderRadius.all(Radius.circular(11)),
                   ),
                   child: Icon(icon, size: 23, color: theme.colorScheme.primary),
                 ),
@@ -944,51 +946,60 @@ class _PanelState extends State<Panel> {
     // InkWell so touch, pointer, keyboard, and D-pad input share one state
     // layer and focus model.
     final dark = theme.brightness == Brightness.dark;
-    Widget content = AnimatedScale(
-      scale: interactive && _pressed ? 0.985 : 1,
-      duration: UsqueMotion.of(context, UsqueMotion.fast),
-      curve: UsqueMotion.standard,
-      child: AnimatedContainer(
-      duration: UsqueMotion.of(context, UsqueMotion.fast),
-      curve: UsqueMotion.standard,
-      decoration: BoxDecoration(
-        borderRadius: ZeroShape.plate,
-        // Dark translucent glass with a faint white top sheen (dark theme);
-        // plain surface in light theme. White/grey glow only.
-        gradient: widget.color == null && dark
-            ? const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xE61E1E22), Color(0xCC101013)],
-              )
-            : null,
-        boxShadow: [
-          if (dark)
-            BoxShadow(
-              color: Colors.white.withValues(alpha: lifted ? 0.07 : 0.03),
-              blurRadius: lifted ? 28 : 18,
-            ),
-          if (lifted)
-            BoxShadow(
-              color: theme.colorScheme.shadow.withValues(alpha: 0.18),
-              blurRadius: 18,
-              offset: const Offset(0, 6),
-            ),
-        ],
-      ),
-      child: Material(
-        color: widget.color ??
-            (dark ? Colors.transparent : theme.colorScheme.surface),
-        animationDuration: UsqueMotion.of(context, UsqueMotion.fast),
-        shape: RoundedRectangleBorder(
-          borderRadius: ZeroShape.plate,
-          side: border,
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: panelChild,
-      ),
-      ),
+    // Non-interactive panels never lift/press: a plain decorated box avoids
+    // two implicit-animation widgets (and their layers) per card on the page.
+    // Interactive panels keep the animated lift/press exactly as before.
+    final decoration = BoxDecoration(
+      borderRadius: ZeroShape.plate,
+      // Dark translucent glass with a faint white top sheen (dark theme);
+      // plain surface in light theme. White/grey glow only.
+      gradient: widget.color == null && dark
+          ? const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xE61E1E22), Color(0xCC101013)],
+            )
+          : null,
+      boxShadow: [
+        if (dark)
+          BoxShadow(
+            color: Colors.white.withValues(alpha: lifted ? 0.07 : 0.03),
+            // Same faint white glow; a tighter blur rasterises far cheaper
+            // and is indistinguishable at these alphas.
+            blurRadius: lifted ? 20 : 12,
+          ),
+        if (lifted)
+          BoxShadow(
+            color: theme.colorScheme.shadow.withValues(alpha: 0.18),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+      ],
     );
+    final material = Material(
+      color: widget.color ??
+          (dark ? Colors.transparent : theme.colorScheme.surface),
+      animationDuration: UsqueMotion.of(context, UsqueMotion.fast),
+      shape: RoundedRectangleBorder(
+        borderRadius: ZeroShape.plate,
+        side: border,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: panelChild,
+    );
+    Widget content = interactive
+        ? AnimatedScale(
+            scale: _pressed ? 0.985 : 1,
+            duration: UsqueMotion.of(context, UsqueMotion.fast),
+            curve: UsqueMotion.standard,
+            child: AnimatedContainer(
+              duration: UsqueMotion.of(context, UsqueMotion.fast),
+              curve: UsqueMotion.standard,
+              decoration: decoration,
+              child: material,
+            ),
+          )
+        : DecoratedBox(decoration: decoration, child: material);
 
     if (widget.accent != null) {
       content = Stack(

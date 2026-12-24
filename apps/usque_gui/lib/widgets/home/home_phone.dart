@@ -480,7 +480,7 @@ class HomeCurrentNodeCard extends StatelessWidget {
                       color: theme.colorScheme.primary.withValues(
                         alpha: UsqueTokens.of(context).tint,
                       ),
-                      borderRadius: BorderRadius.circular(13),
+                      borderRadius: const BorderRadius.all(Radius.circular(13)),
                     ),
                     child: Icon(
                       LucideIcons.globe,
@@ -553,7 +553,7 @@ class HomeCurrentNodeCard extends StatelessWidget {
 /// Current connection config, shown in the space freed by the smaller
 /// connect button. Every row reads the real snapshot/profile/stored Buff
 /// settings; unknown values are hidden, never invented.
-class HomeConnectionConfigCard extends StatelessWidget {
+class HomeConnectionConfigCard extends StatefulWidget {
   const HomeConnectionConfigCard({
     required this.controller,
     required this.strings,
@@ -563,25 +563,88 @@ class HomeConnectionConfigCard extends StatelessWidget {
   final AppStrings strings;
 
   @override
-  Widget build(BuildContext context) => ControllerSelector<String>(
+  State<HomeConnectionConfigCard> createState() =>
+      _HomeConnectionConfigCardState();
+}
+
+class _HomeConnectionConfigCardState extends State<HomeConnectionConfigCard> {
+  // Cached: recreating this future in build re-read SharedPreferences (and
+  // reset the FutureBuilder) on every selector rebuild. Refresh when the
+  // parent rebuilds the card (e.g. returning to Home after editing Buff).
+  late Future<OvpnBuffSettings> _buffFuture;
+
+  AppController get controller => widget.controller;
+  AppStrings get strings => widget.strings;
+
+  @override
+  void initState() {
+    super.initState();
+    _buffFuture = _loadBuff();
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeConnectionConfigCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _buffFuture = _loadBuff();
+  }
+
+  @override
+  Widget build(BuildContext context) => ControllerSelector<
+    (
+      ConnectionPhase,
+      String?,
+      String?,
+      DateTime?,
+      String,
+      String?,
+      String?,
+      String?,
+      int?,
+      String?,
+      String?,
+      String?,
+      String?,
+      EndpointSelection,
+      String,
+      int,
+      String,
+      int,
+      bool,
+      String?,
+    )
+  >(
     controller: controller,
     active: (app) => app.section == AppSection.home,
-    // Rebuild when any displayed real value changes.
+    // Rebuild when any displayed real value changes. A record compares by
+    // value without allocating a joined string on every notification.
     selector: (app) {
       final s = app.snapshot;
       final p = app.activeProfile;
-      return [
-        s.phase, s.transport, s.addressFamily, s.connectedAt,
-        s.exit.location, s.exit.ipv4, s.chainExit.currentProfile?.name,
-        s.chainExit.currentProfile?.host, s.chainExit.currentProfile?.port,
-        s.chainExit.currentProfile?.protocol, s.chainExit.activeEndpoint,
-        s.vpnGate.server?.hostname, s.vpnGate.server?.protocol,
-        p.endpointSelection, p.endpointIpv4, p.endpointPort, p.dnsIpv4,
-        p.mtu, p.killSwitch, s.killSwitchState,
-      ].join('|');
+      return (
+        s.phase,
+        s.transport,
+        s.addressFamily,
+        s.connectedAt,
+        s.exit.location,
+        s.exit.ipv4,
+        s.chainExit.currentProfile?.name,
+        s.chainExit.currentProfile?.host,
+        s.chainExit.currentProfile?.port,
+        s.chainExit.currentProfile?.protocol,
+        s.chainExit.activeEndpoint,
+        s.vpnGate.server?.hostname,
+        s.vpnGate.server?.protocol,
+        p.endpointSelection,
+        p.endpointIpv4,
+        p.endpointPort,
+        p.dnsIpv4,
+        p.mtu,
+        p.killSwitch,
+        s.killSwitchState,
+      );
     },
     builder: (context, _) => FutureBuilder<OvpnBuffSettings>(
-      future: _loadBuff(),
+      future: _buffFuture,
       builder: (context, buffSnap) =>
           _build(context, buffSnap.data ?? const OvpnBuffSettings()),
     ),

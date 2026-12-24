@@ -32,6 +32,8 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
   bool _loading = true;
   String? _loadError;
   bool _saving = false;
+  Timer? _searchDebounce;
+  Timer? _iconFlush;
   String? _saveError;
 
   @override
@@ -46,6 +48,8 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
+    _iconFlush?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -73,7 +77,13 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
   Future<void> _loadIcon(String packageName) async {
     final bytes = await widget.controller.getAppIcon(packageName);
     if (!mounted || bytes == null) return;
-    setState(() => _icons[packageName] = bytes);
+    _icons[packageName] = bytes;
+    // Icons arrive one by one for hundreds of apps; batch the rebuilds
+    // instead of rebuilding the whole list per icon.
+    _iconFlush ??= Timer(const Duration(milliseconds: 120), () {
+      _iconFlush = null;
+      if (mounted) setState(() {});
+    });
   }
 
   List<InstalledAppInfo> get _visible {
@@ -215,7 +225,16 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                             labelText: strings.get('per_app_search'),
                             prefixIcon: const Icon(LucideIcons.search),
                           ),
-                          onChanged: (_) => setState(() {}),
+                          // Debounce: filtering rebuilds every visible row.
+                          onChanged: (_) {
+                            _searchDebounce?.cancel();
+                            _searchDebounce = Timer(
+                              const Duration(milliseconds: 140),
+                              () {
+                                if (mounted) setState(() {});
+                              },
+                            );
+                          },
                         ),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
@@ -410,7 +429,13 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                   )
                 : ClipRRect(
                     borderRadius: BorderRadius.circular(UsqueRadii.chip),
-                    child: Image.memory(icon, gaplessPlayback: true),
+                    child: Image.memory(
+                      icon,
+                      gaplessPlayback: true,
+                      // 36dp tile: decode near display size, not full icon.
+                      cacheWidth: 108,
+                      cacheHeight: 108,
+                    ),
                   ),
           ),
           title: Text(app.label),

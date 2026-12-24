@@ -226,6 +226,21 @@ class OvpnBuffSettings {
     this.batteryPrompt = false, // 电池优化豁免提示
     this.perAppReduce = false, // 分应用减负提醒（只让需要的 App 走隧道）
     this.sniffOff = false, // 关嗅探/低日志减负（verb 1）
+    // v1.8 TCP/UDP 叠加 Buff（可与 WARP Buff 同时开，互不覆盖）
+    this.tcpQueueLimit = 0, // tcp-queue-limit，0=不写（TCP 输出队列）
+    this.mtuDisc = 'keep', // keep/yes/no/maybe PMTU 发现（Linux）
+    this.muteReplayWarnings = false, // UDP 重放警告静默减日志
+    this.allowCompressionNo = true, // allow-compression no 防压缩攻击面
+    this.authNocache = false, // 不缓存密码（安全，断线重连可能要重输）
+    this.tlsVersionMin = 'keep', // keep/1.2/1.3
+    this.singleSession = false, // 单会话，防多开互踢
+    this.remapUsr1 = 'keep', // keep/SIGTERM/SIGHUP 信号重映射
+    this.routeDelay = 0, // route-delay 秒，0=不写（路由下发延迟）
+    this.ignoreUnknown = false, // ignore-unknown-option 兼容新配置
+    this.mlock = false, // 锁内存防密钥进 swap（需权限）
+    this.nice = 0, // 进程优先级 -5..5，0=不写
+    this.udpFastReconnect = false, // UDP 快重连组合（server-poll 3+ping-restart 20）
+    this.tcpFastFailover = false, // TCP 快故障转移（connect-timeout 8+retry 1 3）
   });
 
   final String preset;
@@ -273,6 +288,20 @@ class OvpnBuffSettings {
   final bool batteryPrompt;
   final bool perAppReduce;
   final bool sniffOff;
+  final int tcpQueueLimit;
+  final String mtuDisc;
+  final bool muteReplayWarnings;
+  final bool allowCompressionNo;
+  final bool authNocache;
+  final String tlsVersionMin;
+  final bool singleSession;
+  final String remapUsr1;
+  final int routeDelay;
+  final bool ignoreUnknown;
+  final bool mlock;
+  final int nice;
+  final bool udpFastReconnect;
+  final bool tcpFastFailover;
 
   OvpnBuffSettings copyWith({
     String? preset, String? mode, String? preferProto, bool? remoteRandom,
@@ -287,6 +316,11 @@ class OvpnBuffSettings {
     bool? dnsFast, bool? watchdog, int? replayWindow, int? routeMetric,
     bool? dnsRace, bool? warpRace, bool? wakeLock, bool? batteryPrompt,
     bool? perAppReduce, bool? sniffOff,
+    int? tcpQueueLimit, String? mtuDisc, bool? muteReplayWarnings,
+    bool? allowCompressionNo, bool? authNocache, String? tlsVersionMin,
+    bool? singleSession, String? remapUsr1, int? routeDelay,
+    bool? ignoreUnknown, bool? mlock, int? nice,
+    bool? udpFastReconnect, bool? tcpFastFailover,
   }) => OvpnBuffSettings(
     preset: preset ?? this.preset, mode: mode ?? this.mode,
     preferProto: preferProto ?? this.preferProto,
@@ -319,6 +353,19 @@ class OvpnBuffSettings {
     batteryPrompt: batteryPrompt ?? this.batteryPrompt,
     perAppReduce: perAppReduce ?? this.perAppReduce,
     sniffOff: sniffOff ?? this.sniffOff,
+    tcpQueueLimit: tcpQueueLimit ?? this.tcpQueueLimit,
+    mtuDisc: mtuDisc ?? this.mtuDisc,
+    muteReplayWarnings: muteReplayWarnings ?? this.muteReplayWarnings,
+    allowCompressionNo: allowCompressionNo ?? this.allowCompressionNo,
+    authNocache: authNocache ?? this.authNocache,
+    tlsVersionMin: tlsVersionMin ?? this.tlsVersionMin,
+    singleSession: singleSession ?? this.singleSession,
+    remapUsr1: remapUsr1 ?? this.remapUsr1,
+    routeDelay: routeDelay ?? this.routeDelay,
+    ignoreUnknown: ignoreUnknown ?? this.ignoreUnknown,
+    mlock: mlock ?? this.mlock, nice: nice ?? this.nice,
+    udpFastReconnect: udpFastReconnect ?? this.udpFastReconnect,
+    tcpFastFailover: tcpFastFailover ?? this.tcpFastFailover,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -339,6 +386,14 @@ class OvpnBuffSettings {
     'routeMetric': routeMetric, 'dnsRace': dnsRace, 'warpRace': warpRace,
     'wakeLock': wakeLock, 'batteryPrompt': batteryPrompt,
     'perAppReduce': perAppReduce, 'sniffOff': sniffOff,
+    'tcpQueueLimit': tcpQueueLimit, 'mtuDisc': mtuDisc,
+    'muteReplayWarnings': muteReplayWarnings,
+    'allowCompressionNo': allowCompressionNo, 'authNocache': authNocache,
+    'tlsVersionMin': tlsVersionMin, 'singleSession': singleSession,
+    'remapUsr1': remapUsr1, 'routeDelay': routeDelay,
+    'ignoreUnknown': ignoreUnknown, 'mlock': mlock, 'nice': nice,
+    'udpFastReconnect': udpFastReconnect,
+    'tcpFastFailover': tcpFastFailover,
   };
 
   static OvpnBuffSettings fromJson(Object? raw) {
@@ -379,6 +434,19 @@ class OvpnBuffSettings {
       batteryPrompt: b('batteryPrompt', d.batteryPrompt),
       perAppReduce: b('perAppReduce', d.perAppReduce),
       sniffOff: b('sniffOff', d.sniffOff),
+      tcpQueueLimit: i('tcpQueueLimit', d.tcpQueueLimit),
+      mtuDisc: s('mtuDisc', d.mtuDisc),
+      muteReplayWarnings: b('muteReplayWarnings', d.muteReplayWarnings),
+      allowCompressionNo: b('allowCompressionNo', d.allowCompressionNo),
+      authNocache: b('authNocache', d.authNocache),
+      tlsVersionMin: s('tlsVersionMin', d.tlsVersionMin),
+      singleSession: b('singleSession', d.singleSession),
+      remapUsr1: s('remapUsr1', d.remapUsr1),
+      routeDelay: i('routeDelay', d.routeDelay),
+      ignoreUnknown: b('ignoreUnknown', d.ignoreUnknown),
+      mlock: b('mlock', d.mlock), nice: i('nice', d.nice),
+      udpFastReconnect: b('udpFastReconnect', d.udpFastReconnect),
+      tcpFastFailover: b('tcpFastFailover', d.tcpFastFailover),
     );
   }
 }
@@ -399,7 +467,8 @@ OvpnBuffSettings ovpnBuffPreset(String id, OvpnBuffSettings cur) {
         reconnect: 'aggressive', connectTimeout: 10, handWindow: 30,
         serverPoll: 5, tcpNoDelay: true, fastIo: true, dco: 'auto',
         stripComp: true, reneg: 0, probeFirst: true,
-        dialStrategy: 'ranked', dnsFast: true, watchdog: true),
+        dialStrategy: 'ranked', dnsFast: true, watchdog: true,
+        tcpQueueLimit: 256, tcpFastFailover: true, udpFastReconnect: true),
     'antiblock' => base.copyWith(mtu: 1280, mssfix: true, keepalive: 'aggressive',
         reconnect: 'aggressive', connectTimeout: 30, handWindow: 120,
         tranWindow: 3600, dnsLeak: true, ipv6Mode: 'block',
@@ -434,7 +503,9 @@ OvpnBuffSettings ovpnBuffPreset(String id, OvpnBuffSettings cur) {
         ipv6Mode: 'block', killSwitch: true, verb: 1, probeFirst: true,
         dialStrategy: 'ranked', watchdog: true, remoteRandom: false,
         authRetry: true, inactiveSec: 0, warpRace: true, wakeLock: true,
-        batteryPrompt: true, perAppReduce: true, sniffOff: true),
+        batteryPrompt: true, perAppReduce: true, sniffOff: true,
+        tcpQueueLimit: 1024, tcpFastFailover: true, udpFastReconnect: true,
+        muteReplayWarnings: true, mtuDisc: 'yes', nice: -5),
     _ => const OvpnBuffSettings().copyWith(mode: cur.mode), // allround 全方面综合
   };
 }
@@ -482,6 +553,14 @@ List<String> ovpnBuffConflicts(OvpnBuffSettings b, OvpnAnalysis? a) {
     out.add('4M 缓冲吃内存，低端机可能被系统杀进程；异常时降到 2M。');
     out.add('AES-GCM 优先需硬件加速；无 AES 加速的设备改 ChaCha20 更快。');
   }
+  if (b.authNocache) out.add('auth-nocache 不缓存密码：断线自动重连可能要重输凭据，与激进重连冲突。');
+  if (b.tlsVersionMin == '1.3') out.add('tls-version-min 1.3：老服务器只支持 TLS1.2 会握手失败，连不上改回 1.2/跟随。');
+  if (b.mlock) out.add('mlock 锁内存需权限，普通用户可能启动失败；失败关掉。');
+  if (b.nice < 0) out.add('nice 负值提高优先级需权限，可能被系统拒绝；日常保持 0。');
+  if (b.tcpQueueLimit > 0 && a != null && a.isUdp) out.add('tcp-queue-limit 只对 TCP 有效，UDP 配置生成时跳过。');
+  if (b.udpFastReconnect && a != null && a.isTcp) out.add('UDP 快重连只对 UDP 有效，TCP 请开 TCP 快故障转移。');
+  if (b.tcpFastFailover && a != null && a.isUdp) out.add('TCP 快故障转移只对 TCP 有效，UDP 请开 UDP 快重连。');
+  if (b.allowCompressionNo && !b.stripComp) out.add('allow-compression no 与保留压缩冲突：服务器强制压缩时两者都要关。');
   if (b.wakeLock) out.add('WakeLock 防休眠杀隧道，但持续耗电发热；不用时关掉。');
   if (b.dnsFast) {
     out.add('快速 DNS 覆盖服务器下发 DNS：内网域名可能解析不了，异常时关掉。');
@@ -579,6 +658,10 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
     'connect-timeout', 'hand-window', 'tran-window', 'inactive',
     'remote-random', 'float', 'nobind', 'lport', 'local', 'disable-dco',
     'block-outside-dns', 'redirect-gateway', 'verb', 'mute', 'route-metric',
+    'tcp-queue-limit', 'mtu-disc', 'mute-replay-warnings',
+    'allow-compression', 'auth-nocache', 'tls-version-min',
+    'single-session', 'remap-usr1', 'route-delay',
+    'ignore-unknown-option', 'mlock', 'nice',
   };
   final remoteLines = <String>[];
   final kept = <String>[];
@@ -630,7 +713,8 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   }
   final isTcp = a.isTcp;
   final ranked = b.dialStrategy == 'ranked';
-  final effConnectTimeout = ranked && b.connectTimeout > 10 ? 10 : b.connectTimeout;
+  var effConnectTimeout = ranked && b.connectTimeout > 10 ? 10 : b.connectTimeout;
+  if (isTcp && b.tcpFastFailover && effConnectTimeout > 8) effConnectTimeout = 8;
   final effRetryMax = b.reconnect == 'off'
       ? 1
       : (ranked ? (remoteLines.length * 2).clamp(2, 10) : 5);
@@ -666,7 +750,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   }
   if (b.reneg >= 0) out.writeln('reneg-sec ${b.reneg}');
   if (b.authRetry) out.writeln('auth-retry nointeract');
-  if (effServerPoll > 0) out.writeln('server-poll-timeout $effServerPoll');
+  if (effServerPoll > 0 && !(!isTcp && b.udpFastReconnect)) out.writeln('server-poll-timeout $effServerPoll');
   if (b.inactiveSec > 0) out.writeln('inactive ${b.inactiveSec}');
   if (b.dco == 'off') out.writeln('disable-dco');
   if (b.cipherNegotiate && a.cipher.isNotEmpty) {
@@ -733,6 +817,23 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       ..writeln('dhcp-option DNS 8.8.8.8')
       ..writeln('# DNS race: 多解析器并行, 先回者胜');
   }
+  // v1.8 TCP/UDP 叠加 Buff（与 WARP Buff 独立，可同时开）
+  if (isTcp && b.tcpQueueLimit > 0) out.writeln('tcp-queue-limit ${b.tcpQueueLimit}');
+  if (b.mtuDisc != 'keep') out.writeln('mtu-disc ${b.mtuDisc}');
+  if (!isTcp && b.muteReplayWarnings) out.writeln('mute-replay-warnings');
+  if (b.allowCompressionNo && b.stripComp) out.writeln('allow-compression no');
+  if (b.authNocache) out.writeln('auth-nocache');
+  if (b.tlsVersionMin != 'keep') out.writeln('tls-version-min ${b.tlsVersionMin}');
+  if (b.singleSession) out.writeln('single-session');
+  if (b.remapUsr1 != 'keep') out.writeln('remap-usr1 ${b.remapUsr1}');
+  if (b.routeDelay > 0) out.writeln('route-delay ${b.routeDelay}');
+  if (b.ignoreUnknown) out.writeln('ignore-unknown-option');
+  if (b.mlock) out.writeln('mlock');
+  if (b.nice != 0) out.writeln('nice ${b.nice}');
+  if (!isTcp && b.udpFastReconnect) {
+    out..writeln('server-poll-timeout 3')..writeln('# UDP快重连: ping-restart 见看门狗');
+  }
+  if (isTcp && b.tcpFastFailover) out.writeln('# TCP快故障转移: connect-timeout/retry 已收紧');
   out.writeln('# txqueuelen: TUN 队列由引擎/系统管理，.ovpn 无此指令，不写假指令');
   if (b.dnsLeak) {
     // Windows 防 DNS 泄漏；其它平台忽略需注释说明，避免未知指令报错。

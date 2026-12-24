@@ -12,6 +12,7 @@ import '../models/chain_exit_models.dart';
 import '../models/app_models.dart';
 import '../models/openvpn_buff.dart';
 import '../models/warp_endpoint_auto.dart';
+import '../services/exit_geo_ipinfo.dart';
 import '../state/app_controller.dart';
 import '../widgets/common.dart';
 
@@ -35,6 +36,8 @@ const int _warpProbeSamples = 5;
 const String _kWarpMemory = 'zero_warp_endpoint_memory';
 const String _kWarpHistory = 'zero_warp_endpoint_history';
 const String _kOvpn = 'zero_ovpn_text';
+const String _kWarpBuff = 'zero_warp_buff';
+const String _kWarpProbeCache = 'zero_warp_probe_cache';
 
 class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   final TextEditingController _ovpn = TextEditingController();
@@ -55,6 +58,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   Map<String, String> _warpMemory = <String, String>{};
   List<WarpEndpointHistoryEntry> _warpHistory =
       const <WarpEndpointHistoryEntry>[];
+  WarpBuffSettings _warpBuff = const WarpBuffSettings();
+  Map<String, String> _warpCountry = <String, String>{};
+  bool _warpShowAll = false;
 
   OvpnAnalysis? get _analysis =>
       _ovpn.text.trim().isEmpty ? null : analyzeOvpn(_ovpn.text);
@@ -100,6 +106,26 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     } on Object {
       // 记忆/历史损坏不影响使用，重新探测即可。
     }
+    try {
+      final wb = prefs.getString(_kWarpBuff);
+      if (wb != null) _warpBuff = WarpBuffSettings.fromJson(jsonDecode(wb));
+      final cache = jsonDecode(prefs.getString(_kWarpProbeCache) ?? '[]');
+      if (_warpBuff.cacheResults && cache is List && cache.isNotEmpty) {
+        _warpProbes = cache.whereType<Map>().map((m) {
+          final c = warpEndpointCandidatesExpanded().where(
+              (x) => x.key == m['key']);
+          if (c.isEmpty) return null;
+          return WarpEndpointProbe(
+            candidate: c.first,
+            samplesMs: (m['samples'] as List? ?? const [])
+                .whereType<num>().map((e) => e.toInt()).toList(),
+            attempts: (m['attempts'] as num?)?.toInt() ?? _warpProbeSamples,
+            udpResponded: m['udp'] as bool?,
+            ipv6Ms: (m['v6'] as num?)?.toInt(),
+          );
+        }).whereType<WarpEndpointProbe>().toList();
+      }
+    } on Object {}
     if (mounted) setState(() => _loaded = true);
   }
 
@@ -281,50 +307,151 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     }
   }
 
-  /// 探测 WARP 候选：每候选 5 次 TCP 采样（延迟/p95/抖动/丢包）+
-  /// H3 候选 UDP/QUIC 探测 + IPv6 一次。22 候选全并行。
-  /// WARP 已连接时走隧道视角，断开时测更准。
+  Future<int?> _tcpOnce(String host, int port, Duration timeout) async {
+    final sw = Stopwatch()..start();
+    try {
+      final sock = await Socket.connect(host, port, timeout: timeout);
+      final ms = sw.elapsedMilliseconds;
+      sock.destroy();
+      return ms;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// 两段式探测找低延迟：第一段扩候选（~110 个）1 次采样并行筛，
+  /// 第二段前 24 名 5 次精测+QUIC+IPv6。并发受 WARP Buff 控制，
+  /// 避免一次开几百连接被限速误判。找不到 50ms 如实显示最优。
   Future<List<WarpEndpointProbe>> _probeWarp() async {
     setState(() => _warpProbing = true);
     try {
-      final results = await Future.wait(warpEndpointCandidates.map((c) async {
-        final samples = <int>[];
-        for (var i = 0; i < _warpProbeSamples; i++) {
-          final sw = Stopwatch()..start();
-          try {
-            final sock = await Socket.connect(c.ipv4, c.port,
-                timeout: _warpProbeTimeout);
-            samples.add(sw.elapsedMilliseconds);
-            sock.destroy();
-          } on Object {
-            // 计入丢包
+      final candidates = warpEndpointCandidatesExpanded(
+          lowLatencyHunt: _warpBuff.lowLatencyHunt);
+      final conc = _warpBuff.parallel.clamp(8, 64);
+      // 第一段：快速筛
+      final quick = <WarpEndpointCandidate, int>{};
+      for (var i = 0; i < candidates.length; i += conc) {
+        final batch = candidates.skip(i).take(conc);
+        final rs = await Future.wait(batch.map((c) async =>
+            (c, await _tcpOnce(c.ipv4, c.port, const Duration(milliseconds: 1500)))));
+        for (final (c, ms) in rs) {
+          if (ms != null) quick[c] = ms;
+        }
+      }
+      final sortedQuick = quick.entries.toList()
+        ..sort((a, b) => a.value.compareTo(b.value));
+      final finalists = sortedQuick.take(24).map((e) => e.key).toList();
+      // 备用端口/H3 候选即使快筛没进前 24 也保留精测（抗封锁判断）
+      for (final c in candidates.where((c) => c.port != 443 || c.h3)) {
+        if (!finalists.contains(c) && quick.containsKey(c)) finalists.add(c);
+      }
+      // 第二段：精测
+      final results = <WarpEndpointProbe>[];
+      for (var i = 0; i < finalists.length; i += conc) {
+        final batch = finalists.skip(i).take(conc);
+        results.addAll(await Future.wait(batch.map((c) async {
+          final samples = <int>[];
+          for (var j = 0; j < _warpProbeSamples; j++) {
+            final ms = await _tcpOnce(c.ipv4, c.port, _warpProbeTimeout);
+            if (ms != null) samples.add(ms);
           }
+          final udp = c.h3 ? await _udpQuicProbe(c) : null;
+          final v6ms = await _tcpOnce(
+              c.ipv6, c.port, const Duration(milliseconds: 1200));
+          return WarpEndpointProbe(
+            candidate: c, samplesMs: samples,
+            attempts: _warpProbeSamples, udpResponded: udp, ipv6Ms: v6ms,
+          );
+        })));
+      }
+      // 国家（ipinfo 注册地，anycast 仅供参考）：只查精测名单的唯一 IP
+      final ips = results.map((r) => r.candidate.ipv4).toSet();
+      final geo = await Future.wait(ips.map((ip) async =>
+          (ip, await ExitGeoIpinfo.fetch(exitIp: ip))));
+      final country = <String, String>{
+        for (final r in results)
+          r.candidate.key: geo
+                  .where((g) => g.$1 == r.candidate.ipv4)
+                  .firstOrNull?.$2?.countryZh ??
+              '未知地区',
+      };
+      var ranked = rankWarpBuff(results, _ovpnBestMs, _warpBuff,
+          china: _china, countryByKey: country);
+      if (_warpBuff.sameCountry.isNotEmpty) {
+        final filtered = ranked
+            .where((r) => country[r.candidate.key] == _warpBuff.sameCountry)
+            .toList();
+        if (filtered.isEmpty) {
+          _setNotice('同国家「${_warpBuff.sameCountry}」筛选后 0 个节点'
+              '（anycast 注册地仅供参考），已显示全部');
+        } else {
+          ranked = filtered;
         }
-        final udp = c.h3 ? await _udpQuicProbe(c) : null;
-        int? v6ms;
-        final sw6 = Stopwatch()..start();
-        try {
-          final sock6 = await Socket.connect(c.ipv6, c.port,
-              timeout: const Duration(milliseconds: 1200));
-          v6ms = sw6.elapsedMilliseconds;
-          sock6.destroy();
-        } on Object {
-          v6ms = null;
-        }
-        return WarpEndpointProbe(
-          candidate: c,
-          samplesMs: samples,
-          attempts: _warpProbeSamples,
-          udpResponded: udp,
-          ipv6Ms: v6ms,
-        );
-      }));
-      final ranked =
-          rankWarpEndpoints(results, _ovpnBestMs, china: _china);
-      if (mounted) setState(() => _warpProbes = ranked);
+      }
+      if (mounted) {
+        setState(() {
+          _warpProbes = ranked;
+          _warpCountry = country;
+        });
+      }
+      if (_warpBuff.cacheResults) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_kWarpProbeCache, jsonEncode(<Object?>[
+          for (final r in ranked)
+            <String, Object?>{
+              'key': r.candidate.key, 'samples': r.samplesMs,
+              'attempts': r.attempts, 'udp': r.udpResponded, 'v6': r.ipv6Ms,
+            },
+        ]));
+      }
+      final bestMs = ranked.isEmpty ? null : ranked.first.minMs;
+      if (bestMs != null && bestMs > _warpBuff.targetMs) {
+        _setNotice('本轮最优 ${bestMs}ms，未达 ${_warpBuff.targetMs}ms 目标'
+            '（物理距离/线路决定，已扩候选尽力找）');
+      }
       return ranked;
     } finally {
       if (mounted) setState(() => _warpProbing = false);
+    }
+  }
+
+  /// 手动选择筛选后的 WARP 节点（H2/H3 分组里点选）。
+  Future<void> _applyWarpCandidate(WarpEndpointProbe probe) async {
+    final c = probe.candidate;
+    final profile = widget.controller.activeProfile;
+    final saved = await widget.controller.saveNetwork(
+      profile.copyWith(
+        endpointSelection: EndpointSelection.custom,
+        endpointIpv4: c.ipv4, endpointIpv6: c.ipv6, endpointPort: c.port,
+        clearEndpointPresetRegion: true, clearEndpointSubscriptionId: true,
+        transport: c.h3 && probe.udpResponded == true
+            ? TransportPolicy.automatic
+            : TransportPolicy.http2,
+      ),
+      changedFields: const <String>[
+        'endpoint.selection', 'endpoint.ipv4', 'endpoint.ipv6',
+        'endpoint.port', 'endpoint.preset_region',
+        'endpoint.subscription_id', 'transport',
+      ],
+    );
+    if (saved) await _rememberWarp(c, '手动选择');
+    _setNotice(saved
+        ? '已手动选择 WARP 节点 ${c.key}（${c.h3 ? 'H3' : 'H2'} · '
+            '${_warpCountry[c.key] ?? '未知地区'} · ${probe.detail(_ovpnBestMs, china: _china)}）；'
+            '${widget.controller.snapshot.isConnected ? '重连后生效' : '连接即生效'}'
+        : '保存失败：${widget.controller.lastError ?? ''}');
+  }
+
+  void _applyWarpBuff(WarpBuffSettings next, {bool preset = false}) {
+    setState(() => _warpBuff =
+        preset ? next : next.copyWith(preset: 'custom'));
+    unawaited(SharedPreferences.getInstance().then(
+        (prefs) => prefs.setString(_kWarpBuff, jsonEncode(_warpBuff.toJson()))));
+    // 已有探测结果按新 Buff 立即重排，不用重测
+    if (_warpProbes.isNotEmpty) {
+      setState(() => _warpProbes = rankWarpBuff(
+          _warpProbes, _ovpnBestMs, _warpBuff,
+          china: _china, countryByKey: _warpCountry));
     }
   }
 
@@ -717,7 +844,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
 
                 ContentGroup(
                   title: 'WARP 端点专项（链式 OpenVPN 命脉）',
-                  hint: '22 候选（198/199 网段采样+8443/4443 备用端口）×5 采样：'
+                  hint: '扩候选两段式找低延迟（目标 50ms）：第一段 ~110 候选快筛，第二段前 24 名×5 精测：'
                       '延迟/p95/抖动/丢包+QUIC 可达+IPv6，大陆加权评分（速度/稳定/抗封锁）。'
                       '粘性防抖：挑战者须连续 2 次大胜才换，避免反复重连；当前死了立即故障转移。'
                       '按 OpenVPN 服务器记忆最优端点。Plus 池仅 199 段，198 段 Plus 会被引擎拒绝。'
@@ -761,22 +888,62 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                             '${warpFailoverList(_warpProbes).map((p) => p.candidate.key).join(' → ')}',
                             style: theme.textTheme.bodySmall,
                           ),
-                          const SizedBox(height: 4),
-                          for (var i = 0;
-                              i < _warpProbes.length && i < 10;
-                              i++)
-                            Text(
-                              '${i + 1}. ${_warpProbes[i].label}'
-                              '${i == 0 ? ' ★最优' : ''}'
-                              '${_warpProbes[i].candidate.ipv4 == widget.controller.activeProfile.endpointIpv4 && _warpProbes[i].candidate.port == widget.controller.activeProfile.endpointPort ? ' ●当前' : ''}'
-                              ' · ${_warpProbes[i].detail(_ovpnBestMs, china: _china)}',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: i == 0 ? theme.colorScheme.primary : null,
+                          Text(
+                            '点节点手动选择。国家为 ipinfo 注册地（anycast 仅供参考，'
+                            '实际机房以连上后出口为准）；选日本 OpenVPN 时优先同国家组。',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          for (final (title, group) in <(String, List<WarpEndpointProbe>)>[
+                            ('H3 分组（QUIC，.1/.2）', warpH2H3Groups(_warpProbes).h3),
+                            ('H2 分组（TCP）', warpH2H3Groups(_warpProbes).h2),
+                          ]) ...<Widget>[
+                            if (group.isNotEmpty) ...<Widget>[
+                              Padding(
+                                padding: const EdgeInsets.only(top: 10, bottom: 4),
+                                child: Text('$title · ${group.length} 个',
+                                    style: theme.textTheme.titleSmall),
                               ),
+                              for (final entry in warpCountryGroups(
+                                      _warpShowAll ? group : group.take(12).toList(),
+                                      _warpCountry)
+                                  .entries) ...<Widget>[
+                                Text('🌐 ${entry.key}',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                        color: theme.colorScheme.primary)),
+                                for (final probe in entry.value)
+                                  ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: Icon(
+                                      (probe.minMs ?? 9999) <= _warpBuff.targetMs
+                                          ? LucideIcons.zap
+                                          : LucideIcons.circle,
+                                      size: 16,
+                                    ),
+                                    title: Text(
+                                      '${probe.label}'
+                                      '${probe.candidate.key == _warpProbes.first.candidate.key ? ' ★最优' : ''}'
+                                      '${probe.candidate.ipv4 == widget.controller.activeProfile.endpointIpv4 && probe.candidate.port == widget.controller.activeProfile.endpointPort ? ' ●当前' : ''}'
+                                      '${(probe.minMs ?? 9999) <= _warpBuff.targetMs ? ' ⚡≤${_warpBuff.targetMs}ms' : ''}',
+                                    ),
+                                    subtitle: Text(
+                                        '延迟 ${probe.avgMs ?? '-'}ms（最低 ${probe.minMs ?? '-'}）· '
+                                        '抖动 ${probe.jitterMs}ms · 丢包 ${probe.lossPercent}% · '
+                                        '分 ${warpBuffScore(probe, _ovpnBestMs, _warpBuff, china: _china, country: _warpCountry[probe.candidate.key] ?? '').round()}'),
+                                    trailing: const Icon(LucideIcons.chevronRight, size: 16),
+                                    onTap: () => _applyWarpCandidate(probe),
+                                  ),
+                              ],
+                            ],
+                          ],
+                          if (_warpProbes.length > 24)
+                            TextButton(
+                              onPressed: () =>
+                                  setState(() => _warpShowAll = !_warpShowAll),
+                              child: Text(_warpShowAll
+                                  ? '收起'
+                                  : '显示全部 ${_warpProbes.length} 个节点'),
                             ),
-                          if (_warpProbes.length > 10)
-                            Text('…其余 ${_warpProbes.length - 10} 个候选分数更差，已折叠',
-                                style: theme.textTheme.bodySmall),
                         ],
                         if (_warpMemory.isNotEmpty) ...<Widget>[
                           const SizedBox(height: 8),
@@ -792,6 +959,80 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                             style: theme.textTheme.bodySmall,
                           ),
                         ],
+                      ],
+                    ),
+                  ],
+                ),
+                ContentGroup(
+                  title: 'WARP Buff（可与 TCP/UDP Buff 同时叠加）',
+                  hint: 'WARP Buff 管端点筛选/偏好，TCP/UDP Buff 管 OpenVPN 参数，'
+                      '两套独立同时生效，互不覆盖。',
+                  children: <Widget>[
+                    ContentSection(
+                      padding: RowInsets.row,
+                      children: <Widget>[
+                        Wrap(
+                          spacing: 6, runSpacing: 6,
+                          children: <Widget>[
+                            for (final preset in warpBuffPresets)
+                              ChoiceChip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(preset.$2),
+                                selected: _warpBuff.preset == preset.$1,
+                                onSelected: preset.$1 == 'custom'
+                                    ? null
+                                    : (_) => _applyWarpBuff(
+                                        warpBuffPreset(preset.$1, _warpBuff),
+                                        preset: true),
+                              ),
+                          ],
+                        ),
+                        _switch('50ms 狩猎（扩候选两段式）',
+                            '扩到 ~110 候选快筛+前24精测找低延迟；达不到如实显示最优。',
+                            _warpBuff.lowLatencyHunt,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(lowLatencyHunt: v))),
+                        _chips<int>('目标延迟', '达标节点 ⚡ 高亮并大加分。',
+                            const <(int, String)>[(30, '30ms'), (50, '50ms'), (80, '80ms'), (120, '120ms')],
+                            _warpBuff.targetMs,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(targetMs: v))),
+                        _switch('偏好 H3/QUIC', 'QUIC 通的 H3 节点加分；与偏好 H2 互斥。',
+                            _warpBuff.preferH3,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(preferH3: v, preferH2: v ? false : _warpBuff.preferH2))),
+                        _switch('偏好 H2/TCP', '大陆抗封锁：H2 节点优先；与偏好 H3 互斥。',
+                            _warpBuff.preferH2,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(preferH2: v, preferH3: v ? false : _warpBuff.preferH3))),
+                        _switch('443 端口优先', '备用端口只作保命，443 优先。',
+                            _warpBuff.prefer443,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(prefer443: v))),
+                        _switch('IPv6 优先', 'IPv6 可达节点额外加分。',
+                            _warpBuff.ipv6Prefer,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(ipv6Prefer: v))),
+                        _chips<String>('同国家筛选',
+                            '连日本 OpenVPN 选日本等；anycast 注册地仅供参考，筛完 0 个如实提示。',
+                            const <(String, String)>[('', '不限'), ('日本', '日本'), ('香港', '香港'), ('台湾', '台湾'), ('新加坡', '新加坡'), ('美国', '美国')],
+                            _warpBuff.sameCountry,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(sameCountry: v))),
+                        _switch('抖动守护', '抖动大的节点重罚，稳优先。',
+                            _warpBuff.jitterGuard,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(jitterGuard: v))),
+                        _switch('丢包守护', '丢包节点重罚。',
+                            _warpBuff.lossGuard,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(lossGuard: v))),
+                        _switch('粘性防抖', '不轻易换端点，避免链式反复重连。',
+                            _warpBuff.sticky,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(sticky: v))),
+                        _switch('故障转移', '当前端点死了按名单自动顶上。',
+                            _warpBuff.failover,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(failover: v))),
+                        _switch('缓存探测结果', '打开页面秒显上次结果，不用等探测。',
+                            _warpBuff.cacheResults,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(cacheResults: v))),
+                        _chips<int>('并行探测', '并发越高越快，过高可能被限速误判。',
+                            const <(int, String)>[(16, '16'), (32, '32'), (48, '48')],
+                            _warpBuff.parallel,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(parallel: v))),
+                        for (final c in warpBuffConflicts(_warpBuff))
+                          Text('⚠ $c', style: theme.textTheme.bodySmall),
                       ],
                     ),
                   ],
@@ -1269,6 +1510,56 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                             _buff.verb,
                             (v) => _apply(_buff.copyWith(verb: v)),
                           ),
+                        ]),
+                        _group('TCP/UDP 叠加 Buff（v1.8，可与 WARP Buff 同开）', <Widget>[
+                          _switch('UDP 快重连', 'server-poll 3 早判死快切；只对 UDP。',
+                              _buff.udpFastReconnect,
+                              (v) => _apply(_buff.copyWith(udpFastReconnect: v))),
+                          _switch('TCP 快故障转移', 'connect-timeout 收紧到 8s 快切下一个；只对 TCP。',
+                              _buff.tcpFastFailover,
+                              (v) => _apply(_buff.copyWith(tcpFastFailover: v))),
+                          _chips<int>('tcp-queue-limit', 'TCP 输出队列上限，抗突发丢包；UDP 跳过。',
+                              const <(int, String)>[(0, '不写'), (64, '64'), (256, '256'), (1024, '1024')],
+                              _buff.tcpQueueLimit,
+                              (v) => _apply(_buff.copyWith(tcpQueueLimit: v))),
+                          _chips<String>('mtu-disc', 'PMTU 发现（Linux）；yes 探路径 MTU 防分片。',
+                              const <(String, String)>[('keep', '跟随'), ('yes', 'yes'), ('maybe', 'maybe'), ('no', 'no')],
+                              _buff.mtuDisc,
+                              (v) => _apply(_buff.copyWith(mtuDisc: v))),
+                          _switch('mute-replay-warnings', 'UDP 重放警告静默，减日志 CPU。',
+                              _buff.muteReplayWarnings,
+                              (v) => _apply(_buff.copyWith(muteReplayWarnings: v))),
+                          _switch('allow-compression no', '禁压缩攻击面；与去压缩同开，服务器强制压缩时都关。',
+                              _buff.allowCompressionNo,
+                              (v) => _apply(_buff.copyWith(allowCompressionNo: v))),
+                          _chips<String>('tls-version-min', '最低 TLS 版本；1.3 老服务器可能握手失败。',
+                              const <(String, String)>[('keep', '跟随'), ('1.2', '1.2'), ('1.3', '1.3')],
+                              _buff.tlsVersionMin,
+                              (v) => _apply(_buff.copyWith(tlsVersionMin: v))),
+                          _switch('single-session', '单会话防多开互踢。',
+                              _buff.singleSession,
+                              (v) => _apply(_buff.copyWith(singleSession: v))),
+                          _switch('auth-nocache', '不缓存密码更安全；断线重连可能要重输。',
+                              _buff.authNocache,
+                              (v) => _apply(_buff.copyWith(authNocache: v))),
+                          _chips<String>('remap-usr1', '信号重映射，断线处理方式。',
+                              const <(String, String)>[('keep', '跟随'), ('SIGTERM', 'SIGTERM'), ('SIGHUP', 'SIGHUP')],
+                              _buff.remapUsr1,
+                              (v) => _apply(_buff.copyWith(remapUsr1: v))),
+                          _chips<int>('route-delay', '路由下发延迟秒，慢设备防路由失败。',
+                              const <(int, String)>[(0, '不写'), (2, '2s'), (5, '5s')],
+                              _buff.routeDelay,
+                              (v) => _apply(_buff.copyWith(routeDelay: v))),
+                          _switch('ignore-unknown-option', '忽略未知指令，兼容新版配置。',
+                              _buff.ignoreUnknown,
+                              (v) => _apply(_buff.copyWith(ignoreUnknown: v))),
+                          _switch('mlock', '锁内存防密钥进 swap；需权限，失败关掉。',
+                              _buff.mlock,
+                              (v) => _apply(_buff.copyWith(mlock: v))),
+                          _chips<int>('nice', '进程优先级；负值需权限，日常 0。',
+                              const <(int, String)>[(0, '0'), (-5, '-5极限'), (5, '5省电')],
+                              _buff.nice,
+                              (v) => _apply(_buff.copyWith(nice: v))),
                         ]),
                         _group('极限清单（客户端拉满）', <Widget>[
                           for (final item in extremeChecklist(_buff))
