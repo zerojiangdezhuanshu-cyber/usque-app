@@ -183,9 +183,9 @@ dependencyLocking {
     // A single-ABI validation build intentionally does not resolve Flutter's
     // other engine artifacts. Keep normal/all-ABI CI strict, while permitting
     // unused locked ABI entries for an explicitly filtered local build.
-    val filteredAbi = System.getenv("USQUE_ANDROID_ABI")
+    val filteredAbi = System.getenv("USQUE_ANDROID_ABI")?.trim(); val targetPlatforms = project.findProperty("target-platform")?.toString()?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet().orEmpty(); val filteredBuild = (!filteredAbi.isNullOrBlank() && filteredAbi != "all") || (targetPlatforms.isNotEmpty() && targetPlatforms.size < 3)
     lockMode.set(
-        if (filteredAbi.isNullOrBlank() || filteredAbi == "all") {
+        if (!filteredBuild) {
             org.gradle.api.artifacts.dsl.LockMode.STRICT
         } else {
             org.gradle.api.artifacts.dsl.LockMode.LENIENT
