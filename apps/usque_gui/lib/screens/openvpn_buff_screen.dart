@@ -29,8 +29,7 @@ const String _kBuff = 'zero_ovpn_buff';
 const Duration _dnsTimeout = Duration(seconds: 4);
 const Duration _tcpProbeTimeout = Duration(seconds: 3);
 const Duration _udpProbeTimeout = Duration(milliseconds: 1400);
-const Duration _warpProbeTimeout = Duration(seconds: 2);
-const Duration _warpWatchInterval = Duration(minutes: 5);
+const Duration _warpWatchInterval = Duration(minutes: 2);
 const int _warpProbeSamples = 5;
 const String _kWarpMemory = 'zero_warp_endpoint_memory';
 const String _kWarpHistory = 'zero_warp_endpoint_history';
@@ -38,6 +37,8 @@ const String _kOvpn = 'zero_ovpn_text';
 const String _kWarpBuff = 'zero_warp_buff';
 const String _kWarpProbeCache = 'zero_warp_probe_cache';
 const String _kWarpSpeedCache = 'zero_warp_speed_cache';
+const String _kWarpBestJapan = 'zero_warp_best_japan';
+const String _kWarpV19 = 'zero_warp_v19_migrated';
 
 class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   final TextEditingController _ovpn = TextEditingController();
@@ -70,6 +71,8 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   bool _expectConnected = false;
   int _watchdogBad = 0;
   bool _watchdogBusy = false;
+  Timer? _huntTimer;
+  bool _huntBusy = false;
 
   OvpnAnalysis? get _analysis =>
       _ovpn.text.trim().isEmpty ? null : analyzeOvpn(_ovpn.text);
@@ -84,6 +87,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   void dispose() {
     _warpWatch?.cancel();
     _watchdogTimer?.cancel();
+    _huntTimer?.cancel();
     _ovpn.dispose();
     _log.dispose();
     super.dispose();
@@ -151,7 +155,23 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         };
       }
     } on Object {}
+    // v1.9 硬条件迁移（一次性）：日本 ≤50ms + 吞吐拉满 + 持续猎取。
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!(prefs.getBool(_kWarpV19) ?? false)) {
+        _warpBuff = _warpBuff.copyWith(
+          targetMs: 50, sameCountry: '日本', masqueConnections: 8,
+          congestion: 'bbr3', mtu: 1400, speedStreams: 8, parallel: 96,
+          continuousHunt: true, autoSwitchTarget: true, mtuAuto: true,
+          throughputAutoTune: true, watchdog: true, autoFailover: true,
+          autoReconnect: true, lowLatencyHunt: true,
+        );
+        await prefs.setString(_kWarpBuff, jsonEncode(_warpBuff.toJson()));
+        await prefs.setBool(_kWarpV19, true);
+      }
+    } on Object {}
     if (mounted) setState(() => _loaded = true);
+    _startContinuousHunt();
   }
 
   Future<void> _save() async {
@@ -353,7 +373,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   Future<String?> _traceColo(WarpEndpointCandidate c) async {
     SecureSocket? sock;
     try {
-      sock = await SecureSocket.connect(InternetAddress(c.ipv4), c.port,
+      sock = await SecureSocket.connect(InternetAddress(c.probeHost), c.port,
           timeout: const Duration(seconds: 3),
           onBadCertificate: (_) => true);
       sock.write('GET /cdn-cgi/trace HTTP/1.1\r\n'
@@ -377,8 +397,10 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   /// 并行快筛 -> 低延迟入围者 trace 实测机房 -> 精测 5 次。
   /// 默认只留日本 colo（NRT/KIX/NGO/FUK/OKA/HND），其余折叠单独显示，
   /// 绝不拿 ipinfo 美国注册地冒充。排名严格延迟+抖动+丢包。
-  Future<List<WarpEndpointProbe>> _probeWarp() async {
-    setState(() => _warpProbing = true);
+  Future<List<WarpEndpointProbe>> _probeWarp({bool silent = false}) async {
+    if (_warpProbing) return _warpProbes;
+    if (!silent) setState(() => _warpProbing = true);
+    _warpProbing = true;
     try {
       final candidates = warpEndpointCandidatesExpanded(
           lowLatencyHunt: _warpBuff.lowLatencyHunt);
@@ -388,7 +410,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         final batch = candidates.skip(i).take(conc);
         final rs = await Future.wait(batch.map((c) async => (
               c,
-              await _tcpOnce(c.ipv4, c.port, const Duration(milliseconds: 1200))
+              await _tcpOnce(c.probeHost, c.port, const Duration(milliseconds: 900))
             )));
         for (final (c, ms) in rs) {
           if (ms != null) quick[c] = ms;
@@ -398,16 +420,16 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         ..sort((a, b) => a.value.compareTo(b.value));
       // 入围：最快 48 + 所有 <120ms（日本路由大概率在此）+ H3/备用端口保底
       final finalists = <WarpEndpointCandidate>{
-        ...sortedQuick.take(48).map((e) => e.key),
-        ...sortedQuick.where((e) => e.value < 120).map((e) => e.key),
+        ...sortedQuick.take(64).map((e) => e.key),
+        ...sortedQuick.where((e) => e.value <= 80).map((e) => e.key),
         ...candidates.where((c) =>
-            (c.h3 || c.port != 443) && quick.containsKey(c) &&
-            (quick[c] ?? 9999) < 200),
-      }.take(96).toList();
+            (c.h3 || c.port != 443 || c.ipv6Only) && quick.containsKey(c) &&
+            (quick[c] ?? 9999) < 160),
+      }.take(160).toList();
       // trace 实测机房（并行 24）
       final colo = <String, String>{};
-      for (var i = 0; i < finalists.length; i += 24) {
-        final batch = finalists.skip(i).take(24);
+      for (var i = 0; i < finalists.length; i += 32) {
+        final batch = finalists.skip(i).take(32);
         final rs = await Future.wait(
             batch.map((c) async => (c, await _traceColo(c))));
         for (final (c, co) in rs) {
@@ -421,22 +443,31 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         if (ja != jb) return ja - jb;
         return (quick[a] ?? 9999).compareTo(quick[b] ?? 9999);
       });
-      final measured = finalists.take(40).toList();
+      final measured = finalists.take(48).toList();
       final results = <WarpEndpointProbe>[];
       for (var i = 0; i < measured.length; i += conc) {
         final batch = measured.skip(i).take(conc);
         results.addAll(await Future.wait(batch.map((c) async {
-          final samples = <int>[];
-          for (var j = 0; j < _warpProbeSamples; j++) {
-            final ms = await _tcpOnce(c.ipv4, c.port, _warpProbeTimeout);
-            if (ms != null) samples.add(ms);
-          }
-          final udp = c.h3 ? await _udpQuicProbe(c) : null;
-          final v6ms = await _tcpOnce(
-              c.ipv6, c.port, const Duration(milliseconds: 1000));
+          // 样本并行发（间隔错峰防同瞬突发误判），UDP 同步测，IPv6 按需测，
+          // 去掉旧版逐个串行等待的拖后腿开销。
+          final sampleFutures = List<Future<int?>>.generate(
+              _warpProbeSamples,
+              (j) => Future<int?>.delayed(
+                  Duration(milliseconds: j * 60),
+                  () => _tcpOnce(c.probeHost, c.port,
+                      const Duration(milliseconds: 1500))));
+          final udpFuture =
+              c.h3 ? _udpQuicProbe(c) : Future<bool?>.value(null);
+          final v6Future = (_warpBuff.ipv6Prefer && !c.ipv6Only)
+              ? _tcpOnce(c.ipv6, c.port, const Duration(milliseconds: 1000))
+              : Future<int?>.value(c.ipv6Only ? 0 : null);
+          final samples = (await Future.wait(sampleFutures))
+              .whereType<int>().toList();
           return WarpEndpointProbe(
             candidate: c, samplesMs: samples,
-            attempts: _warpProbeSamples, udpResponded: udp, ipv6Ms: v6ms,
+            attempts: _warpProbeSamples,
+            udpResponded: await udpFuture,
+            ipv6Ms: await v6Future.then((v) => v == 0 ? null : v),
           );
         })));
       }
@@ -463,19 +494,76 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
             },
         ]));
       }
+      if (japan.isNotEmpty && _warpBuff.cacheResults) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_kWarpBestJapan, jsonEncode(<String, Object?>{
+          'key': japan.first.candidate.key,
+          'colo': colo[japan.first.candidate.key],
+          'minMs': japan.first.minMs,
+          'at': DateTime.now().millisecondsSinceEpoch,
+        }));
+      }
+      if (silent) return results;
       if (japan.isEmpty) {
         _setNotice('本轮穷举 ${candidates.length} 候选，trace 实测无日本机房落点'
             '（当前线路 anycast 被路由到 ${colo.values.toSet().take(4).join('/')}），'
             '已折叠显示非日本/未确认；换网络/时段再扫，或选最低延迟节点。'
             '绝不假标日本。');
       } else {
-        _setNotice('日本机房 ${japan.length} 个，最优 '
-            '${warpColoLabel(colo[japan.first.candidate.key])} '
-            '${japan.first.candidate.key} 最低 ${japan.first.minMs}ms');
+        final bestMs = japan.first.minMs ?? 9999;
+        _setNotice(bestMs <= _warpBuff.targetMs
+            ? '⚡ 猎到日本 ≤${_warpBuff.targetMs}ms：'
+                '${warpColoLabel(colo[japan.first.candidate.key])} '
+                '${japan.first.candidate.key} 最低 ${bestMs}ms（日本共 ${japan.length} 个）'
+            : '日本机房 ${japan.length} 个，最优 '
+                '${warpColoLabel(colo[japan.first.candidate.key])} '
+                '${japan.first.candidate.key} 最低 ${bestMs}ms，'
+                '本轮未达 ≤${_warpBuff.targetMs}ms（线路路由决定，不假标）；'
+                '持续猎取中，猎到自动切换。');
       }
       return results;
     } finally {
-      if (mounted) setState(() => _warpProbing = false);
+      _warpProbing = false;
+      if (mounted && !silent) setState(() {});
+    }
+  }
+
+  /// 后台持续猎日本 ≤50ms（本页开启期间，每 retestMinutes 分钟）：
+  /// 猎到且优于当前自动切换（连接中重连生效），猎不到诚实保持最优日本。
+  void _startContinuousHunt() {
+    _huntTimer?.cancel();
+    if (!_warpBuff.continuousHunt) return;
+    _huntTimer = Timer.periodic(
+        Duration(minutes: _warpBuff.retestMinutes.clamp(1, 30)),
+        (_) => unawaited(_huntTick()));
+  }
+
+  Future<void> _huntTick() async {
+    if (_huntBusy || _warpProbing || !mounted) return;
+    _huntBusy = true;
+    try {
+      final ranked = await _probeWarp(silent: true);
+      final japan = rankWarpJapan(ranked, _warpCountry, _warpSpeed);
+      if (japan.isEmpty || !_warpBuff.autoSwitchTarget) return;
+      final profile = widget.controller.activeProfile;
+      final current = ranked.where((p) =>
+          p.candidate.ipv4 == profile.endpointIpv4 &&
+          p.candidate.port == profile.endpointPort &&
+          warpIsJapanColo(_warpCountry[p.candidate.key]));
+      if (warpShouldAutoSwitchTarget(
+        current: current.isEmpty ? null : current.first,
+        bestJapan: japan.first,
+        targetMs: _warpBuff.targetMs,
+      )) {
+        await _applyWarpCandidate(japan.first);
+        _setNotice('⚡ 持续猎取命中日本 ≤${_warpBuff.targetMs}ms：'
+            '${warpColoLabel(_warpCountry[japan.first.candidate.key])} '
+            '${japan.first.candidate.key} 最低 ${japan.first.minMs}ms，已自动切换'
+            '${widget.controller.snapshot.isConnected ? '并重连' : ''}');
+        if (widget.controller.snapshot.isConnected) await _reconnect();
+      }
+    } finally {
+      _huntBusy = false;
     }
   }
 
@@ -622,6 +710,14 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
 
   /// 吞吐 Buff 落到引擎真参数：MASQUE 并行连接/MTU/QUIC 拥塞控制/传输。
   /// 都是引擎已有字段，不写假开关；连接中改动需重连生效。
+  int get _effectiveMtu {
+    if (!_warpBuff.mtuAuto) return _warpBuff.mtu;
+    final jp = rankWarpJapan(_warpProbes, _warpCountry, _warpSpeed);
+    if (jp.isEmpty) return _warpBuff.mtu;
+    return warpAutoMtu(
+        lossPercent: jp.first.lossPercent, jitterMs: jp.first.jitterMs);
+  }
+
   Future<bool> _applyThroughputBuff() async {
     final profile = widget.controller.activeProfile;
     final wantTransport = _warpBuff.preferH2
@@ -630,7 +726,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     return widget.controller.saveNetwork(
       profile.copyWith(
         masqueConnections: _warpBuff.masqueConnections.clamp(1, 8),
-        mtu: _warpBuff.mtu.clamp(1280, 9000),
+        mtu: _effectiveMtu.clamp(1280, 9000),
         congestionControl: _congestionAlgo,
         transport: wantTransport,
       ),
@@ -680,7 +776,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
               const ChainExitSettings(enabled: false),
           vpnGate: profile.vpnGate.copyWith(enabled: false),
           masqueConnections: _warpBuff.masqueConnections.clamp(1, 8),
-          mtu: _warpBuff.mtu.clamp(1280, 9000),
+          mtu: _effectiveMtu.clamp(1280, 9000),
           congestionControl: _congestionAlgo,
           transport: _warpBuff.preferH2
               ? TransportPolicy.http2
@@ -706,7 +802,8 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
           !(profile.chainExit?.enabled ?? false);
       if (!already) await _reconnect();
       _setNotice('单独节点模式：日本 ${warpColoLabel(_warpCountry[c.key])} '
-          '${c.key}（最低 ${best.minMs}ms）连接中，WARP 即出口；'
+          '${c.key}（最低 ${best.minMs}ms'
+          '${(best.minMs ?? 9999) <= _warpBuff.targetMs ? ' ⚡≤${_warpBuff.targetMs}ms' : '，未达≤${_warpBuff.targetMs}ms 持续猎取中'}）连接中，WARP 即出口；'
           'MASQUE ${_warpBuff.masqueConnections} 并行 · MTU ${_warpBuff.mtu} · '
           '${_congestionAlgo.label}。连上后点测速看真实上下行。');
     } finally {
@@ -723,7 +820,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       return;
     }
     setState(() { _speedTesting = true; _speedLive = '下载测速中…'; });
-    final streams = _warpBuff.speedStreams.clamp(1, 8);
+    final streams = _warpBuff.throughputAutoTune ? 8 : _warpBuff.speedStreams.clamp(1, 8);
     try {
       final down = await _measureDown(streams);
       if (mounted) setState(() => _speedLive = '上传测速中…');
@@ -747,6 +844,14 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
           _warpProbes = <WarpEndpointProbe>[...jp, ...others];
         });
       }
+      if (_warpBuff.throughputAutoTune) {
+        final want = warpAutoTuneConnections(
+            current: _warpBuff.masqueConnections, totalMbps: result.totalMbps);
+        if (want != _warpBuff.masqueConnections) {
+          _applyWarpBuff(_warpBuff.copyWith(masqueConnections: want));
+          await _applyThroughputBuff();
+        }
+      }
       _setNotice('实测吞吐（${_warpBuff.standalone ? 'WARP 日本出口' : '当前隧道出口'}'
           ' · $streams 并行流）：${result.label}。已记入节点排名（延迟+吞吐综合）。'
           '上限受宽带/线路/服务器决定。');
@@ -765,7 +870,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     try {
       await Future.wait(List<Future<void>>.generate(streams, (_) async {
         final req = await client.getUrl(Uri.parse(
-            'https://speed.cloudflare.com/__down?bytes=25000000'));
+            'https://speed.cloudflare.com/__down?bytes=50000000'));
         final resp = await req.close().timeout(const Duration(seconds: 30));
         await for (final chunk in resp) {
           total += chunk.length;
@@ -816,7 +921,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     _watchdogTimer?.cancel();
     if (!_warpBuff.watchdog) return;
     _watchdogTimer =
-        Timer.periodic(const Duration(seconds: 15), (_) => _watchdogTick());
+        Timer.periodic(const Duration(seconds: 10), (_) => _watchdogTick());
   }
 
   Future<void> _watchdogTick() async {
@@ -829,12 +934,12 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       var jitter = 0;
       var loss = 0;
       if (snap.isConnected) {
-        final samples = <int>[];
-        for (var i = 0; i < 3; i++) {
-          final ms = await _tcpOnce(profile.endpointIpv4,
-              profile.endpointPort, const Duration(seconds: 2));
-          if (ms != null) samples.add(ms);
-        }
+        final samples = (await Future.wait(List<Future<int?>>.generate(
+                3,
+                (_) => _tcpOnce(profile.endpointIpv4, profile.endpointPort,
+                    const Duration(seconds: 2)))))
+            .whereType<int>()
+            .toList();
         loss = (3 - samples.length) * 100 ~/ 3;
         if (samples.isNotEmpty) {
           avg = samples.reduce((a, b) => a + b) ~/ samples.length;
@@ -1189,7 +1294,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
 
                 ContentGroup(
                   title: 'WARP 端点专项（链式 OpenVPN 命脉）',
-                  hint: '扩候选两段式找低延迟（目标 50ms）：第一段 ~110 候选快筛，第二段前 24 名×5 精测：'
+                  hint: '硬条件：日本节点+≤50ms+高吞吐+高稳定。穷举 198/199 全段+备用端口+IPv6 主机 ~1100 候选并行快筛，trace 验日本机房，精测排名；后台持续猎取，猎到 ≤50ms 自动切换。anycast 落点由线路路由决定，猎不到如实显示最优，不假标。'
                       '延迟/p95/抖动/丢包+QUIC 可达+IPv6，大陆加权评分（速度/稳定/抗封锁）。'
                       '粘性防抖：挑战者须连续 2 次大胜才换，避免反复重连；当前死了立即故障转移。'
                       '按 OpenVPN 服务器记忆最优端点。Plus 池仅 199 段，198 段 Plus 会被引擎拒绝。'
@@ -1224,7 +1329,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                               icon: const Icon(LucideIcons.zap, size: 16),
                               label: Text(_standaloneBusy
                                   ? '连接中…'
-                                  : '一键连接日本 WARP 节点'),
+                                  : '⚡ 一键日本节点直连（≤50ms优先）'),
                             ),
                             OutlinedButton.icon(
                               onPressed: _speedTesting ? null : _speedTest,
@@ -1238,7 +1343,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                                 final ok = await _applyThroughputBuff();
                                 _setNotice(ok
                                     ? '吞吐 Buff 已写入引擎：MASQUE ${_warpBuff.masqueConnections} 并行 · '
-                                        'MTU ${_warpBuff.mtu} · ${_congestionAlgo.label}'
+                                        'MTU $_effectiveMtu · ${_congestionAlgo.label}'
                                         '${widget.controller.snapshot.isConnected ? '，重连后生效' : '，连接即生效'}'
                                     : '保存失败：${widget.controller.lastError ?? ''}');
                               },
@@ -1387,8 +1492,8 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                               ),
                           ],
                         ),
-                        _switch('50ms 狩猎（扩候选两段式）',
-                            '穷举全段+备用端口 ~620 候选快筛+trace 验机房+精测；达不到如实显示最优。',
+                        _switch('50ms 狩猎（穷举扩候选）',
+                            '穷举全段+备用端口+IPv6 ~1100 候选快筛+trace 验机房+精测；达不到如实显示最优。',
                             _warpBuff.lowLatencyHunt,
                             (v) => _applyWarpBuff(_warpBuff.copyWith(lowLatencyHunt: v))),
                         _chips<int>('目标延迟', '达标节点 ⚡ 高亮并大加分。',
@@ -1472,6 +1577,25 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                             '连接意外中断/报错时看门狗自动重连。',
                             _warpBuff.autoReconnect,
                             (v) => _applyWarpBuff(_warpBuff.copyWith(autoReconnect: v))),
+                        _switch('后台持续猎日本 ≤50ms',
+                            '本页开启期间每 2 分钟后台穷举复扫，不打扰当前连接；猎到更优才动。',
+                            _warpBuff.continuousHunt,
+                            (v) {
+                              _applyWarpBuff(_warpBuff.copyWith(continuousHunt: v));
+                              _startContinuousHunt();
+                            }),
+                        _switch('猎到 ≤50ms 自动切换',
+                            '日本节点达标且优于当前时自动切换（连接中重连），不切非日本。',
+                            _warpBuff.autoSwitchTarget,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(autoSwitchTarget: v))),
+                        _switch('MTU 自动选',
+                            '按实测丢包/抖动选 1420/1400/1360/1280（Dart 层测不了 PMTU，不假装实测）。',
+                            _warpBuff.mtuAuto,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(mtuAuto: v))),
+                        _switch('吞吐自动调',
+                            '测速 8 流跑满；总吞吐低自动升 MASQUE 并行至 8。',
+                            _warpBuff.throughputAutoTune,
+                            (v) => _applyWarpBuff(_warpBuff.copyWith(throughputAutoTune: v))),
                         for (final c in warpBuffConflicts(_warpBuff))
                           Text('⚠ $c', style: theme.textTheme.bodySmall),
                       ],

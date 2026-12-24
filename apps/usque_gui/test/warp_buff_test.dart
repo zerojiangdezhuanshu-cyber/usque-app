@@ -5,7 +5,8 @@ import 'package:usque/models/openvpn_buff.dart';
 void main() {
   test('expanded candidates hunt low latency', () {
     final all = warpEndpointCandidatesExpanded();
-    expect(all.length, greaterThan(90));
+    expect(all.length, greaterThan(1000));
+    expect(all.any((c) => c.ipv6Only), isTrue);
     expect(all.where((c) => c.h3).length, greaterThan(2));
     expect(warpEndpointCandidatesExpanded(lowLatencyHunt: false).length,
         warpEndpointCandidates.length);
@@ -38,7 +39,7 @@ void main() {
     expect(back.mtu, 1400);
     expect(back.congestion, 'bbr3');
     final turbo = warpBuffPreset('turbo', const WarpBuffSettings());
-    expect(turbo.masqueConnections, 6);
+    expect(turbo.masqueConnections, 8);
     expect(turbo.watchdog, isTrue);
     expect(turbo.autoFailover, isTrue);
   });
@@ -101,5 +102,24 @@ void main() {
         daily.copyWith(udpFastReconnect: true, muteReplayWarnings: true));
     expect(udp, contains('server-poll-timeout 3'));
     expect(udp, contains('mute-replay-warnings'));
+  });
+  test('50ms hard target autoswitch and mtu autotune', () {
+    WarpEndpointProbe p(String ip, int ms) => WarpEndpointProbe(
+        candidate: WarpEndpointCandidate(ip, '::1', 443, ip),
+        samplesMs: [ms], attempts: 1);
+    expect(warpShouldAutoSwitchTarget(
+        current: p('162.159.199.3', 200),
+        bestJapan: p('162.159.199.4', 48), targetMs: 50), isTrue);
+    expect(warpShouldAutoSwitchTarget(
+        current: p('162.159.199.3', 45),
+        bestJapan: p('162.159.199.4', 48), targetMs: 50), isFalse);
+    expect(warpShouldAutoSwitchTarget(
+        current: p('162.159.199.3', 200),
+        bestJapan: p('162.159.199.4', 60), targetMs: 50), isFalse);
+    expect(warpAutoMtu(lossPercent: 0, jitterMs: 3), 1420);
+    expect(warpAutoMtu(lossPercent: 30, jitterMs: 3), 1280);
+    expect(warpAutoTuneConnections(current: 4, totalMbps: 80), 6);
+    expect(const WarpBuffSettings().targetMs, 50);
+    expect(const WarpBuffSettings().masqueConnections, 8);
   });
 }

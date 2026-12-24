@@ -11,7 +11,7 @@
 /// 故障转移名单、按 OpenVPN remote 记忆最优端点、历史记录。
 class WarpEndpointCandidate {
   const WarpEndpointCandidate(this.ipv4, this.ipv6, this.port, this.label,
-      {this.h3 = false});
+      {this.h3 = false, this.ipv6Only = false});
   final String ipv4;
   final String ipv6;
   final int port;
@@ -19,7 +19,11 @@ class WarpEndpointCandidate {
 
   /// .1/.2 支持 HTTP/3；其余仅 HTTP/2。
   final bool h3;
-  String get key => '$ipv4:$port';
+  /// IPv6 H2 候选：引擎允许 2606:4700:103/104::/64 任意主机（::1 除外），
+  /// 探测/落点走 IPv6，保存时 ipv4 填同段 .2 作双栈回退。
+  final bool ipv6Only;
+  String get probeHost => ipv6Only ? ipv6 : ipv4;
+  String get key => ipv6Only ? '[$ipv6]:$port' : '$ipv4:$port';
 }
 
 /// 候选池：443 主端口铺开 H2 网段采样 + H3 的 .1/.2 + 8443/4443 备用端口
@@ -169,7 +173,9 @@ String warpTransportAdvice(List<WarpEndpointProbe> ranked,
     {bool china = false}) {
   final quicOk = ranked.any((p) => p.udpResponded == true && p.avgMs != null);
   if (!quicOk) return 'http2';
-  return china ? 'http2' : 'automatic';
+  // H3/H2 自动竞速选更快者（引擎竞速），大陆也不强制 H2 拖速度；
+  // 只有用户明确偏好 H2 时才由 Buff 层强制。
+  return 'automatic';
 }
 
 /// 按 OpenVPN remote 记忆：key=host:port/proto，value=端点 key。
@@ -217,22 +223,36 @@ List<WarpEndpointCandidate> warpEndpointCandidatesExpanded(
     {bool lowLatencyHunt = true}) {
   if (!lowLatencyHunt) return warpEndpointCandidates;
   final out = <WarpEndpointCandidate>[];
-  // 穷举 198/199 全段 .1-.254:443（.1 仅 H3，引擎 H2 拒绝 .1，保留测 H3）
+  // 引擎事实（endpoints.rs）：仅 162.159.198/199.x + 2606:4700:103/104，
+  // Free=198+199，Plus=199；H3 仅 .1/.2，H2 全段（含 .0/.255）。
+  // 无其他 MASQUE 段，192/193 是 WireGuard 本引擎不支持，不猜。
   for (final (seg, v6seg) in <(int, int)>[(199, 104), (198, 103)]) {
-    for (var host = 1; host <= 254; host++) {
+    for (var host = 0; host <= 255; host++) {
       out.add(WarpEndpointCandidate('162.159.$seg.$host',
-          '2606:4700:$v6seg::$host', 443, '$seg.$host', h3: host <= 2));
+          '2606:4700:$v6seg::$host', 443, '$seg.$host', h3: host >= 1 && host <= 2));
     }
   }
-  // 备用端口（引擎端口取配置值，任意端口可写）：不同端口 anycast 路由可能
-  // 落不同机房，是找日本低延迟的关键变量。子集铺开避免爆炸。
-  for (final port in <int>[8443, 4443, 2053, 2083, 2087, 2096]) {
+  // 备用端口：不同端口 anycast 可能落不同机房，是找日本 ≤50ms 的关键变量。
+  for (final port in <int>[8443, 2053, 2083, 2087, 2096, 4443]) {
     for (final (seg, v6seg) in <(int, int)>[(199, 104), (198, 103)]) {
-      for (final host in <int>[2, 3, 5, 10, 20, 50, 100, 150, 200]) {
+      for (var host = 2; host <= 254; host += 8) {
         out.add(WarpEndpointCandidate('162.159.$seg.$host',
             '2606:4700:$v6seg::$host', port, '$seg.$host · $port',
             h3: host <= 2));
       }
+    }
+  }
+  // IPv6 H2 海量主机空间抽样（确定性伪随机，缓存 key 可复现）：
+  // 不同主机地址可能触发不同 anycast 路由，扩大日本落点命中面。
+  for (final (seg, v6seg) in <(int, int)>[(199, 104), (198, 103)]) {
+    var seed = v6seg * 2654435761 & 0xffffffff;
+    for (var i = 0; i < 96; i++) {
+      seed = (seed * 1664525 + 1013904223) & 0xffffffff;
+      final a = (seed >> 16) & 0xffff;
+      final b = seed & 0xffff;
+      final v6 = '2606:4700:$v6seg::$a:$b';
+      out.add(WarpEndpointCandidate('162.159.$seg.2', v6, 443,
+          'IPv6 $v6seg::$a:$b', ipv6Only: true));
     }
   }
   return out;
@@ -262,7 +282,7 @@ class WarpBuffSettings {
   const WarpBuffSettings({
     this.preset = 'daily',
     this.lowLatencyHunt = true, // 扩候选两段式找 ~50ms
-    this.targetMs = 80, // 目标延迟，达标高亮
+    this.targetMs = 50, // 目标延迟，达标高亮
     this.preferH3 = false, // 偏好 H3/QUIC（与偏好 H2 互斥）
     this.preferH2 = false, // 偏好 H2/TCP（大陆抗封锁）
     this.prefer443 = true, // 443 端口优先
@@ -273,16 +293,20 @@ class WarpBuffSettings {
     this.sticky = true, // 粘性防抖不乱跳
     this.failover = true, // 当前死了自动故障转移
     this.cacheResults = true, // 缓存探测结果，打开秒显
-    this.retestMinutes = 5, // 自动复测间隔
-    this.parallel = 64, // 并行探测并发
+    this.retestMinutes = 2, // 自动复测间隔
+    this.parallel = 96, // 并行探测并发
     this.useMode = 'front', // front=前置链式 / standalone=单独节点直连出口
-    this.masqueConnections = 4, // MASQUE 并行连接数（引擎上限 8，吞吐关键）
+    this.masqueConnections = 8, // MASQUE 并行连接数（引擎上限 8，吞吐关键）
     this.mtu = 1400, // 隧道 MTU（越大开销越小，过大可能分片）
     this.congestion = 'bbr3', // QUIC 拥塞控制 cubic/reno/bbr/bbr3
-    this.speedStreams = 4, // 测速并行流数
+    this.speedStreams = 8, // 测速并行流数
     this.watchdog = true, // 看门狗：健康检查+自动重连/故障转移
     this.autoFailover = true, // 当前日本节点劣化自动切下一个日本节点
     this.autoReconnect = true, // 意外断开自动重连
+    this.continuousHunt = true, // 后台持续猎日本 ≤50ms（本页开启期间）
+    this.autoSwitchTarget = true, // 猎到 ≤50ms 日本自动切换
+    this.mtuAuto = true, // 按实测丢包/抖动自动选 MTU
+    this.throughputAutoTune = true, // 测速后自动调并行/流数
   });
   final String preset;
   final bool lowLatencyHunt;
@@ -307,6 +331,10 @@ class WarpBuffSettings {
   final bool watchdog;
   final bool autoFailover;
   final bool autoReconnect;
+  final bool continuousHunt;
+  final bool autoSwitchTarget;
+  final bool mtuAuto;
+  final bool throughputAutoTune;
 
   bool get standalone => useMode == 'standalone';
 
@@ -317,7 +345,8 @@ class WarpBuffSettings {
     bool? cacheResults, int? retestMinutes, int? parallel,
     String? useMode, int? masqueConnections, int? mtu, String? congestion,
     int? speedStreams, bool? watchdog, bool? autoFailover,
-    bool? autoReconnect,
+    bool? autoReconnect, bool? continuousHunt, bool? autoSwitchTarget,
+    bool? mtuAuto, bool? throughputAutoTune,
   }) => WarpBuffSettings(
         preset: preset ?? this.preset,
         lowLatencyHunt: lowLatencyHunt ?? this.lowLatencyHunt,
@@ -342,6 +371,10 @@ class WarpBuffSettings {
         watchdog: watchdog ?? this.watchdog,
         autoFailover: autoFailover ?? this.autoFailover,
         autoReconnect: autoReconnect ?? this.autoReconnect,
+        continuousHunt: continuousHunt ?? this.continuousHunt,
+        autoSwitchTarget: autoSwitchTarget ?? this.autoSwitchTarget,
+        mtuAuto: mtuAuto ?? this.mtuAuto,
+        throughputAutoTune: throughputAutoTune ?? this.throughputAutoTune,
       );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -355,7 +388,9 @@ class WarpBuffSettings {
         'masqueConnections': masqueConnections, 'mtu': mtu,
         'congestion': congestion, 'speedStreams': speedStreams,
         'watchdog': watchdog, 'autoFailover': autoFailover,
-        'autoReconnect': autoReconnect,
+        'autoReconnect': autoReconnect, 'continuousHunt': continuousHunt,
+        'autoSwitchTarget': autoSwitchTarget, 'mtuAuto': mtuAuto,
+        'throughputAutoTune': throughputAutoTune,
       };
 
   static WarpBuffSettings fromJson(Object? raw) {
@@ -389,6 +424,10 @@ class WarpBuffSettings {
       watchdog: b('watchdog', d.watchdog),
       autoFailover: b('autoFailover', d.autoFailover),
       autoReconnect: b('autoReconnect', d.autoReconnect),
+      continuousHunt: b('continuousHunt', d.continuousHunt),
+      autoSwitchTarget: b('autoSwitchTarget', d.autoSwitchTarget),
+      mtuAuto: b('mtuAuto', d.mtuAuto),
+      throughputAutoTune: b('throughputAutoTune', d.throughputAutoTune),
     );
   }
 }
@@ -397,16 +436,16 @@ WarpBuffSettings warpBuffPreset(String id, WarpBuffSettings cur) =>
     switch (id) {
       'daily' => const WarpBuffSettings(),
       'lowlat' => cur.copyWith(preset: id, lowLatencyHunt: true, targetMs: 50,
-          parallel: 48, jitterGuard: true, lossGuard: true, sticky: true),
+          parallel: 96, continuousHunt: true, autoSwitchTarget: true, jitterGuard: true, lossGuard: true, sticky: true),
       'antiblock' => cur.copyWith(preset: id, preferH2: true, preferH3: false,
           prefer443: true, lowLatencyHunt: true),
       'speed' => cur.copyWith(preset: id, preferH3: true, preferH2: false,
-          lowLatencyHunt: true, parallel: 48),
-      // 吞吐极速：日本低延迟 + MASQUE 6 并行 + MTU1400 + BBRv3 + H3 优先。
+          lowLatencyHunt: true, parallel: 96),
+      // 吞吐极速：日本低延迟 + MASQUE 8 并行 + MTU1400 + BBRv3 + H3 优先。
       // 上下行上限仍受宽带/服务器/线路决定，不承诺数值，测速实测为准。
       'turbo' => cur.copyWith(preset: id, preferH3: true, preferH2: false,
           lowLatencyHunt: true, targetMs: 50, parallel: 64,
-          masqueConnections: 6, mtu: 1400, congestion: 'bbr3',
+          masqueConnections: 8, mtu: 1400, congestion: 'bbr3',
           speedStreams: 8, jitterGuard: true, lossGuard: true,
           sticky: true, watchdog: true, autoFailover: true,
           autoReconnect: true),
@@ -424,7 +463,7 @@ const List<(String, String, String)> warpBuffPresets =
   ('lowlat', '50ms 狩猎', '两段式大范围探测，目标 50ms，达不到如实显示最优'),
   ('antiblock', '抗封锁', '偏好 H2/443，QUIC 被封也能连'),
   ('speed', '速度优先', '偏好 H3/QUIC，低延迟优先'),
-  ('turbo', '吞吐极速', '日本低延迟+MASQUE 6并行+MTU1400+BBRv3，上下行拉满（实测为准）'),
+  ('turbo', '吞吐极速', '日本低延迟+MASQUE 8并行+MTU1400+BBRv3，上下行拉满（实测为准）'),
   ('stable', '高稳定', '看门狗+故障转移+粘性+抖动/丢包守护，断了自动切日本备用'),
   ('custom', '自定义', '手动改任一项自动变自定义'),
 ];
@@ -615,3 +654,37 @@ bool warpCurrentDegraded(int? avgMs, int jitterMs, int lossPercent,
     lossPercent >= 40 ||
     jitterMs > 80 ||
     avgMs > settings.targetMs * 3;
+
+/// ≤50ms 硬目标判定与自动切换（纯函数）：猎到日本 ≤target 且当前不是
+/// 同等达标节点（或新节点快 ≥15ms）才切，避免无谓重连。
+bool warpShouldAutoSwitchTarget({
+  required WarpEndpointProbe? current,
+  required WarpEndpointProbe bestJapan,
+  required int targetMs,
+}) {
+  final bestMs = bestJapan.minMs;
+  if (bestMs == null || bestMs > targetMs) return false;
+  if (current == null || current.minMs == null) return true;
+  if (current.candidate.key == bestJapan.candidate.key) return false;
+  return current.minMs! > targetMs || current.minMs! - bestMs >= 15;
+}
+
+/// MTU 自动选（诚实版：Dart 层无法发 DF 探包测 PMTU，不假装实测）：
+/// 按当前节点实测丢包/抖动选——干净线路 1420 降开销，一般 1400，
+/// 抖动/丢包明显降 1360 保稳定，严重 1280 保命。
+int warpAutoMtu({required int lossPercent, required int jitterMs}) {
+  if (lossPercent >= 20 || jitterMs > 80) return 1280;
+  if (lossPercent > 0 || jitterMs > 25) return 1360;
+  if (jitterMs <= 8) return 1420;
+  return 1400;
+}
+
+/// 吞吐自动调：实测总吞吐低且并行未满→升并行；已满则保持。
+/// 返回建议的 MASQUE 并行数（1-8）。
+int warpAutoTuneConnections({
+  required int current,
+  required double totalMbps,
+}) {
+  if (totalMbps < 150 && current < 8) return (current + 2).clamp(1, 8);
+  return current.clamp(1, 8);
+}
