@@ -57,7 +57,7 @@ const kProtonNl = <String, String>{
       'Instellen van Proton mislukt. Probeer het opnieuw wanneer je klaar bent.',
   'result_unconfirmed':
       'Het resultaat van het instellen van Proton is niet bevestigd. Vernieuw de status om door te gaan of annuleer het lopende instellen voordat je opnieuw begint.',
-  'unavailable': 'Proton VPN is niet beschikbaar in deze versie van Usque.',
+  'unavailable': 'Proton VPN is niet beschikbaar in deze versie van ZERO.',
   'bad_credentials':
       'Controleer je Proton-gebruikersnaam, wachtwoord of authenticatiecode.',
   'rate_limited':

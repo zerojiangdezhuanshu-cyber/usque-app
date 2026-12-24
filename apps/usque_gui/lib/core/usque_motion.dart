@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 /// Motion tokens for the whole client.
 ///
-/// Usque is a status instrument: motion exists to make a state change legible,
+/// ZERO is a status instrument: motion exists to make a state change legible,
 /// never to decorate. Four durations cover every animation in the app and the
 /// ambient loop is the only one that repeats.
 class UsqueMotion {

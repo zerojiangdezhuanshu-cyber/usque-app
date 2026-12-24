@@ -2,10 +2,10 @@ const kMacDesktopIt = <String, String>{
   "macos_keychain_locked":
       "Connettiti per sbloccare questo account nel portachiavi.",
   "macos_keychain_permission":
-      "L’accesso all’account è in attesa di autorizzazione. Fai clic su «Connetti» per riprovare e consenti a Usque di leggere l’account dal portachiavi di login.",
+      "L’accesso all’account è in attesa di autorizzazione. Fai clic su «Connetti» per riprovare e consenti a ZERO di leggere l’account dal portachiavi di login.",
   "macos_keychain_unlock_title": "Consenti l’accesso al portachiavi",
   "macos_keychain_unlock_body":
-      "macOS chiede la tua approvazione prima che Usque possa aprire gli account salvati. Inserisci la password di login e scegli «Consenti sempre». Una sola approvazione apre tutti gli account fino al prossimo aggiornamento di Usque.",
+      "macOS chiede la tua approvazione prima che ZERO possa aprire gli account salvati. Inserisci la password di login e scegli «Consenti sempre». Una sola approvazione apre tutti gli account fino al prossimo aggiornamento di ZERO.",
   "macos_keychain_unlock": "Consenti l’accesso",
   "macos_service_title": "Servizio in background di macOS",
   "macos_service_admin_hint":
@@ -14,15 +14,15 @@ const kMacDesktopIt = <String, String>{
   "macos_service_incompatible": "Servizio non disponibile o incompatibile",
   "macos_service_installed": "Installato",
   "macos_service_install_hint":
-      "TUN e il proxy di sistema utilizzano questo servizio. Autorizza l’installazione come amministratore. Al termine Usque si riaprirà automaticamente.",
+      "TUN e il proxy di sistema utilizzano questo servizio. Autorizza l’installazione come amministratore. Al termine ZERO si riaprirà automaticamente.",
   "macos_service_refresh": "Aggiorna lo stato del servizio",
   "macos_service_more": "Altre azioni del servizio",
   "macos_service_status_failed":
       "Impossibile leggere lo stato del servizio. Aggiorna per riprovare.",
   "macos_service_relaunch_failed":
-      "Servizio installato. Verifica il ripristino della rete, quindi esci da Usque e riaprilo.",
+      "Servizio installato. Verifica il ripristino della rete, quindi esci da ZERO e riaprilo.",
   "macos_service_helper_missing":
-      "Reinstalla Usque da un pacchetto che includa il programma di installazione del servizio.",
+      "Reinstalla ZERO da un pacchetto che includa il programma di installazione del servizio.",
   "macos_service_version": "Versione",
   "macos_service_protected": "La protezione della rete è ancora attiva.",
   "macos_service_recovery": "Il ripristino della rete non è completo.",
@@ -34,7 +34,7 @@ const kMacDesktopIt = <String, String>{
   "macos_service_failed":
       "L’operazione non è stata completata. Puoi riprovare.",
   "macos_service_restart":
-      "Riapri Usque per applicare la modifica al servizio.",
+      "Riapri ZERO per applicare la modifica al servizio.",
   "macos_service_disconnect":
       "Disconnettiti prima di intervenire sul servizio.",
   "macos_service_repair": "Ripara / aggiorna",
@@ -42,9 +42,9 @@ const kMacDesktopIt = <String, String>{
   "macos_service_restore": "Ripristina rete",
   "macos_service_uninstall": "Disinstalla il servizio",
   "macos_install_required":
-      "Trascina Usque in Applicazioni, apri quella copia e riprova.",
+      "Trascina ZERO in Applicazioni, apri quella copia e riprova.",
   "macos_login_approval":
-      "Consenti Usque in Impostazioni di Sistema → Generali → Elementi login, quindi riprova.",
+      "Consenti ZERO in Impostazioni di Sistema → Generali → Elementi login, quindi riprova.",
   "macos_login_failed":
       "macOS non ha potuto modificare l’elemento login. Controlla gli elementi login in Impostazioni di Sistema e riprova.",
   "macos_proxy_agent_required":

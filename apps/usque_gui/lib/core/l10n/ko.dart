@@ -14,16 +14,16 @@ const Map<String, String> kKoCatalog = <String, String>{
   'disable_quic': "QUIC 비활성화",
   'disable_quic_managed': '현재 연결에서 자동으로 관리합니다',
   'disable_quic_help':
-      "Usque가 전달하는 UDP 443 포트 트래픽(주로 QUIC)을 차단해 앱이 TCP를 사용하도록 합니다. 직접 연결 트래픽과 Usque 자체 연결에는 영향이 없습니다. 즉시 적용됩니다.",
+      "ZERO가 전달하는 UDP 443 포트 트래픽(주로 QUIC)을 차단해 앱이 TCP를 사용하도록 합니다. 직접 연결 트래픽과 ZERO 자체 연결에는 영향이 없습니다. 즉시 적용됩니다.",
   'disable_quic_unsupported':
-      '지금은 QUIC을 차단할 수 없습니다. Usque를 다시 시작하고, 그래도 안 되면 설정에서 업데이트를 확인하세요.',
+      '지금은 QUIC을 차단할 수 없습니다. ZERO를 다시 시작하고, 그래도 안 되면 설정에서 업데이트를 확인하세요.',
   'technical_details': '기술 세부 정보',
   'diag_skip_disconnected': '먼저 연결한 후 이 검사를 실행하세요.',
   'diag_skip_disabled': '이 기능은 꺼져 있습니다.',
   'diag_skip_unsupported': '이 기기에서는 이 검사를 사용할 수 없습니다.',
   'diag_skip_traffic': '연결을 사용해 트래픽을 발생시킨 후 다시 검사하세요.',
   'diag_skip_deep': '이 검사를 실행하려면 심층 모드를 선택하세요.',
-  'app_loading': "Usque 로딩 중",
+  'app_loading': "ZERO 로딩 중",
   'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'L4 세션을 사용할 수 없음',
   'diag_fail_L4_PROTOCOL_ERROR': 'L4 프로토콜 오류',
@@ -35,12 +35,12 @@ const Map<String, String> kKoCatalog = <String, String>{
   'window_maximize': '최대화',
   'window_restore': '창 크기 복원',
   'window_close': '닫기',
-  'tray_open': 'Usque 열기',
+  'tray_open': 'ZERO 열기',
   'tray_connect_profile': '현재 계정 연결',
   'tray_disconnect_profile': '현재 계정 연결 해제',
   'tray_disconnect_exit': '연결 해제 후 종료',
-  'notice_connection_interrupted': '연결이 끊겼습니다. Usque가 복구를 시도하고 있습니다.',
-  'notice_connection_failed': 'Usque가 연결을 유지하지 못했습니다. 자세한 내용은 Usque를 여세요.',
+  'notice_connection_interrupted': '연결이 끊겼습니다. ZERO가 복구를 시도하고 있습니다.',
+  'notice_connection_failed': 'ZERO가 연결을 유지하지 못했습니다. 자세한 내용은 ZERO를 여세요.',
   'notice_connection_restored': '연결이 복구되었습니다.',
   'notice_kill_switch_blocking':
       '연결이 복구되거나 연결을 해제할 때까지 Kill Switch가 네트워크 트래픽을 차단합니다.',
@@ -82,7 +82,7 @@ const Map<String, String> kKoCatalog = <String, String>{
   'not_available': '사용할 수 없음',
   'location_disconnected': '연결 대기 중',
   'engine_unavailable':
-      '연결 서비스를 시작하지 못했습니다. Usque를 완전히 종료했다가 다시 열어 보세요. 계속 실패하면 진단을 여세요.',
+      '연결 서비스를 시작하지 못했습니다. ZERO를 완전히 종료했다가 다시 열어 보세요. 계속 실패하면 진단을 여세요.',
   'dismiss': '닫기',
   'new_profile': '계정 추가',
   'profile_name': '계정 이름',
@@ -103,7 +103,7 @@ const Map<String, String> kKoCatalog = <String, String>{
   'zero_trust_open_login': '조직 로그인 열기',
   'zero_trust_browser_failed': '시스템 브라우저를 열지 못했습니다.',
   'zero_trust_manual_callback':
-      '로그인 후 Usque로 돌아오세요. 자동으로 반영되지 않으면 로그인 페이지에서 WARP를 여는 링크 전체를 복사해 아래에 붙여넣으세요.',
+      '로그인 후 ZERO로 돌아오세요. 자동으로 반영되지 않으면 로그인 페이지에서 WARP를 여는 링크 전체를 복사해 아래에 붙여넣으세요.',
   'zero_trust_callback_received': '로그인 결과를 받았습니다. 계속해서 계정 설정을 완료하세요.',
   'zero_trust_callback': '로그인 복귀 링크',
   'zero_trust_callback_required': '로그인 페이지의 링크 전체를 붙여넣거나 페이지를 다시 열어 로그인하세요.',
@@ -126,7 +126,7 @@ const Map<String, String> kKoCatalog = <String, String>{
   "zero_trust_endpoint_risk_ack": "위험을 이해했으며 이 엔드포인트를 사용할 권한이 있음을 확인합니다.",
   "zero_trust_endpoint_risk_continue": "위험을 감수하고 편집 계속",
   "zero_trust_endpoint_risk_locked": "주소를 편집하기 전에 위험을 확인하세요.",
-  "zero_trust_endpoint_unsupported": "Zero Trust 엔드포인트를 편집하려면 Usque를 업데이트하세요.",
+  "zero_trust_endpoint_unsupported": "Zero Trust 엔드포인트를 편집하려면 ZERO를 업데이트하세요.",
   "zero_trust_reauth_endpoints":
       "다시 로그인하면 등록된 엔드포인트 주소가 복원되고 사용자 지정 주소가 제거됩니다.",
   'experimental': '실험적',
@@ -191,7 +191,7 @@ const Map<String, String> kKoCatalog = <String, String>{
   'proxy_password_set': '비밀번호가 설정되어 있습니다. 바꾸려면 새 비밀번호를 입력해야 합니다.',
   'proxy_auth_clear': '비밀번호 보호 해제',
   'general': '일반',
-  'start_on_boot': '로그인할 때 Usque 시작',
+  'start_on_boot': '로그인할 때 ZERO 시작',
   'close_to_tray': '창을 닫을 때 시스템 트레이로 최소화',
   'add_quick_settings_tile': '빠른 설정 타일 추가',
   'theme': '테마',
@@ -227,7 +227,7 @@ const Map<String, String> kKoCatalog = <String, String>{
   'update_available': '새 버전이 있습니다:',
   'already_latest': '이 설치는 이미 최신입니다.',
   'open_release': '릴리스 페이지 열기',
-  'update_startup_description': 'Usque 시작 시 업데이트를 확인합니다.',
+  'update_startup_description': 'ZERO 시작 시 업데이트를 확인합니다.',
   'update_checking': '업데이트를 확인하는 중…',
   'update_downloading': '업데이트를 다운로드하는 중…',
   'update_verifying': '업데이트 패키지를 검증하는 중…',
@@ -262,7 +262,7 @@ const Map<String, String> kKoCatalog = <String, String>{
   'endpoint_automatic_help':
       '이 계정에서 사용 가능한 가장 빠른 엔드포인트를 선택합니다. 주소 변경은 사용자 지정 모드에서만 저장됩니다.',
   'endpoint_custom_help': '아래 IPv4 및 IPv6 주소를 사용합니다.',
-  'endpoint_unsupported': '엔드포인트 자동 선택을 사용하려면 Usque를 업데이트하세요.',
+  'endpoint_unsupported': '엔드포인트 자동 선택을 사용하려면 ZERO를 업데이트하세요.',
   'endpoint_ipv4': '엔드포인트 IPv4',
   'endpoint_ipv6': '엔드포인트 IPv6',
   'sni': 'SNI',
@@ -288,9 +288,9 @@ const Map<String, String> kKoCatalog = <String, String>{
   'kill_switch_help': '연결·재연결·오류 시 트래픽 차단.',
   'kill_switch_help_android': '연결·재연결·오류 시 트래픽 차단. VPN 서비스 실행 중에만 작동합니다.',
   'start_on_boot_android':
-      '기기를 다시 시작한 뒤 Usque를 시작합니다. 자동으로 연결하려면 ‘시작 시 현재 계정을 자동으로 연결합니다’도 켜세요.',
+      '기기를 다시 시작한 뒤 ZERO를 시작합니다. 자동으로 연결하려면 ‘시작 시 현재 계정을 자동으로 연결합니다’도 켜세요.',
   'add_quick_settings_tile_help':
-      'Android 13 이상에서 Usque 타일을 추가합니다. 이전 버전에서는 빠른 설정에서 직접 추가하세요.',
+      'Android 13 이상에서 ZERO 타일을 추가합니다. 이전 버전에서는 빠른 설정에서 직접 추가하세요.',
   'always_on_vpn': '‘연결 유지 VPN’ 설정 열기',
   'always_on_vpn_help': '앱이 종료된 뒤의 누출 방지를 위해 ‘연결 유지 VPN’과 ‘VPN 없는 연결 차단’을 켜세요.',
   'per_app_proxy': '앱별 프록시',
@@ -307,7 +307,7 @@ const Map<String, String> kKoCatalog = <String, String>{
   'per_app_bypass_help':
       '선택한 앱은 VPN을 거치지 않고 직접 연결됩니다. 새로 설치한 앱을 포함한 다른 모든 앱은 VPN을 사용합니다.',
   'per_app_bypass_scope':
-      '제외된 앱은 Usque를 거치지 않으므로 Usque의 DNS, 광고 차단, 라우팅 규칙이 적용되지 않습니다.',
+      '제외된 앱은 ZERO를 거치지 않으므로 ZERO의 DNS, 광고 차단, 라우팅 규칙이 적용되지 않습니다.',
   'per_app_bypass_lockdown_help':
       '‘연결 유지 VPN’과 ‘VPN 없는 연결 차단’이 켜져 있으면, 제외한 앱은 직접 연결되지 않고 차단됩니다.',
   'per_app_search': '앱 검색',
@@ -335,7 +335,7 @@ const Map<String, String> kKoCatalog = <String, String>{
   'diagnostics_subtitle': '연결 문제를 확인하고 로그를 내보내거나 기기의 데이터를 관리합니다.',
   'engine_status': '연결 정보',
   'version': '버전',
-  'app_version': 'Usque 0.4.0',
+  'app_version': 'ZERO 0.4.0',
   'logs': '로컬 로그',
   'export_diagnostics': '진단 번들 내보내기',
   'diagnostics_saved': '진단 번들을 저장한 위치',
@@ -345,13 +345,13 @@ const Map<String, String> kKoCatalog = <String, String>{
   'clear_all_data_help':
       '연결을 끊고 이 기기의 모든 계정, WARP 로그인 정보, 설정, 캐시와 진단 기록을 영구 삭제합니다.',
   'clear_all_data_confirm':
-      '되돌릴 수 없습니다. Usque는 연결을 끊고 저장된 모든 계정과 로그인 정보를 삭제한 뒤 초기 설정으로 돌아갑니다.',
-  'clear_all_data_complete': '로컬 Usque 데이터를 모두 지웠습니다.',
+      '되돌릴 수 없습니다. ZERO는 연결을 끊고 저장된 모든 계정과 로그인 정보를 삭제한 뒤 초기 설정으로 돌아갑니다.',
+  'clear_all_data_complete': '로컬 ZERO 데이터를 모두 지웠습니다.',
   'unofficial':
-      'Cloudflare® WARP® 서비스와 호환되는 비공식 클라이언트입니다. Usque는 Cloudflare, Inc.와 제휴하지 않으며 해당 회사의 후원이나 보증을 받지 않습니다.',
+      'Cloudflare® WARP® 서비스와 호환되는 비공식 클라이언트입니다. ZERO는 Cloudflare, Inc.와 제휴하지 않으며 해당 회사의 후원이나 보증을 받지 않습니다.',
   'trademark_attribution':
       'Cloudflare 및 WARP는 미국 및 기타 관할 지역에서 Cloudflare, Inc.의 상표 또는 등록 상표입니다.',
-  'welcome_title': 'Usque에 오신 것을 환영합니다',
+  'welcome_title': 'ZERO에 오신 것을 환영합니다',
   'setup_progress': '설정 단계 {current}/{total}',
   'get_started': '시작하기',
   'permissions_title': '시스템 권한',
@@ -359,7 +359,7 @@ const Map<String, String> kKoCatalog = <String, String>{
       '앱 트래픽을 VPN으로 전달하려면 시스템 권한이 필요합니다. 연결 모드에 따라 DNS, 네트워크 경로, 방화벽 보호 또는 시스템 프록시도 설정합니다.',
   'terms_title': 'Cloudflare 약관',
   'terms_body':
-      'Usque는 독립 클라이언트입니다. 개인용 WARP 또는 실험적 Zero Trust 등록을 사용할 때는 Cloudflare의 약관과 개인정보 처리방침이 계속 적용됩니다.',
+      'ZERO는 독립 클라이언트입니다. 개인용 WARP 또는 실험적 Zero Trust 등록을 사용할 때는 Cloudflare의 약관과 개인정보 처리방침이 계속 적용됩니다.',
   'terms_accept': '이 조건을 이해하고 동의합니다.',
   'identity_title': '개인 WARP 계정 설정',
   'register_new': '무료 WARP 계정 만들기',
@@ -382,7 +382,7 @@ const Map<String, String> kKoCatalog = <String, String>{
   'bypass_targets_hint':
       '한 줄에 CIDR, IP 또는 도메인을 입력하세요. 모든 하위 도메인이 포함됩니다. 자체 암호화 DNS 앱은 IP로만 분류됩니다.',
   'bypass_unsupported':
-      '이 버전의 Usque는 사용자 지정 우회 대상을 지원하지 않습니다. 설정에서 업데이트를 확인하세요.',
+      '이 버전의 ZERO는 사용자 지정 우회 대상을 지원하지 않습니다. 설정에서 업데이트를 확인하세요.',
   'bypass_limit': '주소 규칙과 도메인은 각각 최대 256개입니다.',
   'routing_limit': '주소 규칙과 도메인은 각각 최대 4096개이며, 규칙 텍스트는 합계 384KB까지입니다.',
   'routing_search': '규칙 검색',
@@ -390,7 +390,7 @@ const Map<String, String> kKoCatalog = <String, String>{
   'bypass_line_error': '{line}행: {reason}',
   'bypass_summary': '지역 {countries}개 · 사용자 지정 대상 {targets}개',
   'geo_direct_help':
-      '이 국가나 지역에 해당하는 트래픽은 Usque VPN/TUN과 로컬 HTTP·SOCKS5 프록시를 거치지 않습니다. 현재 네트워크의 DNS 제공업체에 요청한 도메인이 보일 수 있습니다. 암호화 DNS를 쓰는 앱은 IP 주소로만 분류합니다.',
+      '이 국가나 지역에 해당하는 트래픽은 ZERO VPN/TUN과 로컬 HTTP·SOCKS5 프록시를 거치지 않습니다. 현재 네트워크의 DNS 제공업체에 요청한 도메인이 보일 수 있습니다. 암호화 DNS를 쓰는 앱은 IP 주소로만 분류합니다.',
   'geo_update_all': '지리 데이터 업데이트',
   'geo_last_updated': '마지막 성공 업데이트: {current}',
   'geo_never_updated': '아직 업데이트되지 않음',
@@ -505,10 +505,10 @@ const Map<String, String> kKoCatalog = <String, String>{
   'diag_check_tunnel_ipv6_egress': 'IPv6 출구',
   'diag_check_protection_kill_switch': 'Kill Switch 상태',
   'diag_check_protection_dns_path': 'DNS 경로',
-  'diag_check_protection_route_ownership': 'Usque가 관리하는 네트워크 경로',
+  'diag_check_protection_route_ownership': 'ZERO가 관리하는 네트워크 경로',
   'diag_check_protection_recovery_journal': '복구 저널',
-  'diag_fail_ENGINE_UNAVAILABLE': 'Usque 연결 서비스를 사용할 수 없습니다',
-  'diag_fail_AGENT_UNREACHABLE': 'Usque 시스템 네트워크 서비스에 연결할 수 없습니다',
+  'diag_fail_ENGINE_UNAVAILABLE': 'ZERO 연결 서비스를 사용할 수 없습니다',
+  'diag_fail_AGENT_UNREACHABLE': 'ZERO 시스템 네트워크 서비스에 연결할 수 없습니다',
   'diag_fail_VPN_SERVICE_UNAVAILABLE': 'VPN 서비스를 사용할 수 없음',
   'diag_fail_PROXY_PORT_IN_USE': '프록시 포트가 사용 중',
   'diag_fail_PHYSICAL_IPV4_UNAVAILABLE': '물리 IPv4를 사용할 수 없음',
@@ -543,7 +543,7 @@ const Map<String, String> kKoCatalog = <String, String>{
   'diag_fail_SYSTEM_PROXY_STATE_MISMATCH': '시스템 프록시 상태가 일치하지 않음',
   'diag_fail_ROUTE_RESTORE_INCOMPLETE': '경로 복원이 불완전함',
   'diag_fail_DNS_RESTORE_INCOMPLETE': 'DNS 복원이 불완전함',
-  'diag_fail_SYSTEM_PROXY_STALE': 'Usque 시스템 프록시 상태가 정리되지 않음',
+  'diag_fail_SYSTEM_PROXY_STALE': 'ZERO 시스템 프록시 상태가 정리되지 않음',
   'diag_fail_PLATFORM_RECOVERY_PENDING': '시스템 네트워크 설정이 아직 복원되지 않음',
   'diag_fail_PACKET_SEND_FAILED': '패킷 전송 실패',
   'diag_fail_PACKET_SEND_TIMEOUT': '패킷 전송 시간 초과',
@@ -564,14 +564,14 @@ const Map<String, String> kKoCatalog = <String, String>{
       '계정 → WARP 계정 설정에서 다시 로그인하거나 유효한 WARP 로그인 정보를 가져오세요.',
   'diag_fix_review_configuration': '설정 → 고급 네트워크 설정에서 표시된 항목을 수정하고 변경을 적용하세요.',
   'diag_fix_restore_platform_state':
-      'Usque를 완전히 종료했다가 다시 열어 보세요. 계속 실패하면 진단에서 진단 번들을 내보내 지원을 요청하세요.',
+      'ZERO를 완전히 종료했다가 다시 열어 보세요. 계속 실패하면 진단에서 진단 번들을 내보내 지원을 요청하세요.',
   'diag_fix_resolve_dependency': '목록에서 실패한 검사부터 해결한 뒤 다시 진단하세요.',
   'diag_fix_run_deep_diagnostics':
       '진단에서 심층을 선택하고 검사를 시작하세요. 테스트 트래픽을 보낼 수 있으며 연결 중에는 일부 검사를 건너뜁니다.',
   'diag_fix_run_release_leak_gate': '진단 번들을 내보내 지원팀에 보내세요. 민감 정보는 제거됩니다.',
   'diag_fix_inspect_platform_state':
       '진단의 시스템 보호에서 실패한 항목을 확인하세요. 문제가 계속되면 진단 번들을 내보내 지원을 요청하세요.',
-  'diag_fix_generate_tunnel_traffic': 'Usque를 통해 웹페이지를 연 뒤 이 검사를 다시 실행하세요.',
+  'diag_fix_generate_tunnel_traffic': 'ZERO를 통해 웹페이지를 연 뒤 이 검사를 다시 실행하세요.',
   'diag_fix_export_diagnostics': '진단 번들을 내보내 지원팀에 보내세요. 민감 정보는 제거됩니다.',
   'diag_fix_retry': '잠시 후 다시 시도하세요.',
   'diag_fix_none': '필요한 작업이 없습니다.',

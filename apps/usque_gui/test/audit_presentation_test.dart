@@ -9,7 +9,7 @@ import 'package:usque/screens/home_screen.dart';
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/widgets/animated_index_stack.dart';
 import 'package:usque/widgets/common.dart';
-import 'package:usque/widgets/connection_ring.dart';
+import 'package:usque/widgets/zero/zero_emotion.dart';
 import 'package:usque/widgets/country_flag.dart';
 import 'package:usque/widgets/window_titlebar.dart';
 import 'app_test.dart' show FakeEngineClient;
@@ -117,7 +117,7 @@ void main() {
       Widget page(bool reduced, ConnectionPhase phase) => shell(
         MediaQuery(
           data: MediaQueryData(disableAnimations: reduced),
-          child: ConnectionRing(
+          child: ZeroConnectButton(
             phase: phase,
             busy: false,
             actionLabel: 'Connect',
@@ -129,7 +129,7 @@ void main() {
       final animation = tester
           .widgetList<AnimatedBuilder>(
             find.descendant(
-              of: find.byType(ConnectionRing),
+              of: find.byType(ZeroConnectButton),
               matching: find.byType(AnimatedBuilder),
             ),
           )

@@ -190,7 +190,7 @@ class HomeConnectionHero extends StatelessWidget {
       return LayoutBuilder(
         key: const ValueKey('mobile-connection-section'),
         builder: (context, constraints) {
-          final size = (constraints.maxWidth * 0.54).clamp(180.0, 228.0);
+          final size = (constraints.maxWidth * 0.38).clamp(126.0, 160.0); // ~30% smaller; freed space shows config card
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -254,7 +254,7 @@ class HomeConnectionHero extends StatelessWidget {
         builder: (context, constraints) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(child: ring(constraints.maxWidth.clamp(180.0, 260.0))),
+            Center(child: ring(constraints.maxWidth.clamp(126.0, 182.0))),
             const SizedBox(height: UsqueSpace.l),
             session,
           ],

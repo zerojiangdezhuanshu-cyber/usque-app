@@ -164,7 +164,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Usque'), findsOneWidget);
+      expect(find.text('ZERO'), findsOneWidget);
       expect(find.bySemanticsLabel('Close'), findsNothing);
       expect(find.bySemanticsLabel('Minimize'), findsNothing);
       expect(
@@ -175,7 +175,7 @@ void main() {
         tester.getTopLeft(find.byKey(const ValueKey('client'))).dy,
         kWindowTitleBarHeight,
       );
-      expect(tester.getTopLeft(find.text('Usque')).dx, greaterThan(90));
+      expect(tester.getTopLeft(find.text('ZERO')).dx, greaterThan(90));
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),

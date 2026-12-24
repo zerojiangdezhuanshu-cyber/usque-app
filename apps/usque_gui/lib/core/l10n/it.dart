@@ -14,9 +14,9 @@ const Map<String, String> kItCatalog = <String, String>{
   'disable_quic': "Disattiva QUIC",
   'disable_quic_managed': 'Gestito automaticamente da questa connessione',
   'disable_quic_help':
-      "Blocca il traffico UDP sulla porta 443 inoltrato da Usque, perlopiù QUIC, così le app passano a TCP. Il traffico diretto e la connessione di Usque non sono interessati. Ha effetto immediato.",
+      "Blocca il traffico UDP sulla porta 443 inoltrato da ZERO, perlopiù QUIC, così le app passano a TCP. Il traffico diretto e la connessione di ZERO non sono interessati. Ha effetto immediato.",
   'disable_quic_unsupported':
-      'Il blocco di QUIC non è disponibile al momento. Riavvia Usque; se resta indisponibile, cerca aggiornamenti in Impostazioni.',
+      'Il blocco di QUIC non è disponibile al momento. Riavvia ZERO; se resta indisponibile, cerca aggiornamenti in Impostazioni.',
   'technical_details': 'Dettagli tecnici',
   'diag_skip_disconnected': 'Connettiti per eseguire questo controllo.',
   'diag_skip_disabled': 'Questa funzione è disattivata.',
@@ -26,7 +26,7 @@ const Map<String, String> kItCatalog = <String, String>{
       'Usa la connessione, poi esegui di nuovo questo controllo.',
   'diag_skip_deep':
       'Seleziona la modalità approfondita per eseguire questo controllo.',
-  'app_loading': "Caricamento di Usque",
+  'app_loading': "Caricamento di ZERO",
   'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'Sessione L4 non disponibile',
   'diag_fail_L4_PROTOCOL_ERROR': 'Errore del protocollo L4',
@@ -38,14 +38,14 @@ const Map<String, String> kItCatalog = <String, String>{
   'window_maximize': 'Ingrandisci',
   'window_restore': 'Ripristina dimensioni della finestra',
   'window_close': 'Chiudi',
-  'tray_open': 'Apri Usque',
+  'tray_open': 'Apri ZERO',
   'tray_connect_profile': 'Connetti l’account attuale',
   'tray_disconnect_profile': 'Disconnetti l’account attuale',
   'tray_disconnect_exit': 'Disconnetti e chiudi',
   'notice_connection_interrupted':
-      'La connessione si è interrotta. Usque sta tentando di ripristinarla.',
+      'La connessione si è interrotta. ZERO sta tentando di ripristinarla.',
   'notice_connection_failed':
-      'Usque non è riuscito a mantenere la connessione. Apri Usque per i dettagli.',
+      'ZERO non è riuscito a mantenere la connessione. Apri ZERO per i dettagli.',
   'notice_connection_restored': 'La connessione è stata ripristinata.',
   'notice_kill_switch_blocking':
       'Il Kill Switch blocca il traffico di rete finché la connessione non viene ripristinata o non ti disconnetti.',
@@ -89,7 +89,7 @@ const Map<String, String> kItCatalog = <String, String>{
   'not_available': 'Non disponibile',
   'location_disconnected': 'In attesa di connessione',
   'engine_unavailable':
-      'Impossibile avviare il servizio di connessione. Esci completamente da Usque e riaprilo. Se il problema persiste, apri Diagnostica.',
+      'Impossibile avviare il servizio di connessione. Esci completamente da ZERO e riaprilo. Se il problema persiste, apri Diagnostica.',
   'dismiss': 'Ignora',
   'new_profile': 'Aggiungi account',
   'profile_name': 'Nome account',
@@ -110,7 +110,7 @@ const Map<String, String> kItCatalog = <String, String>{
   'zero_trust_open_login': 'Apri l’accesso dell’organizzazione',
   'zero_trust_browser_failed': 'Impossibile aprire il browser di sistema.',
   'zero_trust_manual_callback':
-      'Dopo l’accesso torna a Usque. Se il risultato non arriva automaticamente, copia dalla pagina di accesso il link per aprire WARP e incollalo interamente qui sotto.',
+      'Dopo l’accesso torna a ZERO. Se il risultato non arriva automaticamente, copia dalla pagina di accesso il link per aprire WARP e incollalo interamente qui sotto.',
   'zero_trust_callback_received':
       'Accesso ricevuto. Continua per completare la configurazione.',
   'zero_trust_callback': 'Link di ritorno dopo l’accesso',
@@ -142,7 +142,7 @@ const Map<String, String> kItCatalog = <String, String>{
   "zero_trust_endpoint_risk_locked":
       "Conferma i rischi prima di modificare questi indirizzi.",
   "zero_trust_endpoint_unsupported":
-      "Aggiorna Usque per modificare gli endpoint Zero Trust.",
+      "Aggiorna ZERO per modificare gli endpoint Zero Trust.",
   "zero_trust_reauth_endpoints":
       "Un nuovo accesso ripristina gli indirizzi registrati e rimuove quelli personalizzati.",
   'experimental': 'Sperimentale',
@@ -160,7 +160,7 @@ const Map<String, String> kItCatalog = <String, String>{
   'delete': 'Elimina',
   'delete_profile': 'Rimuovere l’account?',
   'delete_profile_body':
-      "Rimuovere questo account e i relativi dati di accesso WARP da questo dispositivo? Se è associata una chiave di licenza, Usque proverà anche a scollegarla.",
+      "Rimuovere questo account e i relativi dati di accesso WARP da questo dispositivo? Se è associata una chiave di licenza, ZERO proverà anche a scollegarla.",
   'delete_zero_trust_profile_body':
       'Cancella l’account e i dati di accesso da questo dispositivo. Chiedi all’amministratore di rimuovere anche il dispositivo dal pannello Zero Trust dell’organizzazione.',
   'license_not_applicable': 'Account dell’organizzazione · Sperimentale',
@@ -212,7 +212,7 @@ const Map<String, String> kItCatalog = <String, String>{
       'La password è impostata. Inserisci una nuova password per sostituirla.',
   'proxy_auth_clear': 'Rimuovi protezione con password',
   'general': 'Generale',
-  'start_on_boot': 'Avvia Usque all’accesso',
+  'start_on_boot': 'Avvia ZERO all’accesso',
   'close_to_tray': 'Chiudi la finestra nell’area di notifica',
   'add_quick_settings_tile': 'Aggiungi riquadro Impostazioni rapide',
   'theme': 'Tema',
@@ -249,7 +249,7 @@ const Map<String, String> kItCatalog = <String, String>{
   'already_latest': 'Questa installazione è già aggiornata.',
   'open_release': 'Apri la pagina della versione',
   'update_startup_description':
-      'Controlla gli aggiornamenti all’avvio di Usque.',
+      'Controlla gli aggiornamenti all’avvio di ZERO.',
   'update_checking': 'Ricerca di un aggiornamento…',
   'update_downloading': 'Download dell’aggiornamento…',
   'update_verifying': 'Verifica del pacchetto di aggiornamento…',
@@ -290,7 +290,7 @@ const Map<String, String> kItCatalog = <String, String>{
       'Sceglie l’endpoint disponibile più veloce per questo account. Le modifiche agli indirizzi vengono salvate solo in modalità Personalizzata.',
   'endpoint_custom_help': 'Usa gli indirizzi IPv4 e IPv6 qui sotto.',
   'endpoint_unsupported':
-      'Aggiorna Usque per usare la selezione automatica degli endpoint.',
+      'Aggiorna ZERO per usare la selezione automatica degli endpoint.',
   'endpoint_ipv4': 'Endpoint IPv4',
   'endpoint_ipv6': 'Endpoint IPv6',
   'sni': 'SNI',
@@ -318,9 +318,9 @@ const Map<String, String> kItCatalog = <String, String>{
   'kill_switch_help_android':
       'Blocca il traffico in connessione, riconnessione o in caso di errore. Solo con il servizio VPN attivo.',
   'start_on_boot_android':
-      'Avvia Usque dopo il riavvio del dispositivo. Per connetterti automaticamente, attiva anche “Connetti automaticamente l’account corrente all’avvio”.',
+      'Avvia ZERO dopo il riavvio del dispositivo. Per connetterti automaticamente, attiva anche “Connetti automaticamente l’account corrente all’avvio”.',
   'add_quick_settings_tile_help':
-      'Aggiungi il riquadro Usque su Android 13 o versioni successive. Nelle versioni precedenti, aggiungilo manualmente da Impostazioni rapide.',
+      'Aggiungi il riquadro ZERO su Android 13 o versioni successive. Nelle versioni precedenti, aggiungilo manualmente da Impostazioni rapide.',
   'always_on_vpn': 'Apri le impostazioni “VPN sempre attiva”',
   'always_on_vpn_help':
       'Attiva “VPN sempre attiva” e “Blocca connessioni senza VPN” per proteggerti dalle fughe di dati dopo la chiusura forzata dell’app.',
@@ -339,7 +339,7 @@ const Map<String, String> kItCatalog = <String, String>{
   'per_app_bypass_help':
       'Le app selezionate si connettono direttamente, senza VPN. Tutte le altre, comprese quelle appena installate, usano la VPN.',
   'per_app_bypass_scope':
-      'Le app escluse non passano da Usque, quindi DNS, blocco degli annunci e regole di instradamento di Usque non si applicano.',
+      'Le app escluse non passano da ZERO, quindi DNS, blocco degli annunci e regole di instradamento di ZERO non si applicano.',
   'per_app_bypass_lockdown_help':
       'Se “VPN sempre attiva” e “Blocca connessioni senza VPN” sono attive, le app escluse vengono bloccate invece di connettersi direttamente.',
   'per_app_search': 'Cerca app',
@@ -368,7 +368,7 @@ const Map<String, String> kItCatalog = <String, String>{
       'Controlla i problemi di connessione, esporta i registri e gestisci i dati locali.',
   'engine_status': 'Informazioni sulla connessione',
   'version': 'Versione',
-  'app_version': 'Usque 0.4.0',
+  'app_version': 'ZERO 0.4.0',
   'logs': 'Log locali',
   'export_diagnostics': 'Esporta pacchetto diagnostico',
   'diagnostics_saved': 'Pacchetto diagnostico salvato in',
@@ -378,22 +378,22 @@ const Map<String, String> kItCatalog = <String, String>{
   'clear_all_data_help':
       'Disconnette ed elimina definitivamente dal dispositivo tutti gli account, dati di accesso WARP, impostazioni, cache e registri diagnostici.',
   'clear_all_data_confirm':
-      'L’operazione è irreversibile. Usque si disconnetterà, eliminerà tutti gli account e i dati di accesso e tornerà alla configurazione iniziale.',
+      'L’operazione è irreversibile. ZERO si disconnetterà, eliminerà tutti gli account e i dati di accesso e tornerà alla configurazione iniziale.',
   'clear_all_data_complete':
-      'Tutti i dati locali di Usque sono stati cancellati.',
+      'Tutti i dati locali di ZERO sono stati cancellati.',
   'unofficial':
       'Client non ufficiale compatibile con i servizi Cloudflare® WARP®. Non affiliato, sponsorizzato né approvato da Cloudflare, Inc.',
   'trademark_attribution':
       'Cloudflare e WARP sono marchi e/o marchi registrati di Cloudflare, Inc. negli Stati Uniti e in altre giurisdizioni.',
-  'welcome_title': 'Benvenuti in Usque',
+  'welcome_title': 'Benvenuti in ZERO',
   'setup_progress': 'Passaggio {current} di {total}',
   'get_started': 'Inizia',
   'permissions_title': 'Autorizzazioni di sistema',
   'permissions_body':
-      'Usque richiede il permesso di instradare il traffico delle app nella VPN. In base alla modalità, imposta anche DNS, percorsi di rete, protezione firewall o proxy di sistema.',
+      'ZERO richiede il permesso di instradare il traffico delle app nella VPN. In base alla modalità, imposta anche DNS, percorsi di rete, protezione firewall o proxy di sistema.',
   'terms_title': 'Termini Cloudflare',
   'terms_body':
-      'Usque è un client indipendente. L’uso di WARP personale o della registrazione sperimentale Zero Trust resta soggetto ai termini e all’informativa sulla privacy di Cloudflare.',
+      'ZERO è un client indipendente. L’uso di WARP personale o della registrazione sperimentale Zero Trust resta soggetto ai termini e all’informativa sulla privacy di Cloudflare.',
   'terms_accept': 'Ho compreso e accetto queste condizioni.',
   'identity_title': 'Configura account WARP personale',
   'register_new': 'Crea account WARP gratuito',
@@ -417,7 +417,7 @@ const Map<String, String> kItCatalog = <String, String>{
   'bypass_targets_hint':
       'Un CIDR, IP o dominio per riga. Include tutti i sottodomini. Le app con DNS cifrato proprio sono identificate solo tramite IP.',
   'bypass_unsupported':
-      'Questa versione di Usque non supporta destinazioni di bypass personalizzate. Cerca aggiornamenti in Impostazioni.',
+      'Questa versione di ZERO non supporta destinazioni di bypass personalizzate. Cerca aggiornamenti in Impostazioni.',
   'bypass_limit': 'Massimo 256 regole di indirizzo e 256 domini.',
   'routing_limit':
       'Massimo 4096 regole di indirizzo e 4096 domini, con al massimo 384 KB di testo delle regole in totale.',
@@ -427,7 +427,7 @@ const Map<String, String> kItCatalog = <String, String>{
   'bypass_summary':
       '{countries} regioni · {targets} destinazioni personalizzate',
   'geo_direct_help':
-      'Il traffico corrispondente a questi paesi o regioni evita la VPN/TUN di Usque e i proxy locali HTTP e SOCKS5. Il fornitore DNS della rete può vedere i domini richiesti. Le app con DNS cifrato vengono associate solo in base all’IP.',
+      'Il traffico corrispondente a questi paesi o regioni evita la VPN/TUN di ZERO e i proxy locali HTTP e SOCKS5. Il fornitore DNS della rete può vedere i domini richiesti. Le app con DNS cifrato vengono associate solo in base all’IP.',
   'geo_update_all': 'Aggiorna dati geografici',
   'geo_last_updated': 'Ultimo aggiornamento riuscito: {current}',
   'geo_never_updated': 'Non ancora aggiornato',
@@ -561,12 +561,12 @@ const Map<String, String> kItCatalog = <String, String>{
   'diag_check_tunnel_ipv6_egress': 'Uscita IPv6',
   'diag_check_protection_kill_switch': 'Stato del Kill Switch',
   'diag_check_protection_dns_path': 'Percorso DNS',
-  'diag_check_protection_route_ownership': 'Percorsi di rete gestiti da Usque',
+  'diag_check_protection_route_ownership': 'Percorsi di rete gestiti da ZERO',
   'diag_check_protection_recovery_journal': 'Registro di ripristino',
   'diag_fail_ENGINE_UNAVAILABLE':
-      'Servizio di connessione Usque non disponibile',
+      'Servizio di connessione ZERO non disponibile',
   'diag_fail_AGENT_UNREACHABLE':
-      'Impossibile contattare il servizio di rete di sistema di Usque',
+      'Impossibile contattare il servizio di rete di sistema di ZERO',
   'diag_fail_VPN_SERVICE_UNAVAILABLE': 'Servizio VPN non disponibile',
   'diag_fail_PROXY_PORT_IN_USE': 'Porta proxy in uso',
   'diag_fail_PHYSICAL_IPV4_UNAVAILABLE': 'IPv4 fisico non disponibile',
@@ -606,7 +606,7 @@ const Map<String, String> kItCatalog = <String, String>{
   'diag_fail_ROUTE_RESTORE_INCOMPLETE': 'Ripristino rotte incompleto',
   'diag_fail_DNS_RESTORE_INCOMPLETE': 'Ripristino DNS incompleto',
   'diag_fail_SYSTEM_PROXY_STALE':
-      'Stato del proxy di sistema di Usque non rimosso',
+      'Stato del proxy di sistema di ZERO non rimosso',
   'diag_fail_PLATFORM_RECOVERY_PENDING':
       'Impostazioni di rete di sistema non ancora ripristinate',
   'diag_fail_PACKET_SEND_FAILED': 'Invio pacchetto non riuscito',
@@ -623,7 +623,7 @@ const Map<String, String> kItCatalog = <String, String>{
   'diag_fix_try_http2':
       'In Impostazioni → Impostazioni di rete avanzate, scegli HTTP/2, applica la modifica e prova a riconnetterti.',
   'diag_fix_check_physical_network':
-      'Verifica che Wi-Fi o rete mobile funzionino senza Usque, poi riprova a connetterti.',
+      'Verifica che Wi-Fi o rete mobile funzionino senza ZERO, poi riprova a connetterti.',
   'diag_fix_refresh_or_replace_identity':
       'In Account scegli Configura account WARP per questo account. Accedi di nuovo o crea un account WARP, poi riconnettiti.',
   'diag_fix_replace_identity':
@@ -631,7 +631,7 @@ const Map<String, String> kItCatalog = <String, String>{
   'diag_fix_review_configuration':
       'In Impostazioni → Impostazioni di rete avanzate, correggi i campi segnalati e applica le modifiche.',
   'diag_fix_restore_platform_state':
-      'Esci completamente da Usque, riaprilo e riprova. Se il problema persiste, apri Diagnostica ed esporta un pacchetto diagnostico per chiedere assistenza.',
+      'Esci completamente da ZERO, riaprilo e riprova. Se il problema persiste, apri Diagnostica ed esporta un pacchetto diagnostico per chiedere assistenza.',
   'diag_fix_resolve_dependency':
       'Risolvi prima i controlli non riusciti nell’elenco, poi ripeti la diagnostica.',
   'diag_fix_run_deep_diagnostics':
@@ -641,7 +641,7 @@ const Map<String, String> kItCatalog = <String, String>{
   'diag_fix_inspect_platform_state':
       'In Diagnostica controlla gli errori in Protezione di sistema. Se persistono, esporta un pacchetto diagnostico per chiedere assistenza.',
   'diag_fix_generate_tunnel_traffic':
-      'Apri una pagina web tramite Usque, poi ripeti questo controllo.',
+      'Apri una pagina web tramite ZERO, poi ripeti questo controllo.',
   'diag_fix_export_diagnostics':
       'Esporta un pacchetto diagnostico e invialo al supporto. Le informazioni sensibili vengono rimosse.',
   'diag_fix_retry': 'Riprova tra poco.',

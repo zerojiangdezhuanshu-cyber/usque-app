@@ -1,10 +1,10 @@
 const kMacDesktopPl = <String, String>{
   "macos_keychain_locked": "Połącz się, aby odblokować to konto w pęku kluczy.",
   "macos_keychain_permission":
-      "Dostęp do konta wymaga zgody. Kliknij ponownie „Połącz” i pozwól Usque odczytać konto z pęku kluczy logowania.",
+      "Dostęp do konta wymaga zgody. Kliknij ponownie „Połącz” i pozwól ZERO odczytać konto z pęku kluczy logowania.",
   "macos_keychain_unlock_title": "Zezwól na dostęp do pęku kluczy",
   "macos_keychain_unlock_body":
-      "macOS prosi o zgodę, zanim Usque otworzy zapisane konta. Wpisz hasło logowania i wybierz „Zawsze pozwalaj”. Jedna zgoda otwiera wszystkie konta do następnej aktualizacji Usque.",
+      "macOS prosi o zgodę, zanim ZERO otworzy zapisane konta. Wpisz hasło logowania i wybierz „Zawsze pozwalaj”. Jedna zgoda otwiera wszystkie konta do następnej aktualizacji ZERO.",
   "macos_keychain_unlock": "Zezwól na dostęp",
   "macos_service_title": "Usługa macOS działająca w tle",
   "macos_service_admin_hint":
@@ -13,15 +13,15 @@ const kMacDesktopPl = <String, String>{
   "macos_service_incompatible": "Usługa niedostępna lub niezgodna",
   "macos_service_installed": "Zainstalowano",
   "macos_service_install_hint":
-      "TUN i systemowy serwer proxy korzystają z tej usługi. Zatwierdź instalację jako administrator. Po jej zakończeniu Usque otworzy się ponownie.",
+      "TUN i systemowy serwer proxy korzystają z tej usługi. Zatwierdź instalację jako administrator. Po jej zakończeniu ZERO otworzy się ponownie.",
   "macos_service_refresh": "Odśwież stan usługi",
   "macos_service_more": "Więcej działań dotyczących usługi",
   "macos_service_status_failed":
       "Nie udało się odczytać stanu usługi. Odśwież, aby spróbować ponownie.",
   "macos_service_relaunch_failed":
-      "Zainstalowano usługę. Sprawdź, czy sieć została przywrócona, a następnie zamknij i ponownie otwórz Usque.",
+      "Zainstalowano usługę. Sprawdź, czy sieć została przywrócona, a następnie zamknij i ponownie otwórz ZERO.",
   "macos_service_helper_missing":
-      "Zainstaluj ponownie Usque z pakietu zawierającego instalator usługi.",
+      "Zainstaluj ponownie ZERO z pakietu zawierającego instalator usługi.",
   "macos_service_version": "Wersja",
   "macos_service_protected": "Ochrona sieci nadal jest aktywna.",
   "macos_service_recovery": "Przywracanie sieci nie zostało zakończone.",
@@ -32,7 +32,7 @@ const kMacDesktopPl = <String, String>{
   "macos_service_failed":
       "Operacja nie została zakończona. Możesz spróbować ponownie.",
   "macos_service_restart":
-      "Otwórz ponownie Usque, aby zastosować zmiany usługi.",
+      "Otwórz ponownie ZERO, aby zastosować zmiany usługi.",
   "macos_service_disconnect":
       "Rozłącz się przed wprowadzeniem zmian w usłudze.",
   "macos_service_repair": "Napraw / uaktualnij",
@@ -40,9 +40,9 @@ const kMacDesktopPl = <String, String>{
   "macos_service_restore": "Przywróć sieć",
   "macos_service_uninstall": "Odinstaluj usługę",
   "macos_install_required":
-      "Przeciągnij Usque do folderu Aplikacje, otwórz tę kopię i spróbuj ponownie.",
+      "Przeciągnij ZERO do folderu Aplikacje, otwórz tę kopię i spróbuj ponownie.",
   "macos_login_approval":
-      "Zezwól na Usque w Ustawieniach systemowych → Ogólne → Rzeczy otwierane podczas logowania i spróbuj ponownie.",
+      "Zezwól na ZERO w Ustawieniach systemowych → Ogólne → Rzeczy otwierane podczas logowania i spróbuj ponownie.",
   "macos_login_failed":
       "macOS nie mógł zmienić rzeczy otwieranej podczas logowania. Sprawdź te rzeczy w Ustawieniach systemowych i spróbuj ponownie.",
   "macos_proxy_agent_required":

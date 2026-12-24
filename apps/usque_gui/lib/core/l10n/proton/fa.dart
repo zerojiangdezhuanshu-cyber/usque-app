@@ -57,7 +57,7 @@ const kProtonFa = <String, String>{
       'راه‌اندازی Proton ناموفق بود. هر زمان آماده بودید دوباره تلاش کنید.',
   'result_unconfirmed':
       'نتیجهٔ راه‌اندازی Proton تأیید نشده است. برای ادامه وضعیت را تازه‌سازی کنید یا پیش از شروع دوباره، راه‌اندازی فعلی را لغو کنید.',
-  'unavailable': 'Proton VPN در این نسخه از Usque در دسترس نیست.',
+  'unavailable': 'Proton VPN در این نسخه از ZERO در دسترس نیست.',
   'bad_credentials':
       'نام کاربری Proton، گذرواژه یا کد احراز هویت را بررسی کنید.',
   'rate_limited':

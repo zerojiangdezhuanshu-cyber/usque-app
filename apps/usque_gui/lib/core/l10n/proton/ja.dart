@@ -44,7 +44,7 @@ const kProtonJa = <String, String>{
   'failed': 'Proton の設定に失敗しました。準備ができたら再試行してください。',
   'result_unconfirmed':
       'Proton の設定結果を確認できていません。状態を更新して続行するか、現在の設定をキャンセルしてからやり直してください。',
-  'unavailable': 'このバージョンの Usque では Proton VPN を利用できません。',
+  'unavailable': 'このバージョンの ZERO では Proton VPN を利用できません。',
   'bad_credentials': 'Proton のユーザー名、パスワード、認証アプリのコードを確認してください。',
   'rate_limited': 'Proton がこのリクエストを制限しました。しばらく待ってから再試行してください。',
   'network': 'Proton に接続できません。ネットワークまたは VPN を確認して再試行してください。',

@@ -13,7 +13,7 @@ import 'package:usque/screens/home_screen.dart';
 import 'package:usque/services/control_codec.dart';
 import 'package:usque/services/engine_client.dart';
 import 'package:usque/state/app_controller.dart';
-import 'package:usque/widgets/connection_ring.dart';
+import 'package:usque/widgets/zero/zero_emotion.dart';
 import 'package:usque/widgets/country_flag.dart';
 import 'package:usque/widgets/vpn_gate_summary.dart';
 
@@ -262,7 +262,7 @@ void main() {
               mobile ? findsOneWidget : findsNothing,
             );
             expect(
-              tester.widget<ConnectionRing>(find.byType(ConnectionRing)).phase,
+              tester.widget<ZeroConnectButton>(find.byType(ZeroConnectButton)).phase,
               ConnectionPhase.error,
             );
             expect(

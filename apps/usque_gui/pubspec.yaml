@@ -1,7 +1,7 @@
 name: usque
 description: "ゼロ — a native, unofficial Consumer WARP client powered by Rust."
 publish_to: 'none'
-version: 1.7.0+49
+version: 1.7.2+51
 
 environment:
   sdk: ^3.12.2
@@ -26,8 +26,6 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/branding/usque-ui-icon.png
-    - assets/branding/usque-ui-icon-dark.png
     - assets/licenses/vpngate.txt
     - assets/licenses/boringtun.txt
     - assets/licenses/curve25519-dalek.txt

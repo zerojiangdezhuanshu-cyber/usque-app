@@ -2,10 +2,10 @@ const kMacDesktopTr = <String, String>{
   "macos_keychain_locked":
       "Anahtar Zinciri’ndeki bu hesabın kilidini açmak için bağlanın.",
   "macos_keychain_permission":
-      "Hesaba erişim izni bekleniyor. Yeniden denemek için “Bağlan”a tıklayın ve Usque’nin oturum açma anahtar zincirinizden hesabı okumasına izin verin.",
+      "Hesaba erişim izni bekleniyor. Yeniden denemek için “Bağlan”a tıklayın ve ZERO’nin oturum açma anahtar zincirinizden hesabı okumasına izin verin.",
   "macos_keychain_unlock_title": "Anahtar Zinciri erişimine izin ver",
   "macos_keychain_unlock_body":
-      "Usque’nin kayıtlı hesaplarınızı açabilmesi için macOS onayınızı ister. Oturum açma parolanızı girin ve “Her Zaman İzin Ver”i seçin. Tek bir onay, bir sonraki Usque güncellemesine kadar tüm hesapları açar.",
+      "ZERO’nin kayıtlı hesaplarınızı açabilmesi için macOS onayınızı ister. Oturum açma parolanızı girin ve “Her Zaman İzin Ver”i seçin. Tek bir onay, bir sonraki ZERO güncellemesine kadar tüm hesapları açar.",
   "macos_keychain_unlock": "Erişime izin ver",
   "macos_service_title": "macOS arka plan servisi",
   "macos_service_admin_hint":
@@ -14,15 +14,15 @@ const kMacDesktopTr = <String, String>{
   "macos_service_incompatible": "Servis kullanılamıyor veya uyumsuz",
   "macos_service_installed": "Yüklü",
   "macos_service_install_hint":
-      "TUN ve sistem vekil sunucusu bu servisi kullanır. Yüklemeyi yönetici olarak onaylayın. Yükleme bitince Usque otomatik olarak yeniden açılır.",
+      "TUN ve sistem vekil sunucusu bu servisi kullanır. Yüklemeyi yönetici olarak onaylayın. Yükleme bitince ZERO otomatik olarak yeniden açılır.",
   "macos_service_refresh": "Servis durumunu yenile",
   "macos_service_more": "Diğer servis işlemleri",
   "macos_service_status_failed":
       "Servis durumu okunamadı. Yenileyip tekrar deneyin.",
   "macos_service_relaunch_failed":
-      "Servis yüklendi. Ağın geri yüklendiğini kontrol edin, ardından Usque’yi kapatıp yeniden açın.",
+      "Servis yüklendi. Ağın geri yüklendiğini kontrol edin, ardından ZERO’yi kapatıp yeniden açın.",
   "macos_service_helper_missing":
-      "Usque’yi servis yükleyicisini içeren bir paketten yeniden yükleyin.",
+      "ZERO’yi servis yükleyicisini içeren bir paketten yeniden yükleyin.",
   "macos_service_version": "Sürüm",
   "macos_service_protected": "Ağ koruması hâlâ etkin.",
   "macos_service_recovery": "Ağın geri yüklenmesi tamamlanmadı.",
@@ -32,7 +32,7 @@ const kMacDesktopTr = <String, String>{
   "macos_service_preflight": "Ağ ön denetimi geçilemedi.",
   "macos_service_failed": "İşlem tamamlanmadı. Tekrar deneyebilirsiniz.",
   "macos_service_restart":
-      "Servis değişikliğini uygulamak için Usque’yi yeniden açın.",
+      "Servis değişikliğini uygulamak için ZERO’yi yeniden açın.",
   "macos_service_disconnect":
       "Servis üzerinde işlem yapmadan önce bağlantıyı kesin.",
   "macos_service_repair": "Onar / güncelle",
@@ -40,9 +40,9 @@ const kMacDesktopTr = <String, String>{
   "macos_service_restore": "Ağı geri yükle",
   "macos_service_uninstall": "Servisi kaldır",
   "macos_install_required":
-      "Usque’yi Uygulamalar’a sürükleyin, oradaki kopyayı açın ve yeniden deneyin.",
+      "ZERO’yi Uygulamalar’a sürükleyin, oradaki kopyayı açın ve yeniden deneyin.",
   "macos_login_approval":
-      "Sistem Ayarları → Genel → Giriş Öğeleri bölümünde Usque’ye izin verin ve yeniden deneyin.",
+      "Sistem Ayarları → Genel → Giriş Öğeleri bölümünde ZERO’ye izin verin ve yeniden deneyin.",
   "macos_login_failed":
       "macOS giriş öğesini değiştiremedi. Sistem Ayarları’nda Giriş Öğeleri’ni kontrol edip yeniden deneyin.",
   "macos_proxy_agent_required":

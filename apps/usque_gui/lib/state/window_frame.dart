@@ -132,7 +132,7 @@ class WindowFrame extends ChangeNotifier {
     try {
       return await _channel.invokeMethod<T>(method, arguments);
     } on PlatformException catch (error) {
-      debugPrint('Usque window frame: ${error.code} ${error.message}');
+      debugPrint('ZERO window frame: ${error.code} ${error.message}');
       return null;
     } on MissingPluginException {
       return null;

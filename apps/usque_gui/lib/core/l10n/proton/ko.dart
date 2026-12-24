@@ -44,7 +44,7 @@ const kProtonKo = <String, String>{
   'failed': 'Proton 설정에 실패했습니다. 준비되면 다시 시도하세요.',
   'result_unconfirmed':
       'Proton 설정 결과가 확인되지 않았습니다. 상태를 새로 고쳐 계속하거나 기존 설정을 취소한 후 다시 시작하세요.',
-  'unavailable': '이 버전의 Usque에서는 Proton VPN을 사용할 수 없습니다.',
+  'unavailable': '이 버전의 ZERO에서는 Proton VPN을 사용할 수 없습니다.',
   'bad_credentials': 'Proton 사용자 이름, 비밀번호 또는 인증 앱 코드를 확인하세요.',
   'rate_limited': 'Proton이 이 요청을 제한했습니다. 잠시 후 다시 시도하세요.',
   'network': 'Proton에 연결할 수 없습니다. 네트워크 또는 VPN을 확인하고 다시 시도하세요.',

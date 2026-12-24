@@ -14,9 +14,9 @@ const Map<String, String> kEsCatalog = <String, String>{
   'disable_quic': "Desactivar QUIC",
   'disable_quic_managed': 'Esta conexión lo gestiona automáticamente',
   'disable_quic_help':
-      "Bloquea el tráfico UDP del puerto 443 reenviado por Usque, principalmente QUIC, para que las aplicaciones pasen a TCP. El tráfico directo y la conexión propia de Usque no se ven afectados. Se aplica al instante.",
+      "Bloquea el tráfico UDP del puerto 443 reenviado por ZERO, principalmente QUIC, para que las aplicaciones pasen a TCP. El tráfico directo y la conexión propia de ZERO no se ven afectados. Se aplica al instante.",
   'disable_quic_unsupported':
-      'El bloqueo de QUIC no está disponible ahora. Reinicia Usque; si sigue sin estar disponible, busca actualizaciones en Ajustes.',
+      'El bloqueo de QUIC no está disponible ahora. Reinicia ZERO; si sigue sin estar disponible, busca actualizaciones en Ajustes.',
   'technical_details': 'Detalles técnicos',
   'diag_skip_disconnected': 'Conéctate para ejecutar esta comprobación.',
   'diag_skip_disabled': 'Esta función está desactivada.',
@@ -25,7 +25,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   'diag_skip_traffic': 'Usa la conexión y vuelve a ejecutar esta comprobación.',
   'diag_skip_deep':
       'Selecciona el modo profundo para ejecutar esta comprobación.',
-  'app_loading': "Cargando Usque",
+  'app_loading': "Cargando ZERO",
   'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'Sesión L4 no disponible',
   'diag_fail_L4_PROTOCOL_ERROR': 'Error de protocolo L4',
@@ -37,14 +37,14 @@ const Map<String, String> kEsCatalog = <String, String>{
   'window_maximize': 'Maximizar',
   'window_restore': 'Restaurar tamaño de ventana',
   'window_close': 'Cerrar',
-  'tray_open': 'Abrir Usque',
+  'tray_open': 'Abrir ZERO',
   'tray_connect_profile': 'Conectar la cuenta actual',
   'tray_disconnect_profile': 'Desconectar la cuenta actual',
   'tray_disconnect_exit': 'Desconectar y salir',
   'notice_connection_interrupted':
-      'La conexión se interrumpió. Usque está intentando restablecerla.',
+      'La conexión se interrumpió. ZERO está intentando restablecerla.',
   'notice_connection_failed':
-      'Usque no pudo mantener la conexión. Abre Usque para ver los detalles.',
+      'ZERO no pudo mantener la conexión. Abre ZERO para ver los detalles.',
   'notice_connection_restored': 'La conexión se ha restablecido.',
   'notice_kill_switch_blocking':
       'Kill Switch bloquea el tráfico de red hasta que se restablezca la conexión o te desconectes.',
@@ -88,7 +88,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   'not_available': 'No disponible',
   'location_disconnected': 'Esperando para conectar',
   'engine_unavailable':
-      'No se pudo iniciar el servicio de conexión. Cierra Usque por completo y ábrelo de nuevo. Si sigue fallando, abre Diagnóstico.',
+      'No se pudo iniciar el servicio de conexión. Cierra ZERO por completo y ábrelo de nuevo. Si sigue fallando, abre Diagnóstico.',
   'dismiss': 'Descartar',
   'new_profile': 'Añadir cuenta',
   'profile_name': 'Nombre de la cuenta',
@@ -110,7 +110,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   'zero_trust_open_login': 'Abrir inicio de sesión de la organización',
   'zero_trust_browser_failed': 'No se pudo abrir el navegador del sistema.',
   'zero_trust_manual_callback':
-      'Tras iniciar sesión, vuelve a Usque. Si no se recibe el resultado automáticamente, copia el enlace que la página de acceso usa para abrir WARP y pégalo completo abajo.',
+      'Tras iniciar sesión, vuelve a ZERO. Si no se recibe el resultado automáticamente, copia el enlace que la página de acceso usa para abrir WARP y pégalo completo abajo.',
   'zero_trust_callback_received':
       'Inicio de sesión recibido. Continúa para completar la configuración.',
   'zero_trust_callback': 'Enlace de regreso tras iniciar sesión',
@@ -142,7 +142,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   "zero_trust_endpoint_risk_locked":
       "Confirma los riesgos antes de editar estas direcciones.",
   "zero_trust_endpoint_unsupported":
-      "Actualiza Usque para editar los extremos de Zero Trust.",
+      "Actualiza ZERO para editar los extremos de Zero Trust.",
   "zero_trust_reauth_endpoints":
       "Al iniciar sesión de nuevo se restauran las direcciones registradas y se eliminan tus direcciones personalizadas.",
   'experimental': 'Experimental',
@@ -160,7 +160,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   'delete': 'Eliminar',
   'delete_profile': '¿Eliminar cuenta?',
   'delete_profile_body':
-      "¿Eliminar esta cuenta y sus datos de acceso de WARP de este dispositivo? Si hay una clave de licencia vinculada, Usque también intentará desvincularla.",
+      "¿Eliminar esta cuenta y sus datos de acceso de WARP de este dispositivo? Si hay una clave de licencia vinculada, ZERO también intentará desvincularla.",
   'delete_zero_trust_profile_body':
       'Se borrarán la cuenta y sus datos de acceso de este dispositivo. Pide al administrador que elimine también el registro del dispositivo en el panel Zero Trust de la organización.',
   'license_not_applicable': 'Cuenta de organización · Experimental',
@@ -213,7 +213,7 @@ const Map<String, String> kEsCatalog = <String, String>{
       'La contraseña está establecida. Introduce una nueva para reemplazarla.',
   'proxy_auth_clear': 'Quitar protección por contraseña',
   'general': 'General',
-  'start_on_boot': 'Iniciar Usque al iniciar sesión',
+  'start_on_boot': 'Iniciar ZERO al iniciar sesión',
   'close_to_tray': 'Cerrar la ventana a la bandeja del sistema',
   'add_quick_settings_tile': 'Añadir mosaico a Ajustes rápidos',
   'theme': 'Tema',
@@ -249,7 +249,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   'update_available': 'Hay una versión más reciente disponible:',
   'already_latest': 'Esta instalación ya está actualizada.',
   'open_release': 'Abrir la página de la versión',
-  'update_startup_description': 'Buscar actualizaciones al iniciar Usque.',
+  'update_startup_description': 'Buscar actualizaciones al iniciar ZERO.',
   'update_checking': 'Buscando una actualización…',
   'update_downloading': 'Descargando la actualización…',
   'update_verifying': 'Verificando el paquete de actualización…',
@@ -289,7 +289,7 @@ const Map<String, String> kEsCatalog = <String, String>{
       'Elige el extremo disponible más rápido para esta cuenta. Los cambios de dirección solo se guardan en el modo Personalizada.',
   'endpoint_custom_help': 'Usa las direcciones IPv4 e IPv6 indicadas abajo.',
   'endpoint_unsupported':
-      'Actualiza Usque para usar la selección automática de extremos.',
+      'Actualiza ZERO para usar la selección automática de extremos.',
   'endpoint_ipv4': 'Extremo IPv4',
   'endpoint_ipv6': 'Extremo IPv6',
   'sni': 'SNI',
@@ -317,9 +317,9 @@ const Map<String, String> kEsCatalog = <String, String>{
   'kill_switch_help_android':
       'Bloquea el tráfico al conectar, reconectar o ante fallos. Solo con el servicio VPN activo.',
   'start_on_boot_android':
-      'Inicia Usque cuando el dispositivo se reinicie. Para conectarte automáticamente, activa también “Conectar la cuenta actual automáticamente al iniciar”.',
+      'Inicia ZERO cuando el dispositivo se reinicie. Para conectarte automáticamente, activa también “Conectar la cuenta actual automáticamente al iniciar”.',
   'add_quick_settings_tile_help':
-      'Añade el mosaico de Usque en Android 13 o posterior. En versiones anteriores, añádelo manualmente desde Ajustes rápidos.',
+      'Añade el mosaico de ZERO en Android 13 o posterior. En versiones anteriores, añádelo manualmente desde Ajustes rápidos.',
   'always_on_vpn': 'Abrir ajustes de “VPN siempre activada”',
   'always_on_vpn_help':
       'Activa “VPN siempre activada” y “Bloquear conexiones sin VPN” para protegerte de fugas si se fuerza la detención de la aplicación.',
@@ -338,7 +338,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   'per_app_bypass_help':
       'Las aplicaciones marcadas se conectan directamente, sin la VPN. Todas las demás, incluidas las recién instaladas, usan la VPN.',
   'per_app_bypass_scope':
-      'Las aplicaciones excluidas no pasan por Usque, así que su DNS, el bloqueo de anuncios y las reglas de enrutamiento no se les aplican.',
+      'Las aplicaciones excluidas no pasan por ZERO, así que su DNS, el bloqueo de anuncios y las reglas de enrutamiento no se les aplican.',
   'per_app_bypass_lockdown_help':
       'Si “VPN siempre activada” y “Bloquear conexiones sin VPN” están activados, las aplicaciones excluidas se bloquean en lugar de conectarse directamente.',
   'per_app_search': 'Buscar aplicaciones',
@@ -367,7 +367,7 @@ const Map<String, String> kEsCatalog = <String, String>{
       'Revisa problemas de conexión, exporta registros y administra los datos locales.',
   'engine_status': 'Información de conexión',
   'version': 'Versión',
-  'app_version': 'Usque 0.4.0',
+  'app_version': 'ZERO 0.4.0',
   'logs': 'Registros locales',
   'export_diagnostics': 'Exportar paquete de diagnóstico',
   'diagnostics_saved': 'Paquete de diagnóstico guardado en',
@@ -377,21 +377,21 @@ const Map<String, String> kEsCatalog = <String, String>{
   'clear_all_data_help':
       'Desconecta y elimina permanentemente de este dispositivo todas las cuentas, datos de acceso WARP, ajustes, cachés y registros de diagnóstico.',
   'clear_all_data_confirm':
-      'No se puede deshacer. Usque desconectará, borrará todas las cuentas y sus datos de acceso y volverá a la configuración inicial.',
-  'clear_all_data_complete': 'Se borraron todos los datos locales de Usque.',
+      'No se puede deshacer. ZERO desconectará, borrará todas las cuentas y sus datos de acceso y volverá a la configuración inicial.',
+  'clear_all_data_complete': 'Se borraron todos los datos locales de ZERO.',
   'unofficial':
       'Cliente no oficial compatible con los servicios Cloudflare® WARP®. No está afiliado, patrocinado ni respaldado por Cloudflare, Inc.',
   'trademark_attribution':
       'Cloudflare y WARP son marcas comerciales y/o marcas registradas de Cloudflare, Inc. en Estados Unidos y otras jurisdicciones.',
-  'welcome_title': 'Bienvenido a Usque',
+  'welcome_title': 'Bienvenido a ZERO',
   'setup_progress': 'Paso de configuración {current} de {total}',
   'get_started': 'Empezar',
   'permissions_title': 'Permisos del sistema',
   'permissions_body':
-      'Usque necesita permiso para enviar el tráfico de las aplicaciones por la VPN. Según el modo, también configura DNS, rutas de red, protección del cortafuegos o el proxy del sistema.',
+      'ZERO necesita permiso para enviar el tráfico de las aplicaciones por la VPN. Según el modo, también configura DNS, rutas de red, protección del cortafuegos o el proxy del sistema.',
   'terms_title': 'Términos de Cloudflare',
   'terms_body':
-      'Usque es un cliente independiente. El uso de WARP personal o del registro experimental de Zero Trust sigue sujeto a los términos y la política de privacidad de Cloudflare.',
+      'ZERO es un cliente independiente. El uso de WARP personal o del registro experimental de Zero Trust sigue sujeto a los términos y la política de privacidad de Cloudflare.',
   'terms_accept': 'Entiendo y acepto estas condiciones.',
   'identity_title': 'Configurar una cuenta WARP personal',
   'register_new': 'Crear cuenta WARP gratuita',
@@ -415,7 +415,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   'bypass_targets_hint':
       'Un CIDR, IP o dominio por línea. Incluye todos los subdominios. Las apps con DNS cifrado propio solo se identifican por IP.',
   'bypass_unsupported':
-      'Esta versión de Usque no admite destinos directos personalizados. Busca actualizaciones en Ajustes.',
+      'Esta versión de ZERO no admite destinos directos personalizados. Busca actualizaciones en Ajustes.',
   'bypass_limit': 'Máximo 256 reglas de direcciones y 256 dominios.',
   'routing_limit':
       'Máximo 4096 reglas de direcciones y 4096 dominios, con hasta 384 KB de texto de reglas en total.',
@@ -424,7 +424,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   'bypass_line_error': 'Línea {line}: {reason}',
   'bypass_summary': '{countries} regiones · {targets} destinos personalizados',
   'geo_direct_help':
-      'El tráfico que coincida con estos países o regiones va directo, sin pasar por la VPN/TUN de Usque ni por los proxies locales HTTP y SOCKS5. El proveedor DNS de tu red puede ver los dominios consultados. Las aplicaciones con DNS cifrado se clasifican solo por IP.',
+      'El tráfico que coincida con estos países o regiones va directo, sin pasar por la VPN/TUN de ZERO ni por los proxies locales HTTP y SOCKS5. El proveedor DNS de tu red puede ver los dominios consultados. Las aplicaciones con DNS cifrado se clasifican solo por IP.',
   'geo_update_all': 'Actualizar datos geográficos',
   'geo_last_updated': 'Última actualización correcta: {current}',
   'geo_never_updated': 'Aún no actualizado',
@@ -557,11 +557,11 @@ const Map<String, String> kEsCatalog = <String, String>{
   'diag_check_protection_kill_switch': 'Estado del Kill Switch',
   'diag_check_protection_dns_path': 'Ruta DNS',
   'diag_check_protection_route_ownership':
-      'Rutas de red administradas por Usque',
+      'Rutas de red administradas por ZERO',
   'diag_check_protection_recovery_journal': 'Diario de recuperación',
-  'diag_fail_ENGINE_UNAVAILABLE': 'Servicio de conexión de Usque no disponible',
+  'diag_fail_ENGINE_UNAVAILABLE': 'Servicio de conexión de ZERO no disponible',
   'diag_fail_AGENT_UNREACHABLE':
-      'No se puede contactar con el servicio de red del sistema de Usque',
+      'No se puede contactar con el servicio de red del sistema de ZERO',
   'diag_fail_VPN_SERVICE_UNAVAILABLE': 'Servicio VPN no disponible',
   'diag_fail_PROXY_PORT_IN_USE': 'Puerto de proxy en uso',
   'diag_fail_PHYSICAL_IPV4_UNAVAILABLE': 'IPv4 físico no disponible',
@@ -602,7 +602,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   'diag_fail_ROUTE_RESTORE_INCOMPLETE': 'Restauración de rutas incompleta',
   'diag_fail_DNS_RESTORE_INCOMPLETE': 'Restauración de DNS incompleta',
   'diag_fail_SYSTEM_PROXY_STALE':
-      'El estado del proxy del sistema de Usque no se limpió',
+      'El estado del proxy del sistema de ZERO no se limpió',
   'diag_fail_PLATFORM_RECOVERY_PENDING':
       'Ajustes de red del sistema aún sin restaurar',
   'diag_fail_PACKET_SEND_FAILED': 'Falló el envío de paquetes',
@@ -620,7 +620,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   'diag_fix_try_http2':
       'En Ajustes → Ajustes avanzados de red, elige HTTP/2, aplica los cambios e intenta conectar de nuevo.',
   'diag_fix_check_physical_network':
-      'Comprueba que el Wi-Fi o los datos móviles funcionan sin Usque e intenta conectar de nuevo.',
+      'Comprueba que el Wi-Fi o los datos móviles funcionan sin ZERO e intenta conectar de nuevo.',
   'diag_fix_refresh_or_replace_identity':
       'En Cuentas, elige Configurar cuenta WARP para esta cuenta. Inicia sesión de nuevo o crea una cuenta WARP y vuelve a conectar.',
   'diag_fix_replace_identity':
@@ -628,7 +628,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   'diag_fix_review_configuration':
       'En Ajustes → Ajustes avanzados de red, corrige los campos marcados y aplica los cambios.',
   'diag_fix_restore_platform_state':
-      'Cierra Usque por completo, ábrelo de nuevo e inténtalo otra vez. Si sigue fallando, abre Diagnóstico y exporta un paquete de diagnóstico para solicitar ayuda.',
+      'Cierra ZERO por completo, ábrelo de nuevo e inténtalo otra vez. Si sigue fallando, abre Diagnóstico y exporta un paquete de diagnóstico para solicitar ayuda.',
   'diag_fix_resolve_dependency':
       'Resuelve primero las comprobaciones fallidas de la lista y vuelve a ejecutar el diagnóstico.',
   'diag_fix_run_deep_diagnostics':
@@ -638,7 +638,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   'diag_fix_inspect_platform_state':
       'Abre Diagnóstico y revisa las comprobaciones de Protección del sistema. Si siguen fallando, exporta un paquete de diagnóstico para solicitar ayuda.',
   'diag_fix_generate_tunnel_traffic':
-      'Abre una página web a través de Usque y repite la comprobación.',
+      'Abre una página web a través de ZERO y repite la comprobación.',
   'diag_fix_export_diagnostics':
       'Exporta un paquete de diagnóstico y envíalo al soporte. La información sensible se elimina.',
   'diag_fix_retry': 'Vuelve a intentarlo en breve.',

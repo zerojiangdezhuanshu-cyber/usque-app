@@ -54,7 +54,7 @@ const kProtonTh = <String, String>{
   'failed': 'ตั้งค่า Proton ไม่สำเร็จ ลองอีกครั้งเมื่อพร้อม',
   'result_unconfirmed':
       'ยังไม่ยืนยันผลการตั้งค่า Proton รีเฟรชสถานะเพื่อดำเนินการต่อ หรือยกเลิกการตั้งค่าปัจจุบันก่อนเริ่มใหม่',
-  'unavailable': 'Proton VPN ไม่พร้อมใช้งานใน Usque เวอร์ชันนี้',
+  'unavailable': 'Proton VPN ไม่พร้อมใช้งานใน ZERO เวอร์ชันนี้',
   'bad_credentials':
       'ตรวจสอบชื่อผู้ใช้ Proton รหัสผ่าน หรือรหัสจากแอปยืนยันตัวตน',
   'rate_limited': 'Proton จำกัดคำขอนี้ โปรดรอก่อนลองอีกครั้ง',

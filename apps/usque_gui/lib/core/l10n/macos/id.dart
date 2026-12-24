@@ -2,10 +2,10 @@ const kMacDesktopId = <String, String>{
   "macos_keychain_locked":
       "Hubungkan untuk membuka kunci akun ini di Rantai Kunci.",
   "macos_keychain_permission":
-      "Akses ke akun masih menunggu izin. Klik “Hubungkan” untuk mencoba lagi dan izinkan Usque membaca akun dari rantai kunci masuk Anda.",
+      "Akses ke akun masih menunggu izin. Klik “Hubungkan” untuk mencoba lagi dan izinkan ZERO membaca akun dari rantai kunci masuk Anda.",
   "macos_keychain_unlock_title": "Izinkan akses Rantai Kunci",
   "macos_keychain_unlock_body":
-      "macOS meminta persetujuan Anda sebelum Usque dapat membuka akun yang tersimpan. Masukkan kata sandi masuk dan pilih “Selalu Izinkan”. Satu persetujuan membuka semua akun hingga pembaruan Usque berikutnya.",
+      "macOS meminta persetujuan Anda sebelum ZERO dapat membuka akun yang tersimpan. Masukkan kata sandi masuk dan pilih “Selalu Izinkan”. Satu persetujuan membuka semua akun hingga pembaruan ZERO berikutnya.",
   "macos_keychain_unlock": "Izinkan akses",
   "macos_service_title": "Layanan latar belakang macOS",
   "macos_service_admin_hint":
@@ -14,15 +14,15 @@ const kMacDesktopId = <String, String>{
   "macos_service_incompatible": "Layanan tidak tersedia atau tidak kompatibel",
   "macos_service_installed": "Terpasang",
   "macos_service_install_hint":
-      "TUN dan proksi sistem menggunakan layanan ini. Setujui pemasangan sebagai administrator. Usque akan terbuka kembali secara otomatis setelah selesai.",
+      "TUN dan proksi sistem menggunakan layanan ini. Setujui pemasangan sebagai administrator. ZERO akan terbuka kembali secara otomatis setelah selesai.",
   "macos_service_refresh": "Segarkan status layanan",
   "macos_service_more": "Tindakan layanan lainnya",
   "macos_service_status_failed":
       "Status layanan tidak dapat dibaca. Segarkan untuk mencoba lagi.",
   "macos_service_relaunch_failed":
-      "Layanan sudah terpasang. Periksa pemulihan jaringan, lalu tutup dan buka kembali Usque.",
+      "Layanan sudah terpasang. Periksa pemulihan jaringan, lalu tutup dan buka kembali ZERO.",
   "macos_service_helper_missing":
-      "Pasang ulang Usque dari paket yang menyertakan pemasang layanan.",
+      "Pasang ulang ZERO dari paket yang menyertakan pemasang layanan.",
   "macos_service_version": "Versi",
   "macos_service_protected": "Perlindungan jaringan masih aktif.",
   "macos_service_recovery": "Pemulihan jaringan belum selesai.",
@@ -32,7 +32,7 @@ const kMacDesktopId = <String, String>{
   "macos_service_preflight": "Pemeriksaan awal jaringan belum berhasil.",
   "macos_service_failed": "Tindakan belum selesai. Anda dapat mencoba lagi.",
   "macos_service_restart":
-      "Buka kembali Usque untuk menerapkan perubahan layanan.",
+      "Buka kembali ZERO untuk menerapkan perubahan layanan.",
   "macos_service_disconnect":
       "Putuskan koneksi sebelum melakukan pemeliharaan layanan.",
   "macos_service_repair": "Perbaiki / perbarui",
@@ -40,9 +40,9 @@ const kMacDesktopId = <String, String>{
   "macos_service_restore": "Pulihkan jaringan",
   "macos_service_uninstall": "Hapus layanan",
   "macos_install_required":
-      "Seret Usque ke folder Aplikasi, buka salinan tersebut, lalu coba lagi.",
+      "Seret ZERO ke folder Aplikasi, buka salinan tersebut, lalu coba lagi.",
   "macos_login_approval":
-      "Izinkan Usque di Pengaturan Sistem → Umum → Item Masuk, lalu coba lagi.",
+      "Izinkan ZERO di Pengaturan Sistem → Umum → Item Masuk, lalu coba lagi.",
   "macos_login_failed":
       "macOS tidak dapat mengubah item masuk. Periksa Item Masuk di Pengaturan Sistem dan coba lagi.",
   "macos_proxy_agent_required":

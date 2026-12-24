@@ -54,7 +54,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_last_updated_ago': 'Updated {time}',
     'sub_removed_upstream': 'Removed upstream',
     'sub_removed_upstream_hint':
-        'This endpoint is no longer in the latest subscription, so Usque kept it active until you switch.',
+        'This endpoint is no longer in the latest subscription, so ZERO kept it active until you switch.',
     'sub_tier_mismatch':
         'Requires a {tier} account. Switch or choose another subscription.',
     'sub_verify_account':
@@ -80,7 +80,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'Unreachable',
     'sub_probe_cancelled': 'Stopped',
     'sub_domain_unsupported':
-        'Update Usque to connect using domain subscription endpoints.',
+        'Update ZERO to connect using domain subscription endpoints.',
     'sub_err_invalid_name': 'Enter a name of 1–64 characters.',
     'sub_err_invalid_url': 'Enter a valid public https:// URL.',
     'sub_err_empty':
@@ -167,7 +167,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_pin_mismatch': '公钥不匹配',
     'sub_probe_failed': '无法连接',
     'sub_probe_cancelled': '已停止',
-    'sub_domain_unsupported': '请更新 Usque 后再使用域名端点。',
+    'sub_domain_unsupported': '请更新 ZERO 后再使用域名端点。',
     'sub_err_invalid_name': '请输入 1–64 个字符的名称。',
     'sub_err_invalid_url': '请输入有效的公网 https:// 链接。',
     'sub_err_empty': '该列表中未找到可用的公网 MASQUE 端点。',
@@ -249,7 +249,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_pin_mismatch': '公鑰不符',
     'sub_probe_failed': '無法連線',
     'sub_probe_cancelled': '已停止',
-    'sub_domain_unsupported': '請更新 Usque 後再使用域名端點。',
+    'sub_domain_unsupported': '請更新 ZERO 後再使用域名端點。',
     'sub_err_invalid_name': '請輸入 1–64 個字元的名稱。',
     'sub_err_invalid_url': '請輸入有效的公網 https:// 連結。',
     'sub_err_empty': '清單中找不到可用的公網 MASQUE 端點。',
@@ -331,7 +331,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_pin_mismatch': '公鑰不符',
     'sub_probe_failed': '無法連線',
     'sub_probe_cancelled': '已停止',
-    'sub_domain_unsupported': '請更新 Usque 後再使用網域端點。',
+    'sub_domain_unsupported': '請更新 ZERO 後再使用網域端點。',
     'sub_err_invalid_name': '請輸入 1–64 個字元的名稱。',
     'sub_err_invalid_url': '請輸入有效的公網 https:// 網址。',
     'sub_err_empty': '清單中找不到可用的公網 MASQUE 端點。',
@@ -414,7 +414,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_pin_mismatch': 'ピン不一致',
     'sub_probe_failed': '接続不可',
     'sub_probe_cancelled': '停止済み',
-    'sub_domain_unsupported': 'ドメインエンドポイントを使うには Usque を更新してください。',
+    'sub_domain_unsupported': 'ドメインエンドポイントを使うには ZERO を更新してください。',
     'sub_err_invalid_name': '1〜64 文字の名前を入力してください。',
     'sub_err_invalid_url': '有効なパブリック https:// URL を入力してください。',
     'sub_err_empty': '利用可能なパブリック MASQUE エンドポイントが見つかりませんでした。',
@@ -498,7 +498,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_pin_mismatch': '핀 불일치',
     'sub_probe_failed': '연결 불가',
     'sub_probe_cancelled': '중지됨',
-    'sub_domain_unsupported': '도메인 구독 엔드포인트를 사용하려면 Usque를 업데이트하세요.',
+    'sub_domain_unsupported': '도메인 구독 엔드포인트를 사용하려면 ZERO를 업데이트하세요.',
     'sub_err_invalid_name': '1~64자 이름을 입력하세요.',
     'sub_err_invalid_url': '유효한 공용 https:// URL을 입력하세요.',
     'sub_err_empty': '목록에서 사용 가능한 공용 MASQUE 엔드포인트를 찾지 못했습니다.',
@@ -564,7 +564,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_last_updated_ago': 'Actualizada hace {time}',
     'sub_removed_upstream': 'Eliminado del origen',
     'sub_removed_upstream_hint':
-        'Este endpoint ya no aparece en la última lista; Usque lo mantiene activo hasta que cambies.',
+        'Este endpoint ya no aparece en la última lista; ZERO lo mantiene activo hasta que cambies.',
     'sub_tier_mismatch':
         'Requiere una cuenta {tier}. Cambia de cuenta o elige otra suscripción.',
     'sub_verify_account':
@@ -590,7 +590,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'Inaccesible',
     'sub_probe_cancelled': 'Detenido',
     'sub_domain_unsupported':
-        'Actualiza Usque para conectarte mediante endpoints de dominio.',
+        'Actualiza ZERO para conectarte mediante endpoints de dominio.',
     'sub_err_invalid_name': 'Introduce un nombre de 1 a 64 caracteres.',
     'sub_err_invalid_url': 'Introduce una URL pública https:// válida.',
     'sub_err_empty':
@@ -660,7 +660,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_last_updated_ago': 'Atualizada há {time}',
     'sub_removed_upstream': 'Removido na origem',
     'sub_removed_upstream_hint':
-        'Este endpoint saiu da lista recente; o Usque o manterá ativo até você trocar.',
+        'Este endpoint saiu da lista recente; o ZERO o manterá ativo até você trocar.',
     'sub_tier_mismatch':
         'Requer conta {tier}. Troque de conta ou escolha outra assinatura.',
     'sub_verify_account':
@@ -686,7 +686,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'Inacessível',
     'sub_probe_cancelled': 'Interrompido',
     'sub_domain_unsupported':
-        'Atualize o Usque para usar endpoints de domínio em assinaturas.',
+        'Atualize o ZERO para usar endpoints de domínio em assinaturas.',
     'sub_err_invalid_name': 'Informe um nome de 1 a 64 caracteres.',
     'sub_err_invalid_url': 'Informe uma URL https:// pública válida.',
     'sub_err_empty':
@@ -755,7 +755,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_last_updated_ago': 'Mis à jour il y a {time}',
     'sub_removed_upstream': 'Retiré en amont',
     'sub_removed_upstream_hint':
-        'Ce point ne figure plus dans la liste ; Usque le garde actif jusqu’au prochain changement.',
+        'Ce point ne figure plus dans la liste ; ZERO le garde actif jusqu’au prochain changement.',
     'sub_tier_mismatch':
         'Requiert un compte {tier}. Changez de compte ou choisissez un autre abonnement.',
     'sub_verify_account':
@@ -781,7 +781,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'Injoignable',
     'sub_probe_cancelled': 'Arrêté',
     'sub_domain_unsupported':
-        'Mettez à jour Usque pour utiliser des domaines d’abonnement.',
+        'Mettez à jour ZERO pour utiliser des domaines d’abonnement.',
     'sub_err_invalid_name': 'Saisissez un nom de 1 à 64 caractères.',
     'sub_err_invalid_url': 'Saisissez une URL https:// publique valide.',
     'sub_err_empty':
@@ -876,7 +876,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'Onbereikbaar',
     'sub_probe_cancelled': 'Gestopt',
     'sub_domain_unsupported':
-        'Werk Usque bij om domein-eindpunten te gebruiken.',
+        'Werk ZERO bij om domein-eindpunten te gebruiken.',
     'sub_err_invalid_name': 'Voer een naam van 1–64 tekens in.',
     'sub_err_invalid_url': 'Voer een geldige openbare https://-URL in.',
     'sub_err_empty': 'Geen bruikbare openbare MASQUE-eindpunten gevonden.',
@@ -969,7 +969,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'Erişilemiyor',
     'sub_probe_cancelled': 'Durduruldu',
     'sub_domain_unsupported':
-        'Alan adı abonelik uç noktaları için Usque’yu güncelleyin.',
+        'Alan adı abonelik uç noktaları için ZERO’yu güncelleyin.',
     'sub_err_invalid_name': '1–64 karakterlik bir ad girin.',
     'sub_err_invalid_url': 'Geçerli bir genel https:// URL’si girin.',
     'sub_err_empty':
@@ -1063,7 +1063,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'Недоступно',
     'sub_probe_cancelled': 'Остановлено',
     'sub_domain_unsupported':
-        'Обновите Usque для использования доменных конечных точек.',
+        'Обновите ZERO для использования доменных конечных точек.',
     'sub_err_invalid_name': 'Введите название от 1 до 64 символов.',
     'sub_err_invalid_url': 'Введите корректную публичную ссылку https://.',
     'sub_err_empty': 'В списке не найдено доступных публичных точек MASQUE.',
@@ -1155,7 +1155,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'در دسترس نیست',
     'sub_probe_cancelled': 'متوقف شد',
     'sub_domain_unsupported':
-        'برای استفاده از نقاط پایانی دامنه، Usque را به‌روزرسانی کنید.',
+        'برای استفاده از نقاط پایانی دامنه، ZERO را به‌روزرسانی کنید.',
     'sub_err_invalid_name': 'نامی بین ۱ تا ۶۴ نویسه وارد کنید.',
     'sub_err_invalid_url': 'یک نشانی عمومی معتبر https:// وارد کنید.',
     'sub_err_empty': 'هیچ نقطه پایانی عمومی قابل استفاده یافت نشد.',
@@ -1223,7 +1223,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_last_updated_ago': 'حُدِّث قبل {time}',
     'sub_removed_upstream': 'مُزال من المصدر',
     'sub_removed_upstream_hint':
-        'لم تعد هذه النقطة في القائمة الأحدث؛ يُبقيها Usque نشطة حتى تغيّرها.',
+        'لم تعد هذه النقطة في القائمة الأحدث؛ يُبقيها ZERO نشطة حتى تغيّرها.',
     'sub_tier_mismatch': 'يتطلب حساب {tier}. بدّل الحساب أو اختر اشتراكًا آخر.',
     'sub_verify_account':
         'تحقق من هذا الحساب أو حدّثه في الحسابات قبل تفعيل الاشتراك.',
@@ -1248,7 +1248,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'غير متاح',
     'sub_probe_cancelled': 'متوقف',
     'sub_domain_unsupported':
-        'حدّث Usque لاستخدام نقاط النهاية المعتمدة على النطاقات.',
+        'حدّث ZERO لاستخدام نقاط النهاية المعتمدة على النطاقات.',
     'sub_err_invalid_name': 'أدخل اسمًا من ١ إلى ٦٤ حرفًا.',
     'sub_err_invalid_url': 'أدخل رابط https:// عامًا صالحًا.',
     'sub_err_empty': 'لم يُعثَر على نقاط MASQUE عامة صالحة في القائمة.',
@@ -1340,7 +1340,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'Nicht erreichbar',
     'sub_probe_cancelled': 'Gestoppt',
     'sub_domain_unsupported':
-        'Aktualisieren Sie Usque, um Domain-Endpunkte zu verwenden.',
+        'Aktualisieren Sie ZERO, um Domain-Endpunkte zu verwenden.',
     'sub_err_invalid_name': 'Geben Sie 1–64 Zeichen ein.',
     'sub_err_invalid_url':
         'Geben Sie eine gültige öffentliche https://-URL ein.',
@@ -1435,7 +1435,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'Tidak terjangkau',
     'sub_probe_cancelled': 'Dihentikan',
     'sub_domain_unsupported':
-        'Perbarui Usque untuk memakai endpoint domain dari langganan.',
+        'Perbarui ZERO untuk memakai endpoint domain dari langganan.',
     'sub_err_invalid_name': 'Masukkan nama 1–64 karakter.',
     'sub_err_invalid_url': 'Masukkan URL publik https:// yang valid.',
     'sub_err_empty':
@@ -1504,7 +1504,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_last_updated_ago': 'Aggiornato {time} fa',
     'sub_removed_upstream': 'Rimosso alla sorgente',
     'sub_removed_upstream_hint':
-        'Questo endpoint non è più nell’elenco recente; Usque lo mantiene attivo fino al cambio.',
+        'Questo endpoint non è più nell’elenco recente; ZERO lo mantiene attivo fino al cambio.',
     'sub_tier_mismatch':
         'Richiede un account {tier}. Cambia account o scegli un altro abbonamento.',
     'sub_verify_account':
@@ -1530,7 +1530,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'Non raggiungibile',
     'sub_probe_cancelled': 'Fermato',
     'sub_domain_unsupported':
-        'Aggiorna Usque per usare endpoint di dominio negli abbonamenti.',
+        'Aggiorna ZERO per usare endpoint di dominio negli abbonamenti.',
     'sub_err_invalid_name': 'Inserisci un nome da 1 a 64 caratteri.',
     'sub_err_invalid_url': 'Inserisci un URL https:// pubblico valido.',
     'sub_err_empty': 'Nessun endpoint MASQUE pubblico utilizzabile trovato.',
@@ -1598,7 +1598,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_last_updated_ago': 'Odświeżono {time} temu',
     'sub_removed_upstream': 'Usunięto ze źródła',
     'sub_removed_upstream_hint':
-        'Tego punktu nie ma już na liście; Usque zachowa go do czasu przełączenia.',
+        'Tego punktu nie ma już na liście; ZERO zachowa go do czasu przełączenia.',
     'sub_tier_mismatch':
         'Wymaga konta {tier}. Zmień konto lub wybierz inną subskrypcję.',
     'sub_verify_account':
@@ -1624,7 +1624,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'Nieosiągalny',
     'sub_probe_cancelled': 'Zatrzymano',
     'sub_domain_unsupported':
-        'Zaktualizuj Usque, aby korzystać z punktów domenowych.',
+        'Zaktualizuj ZERO, aby korzystać z punktów domenowych.',
     'sub_err_invalid_name': 'Wpisz nazwę o długości 1–64 znaków.',
     'sub_err_invalid_url': 'Podaj prawidłowy publiczny adres https://.',
     'sub_err_empty': 'Nie znaleziono prawidłowych publicznych punktów MASQUE.',
@@ -1718,7 +1718,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'เข้าถึงไม่ได้',
     'sub_probe_cancelled': 'หยุดแล้ว',
     'sub_domain_unsupported':
-        'อัปเดต Usque เพื่อใช้งานปลายทางโดเมนจากรายการสมัคร',
+        'อัปเดต ZERO เพื่อใช้งานปลายทางโดเมนจากรายการสมัคร',
     'sub_err_invalid_name': 'กรอกชื่อความยาว 1–64 อักขระ',
     'sub_err_invalid_url': 'กรอกลิงก์ https:// สาธารณะที่ถูกต้อง',
     'sub_err_empty': 'ไม่พบปลายทาง MASQUE สาธารณะที่ใช้งานได้ในรายการนี้',
@@ -1809,7 +1809,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'Недоступна',
     'sub_probe_cancelled': 'Зупинено',
     'sub_domain_unsupported':
-        'Оновіть Usque для використання доменних точок підписки.',
+        'Оновіть ZERO для використання доменних точок підписки.',
     'sub_err_invalid_name': 'Введіть назву від 1 до 64 символів.',
     'sub_err_invalid_url': 'Введіть дійсну публічну адресу https://.',
     'sub_err_empty': 'У списку не знайдено придатних публічних точок MASQUE.',
@@ -1901,7 +1901,7 @@ const kEndpointSubscriptionCatalogs = <String, Map<String, String>>{
     'sub_probe_failed': 'Không thể kết nối',
     'sub_probe_cancelled': 'Đã dừng',
     'sub_domain_unsupported':
-        'Cập nhật Usque để dùng điểm cuối tên miền từ đăng ký.',
+        'Cập nhật ZERO để dùng điểm cuối tên miền từ đăng ký.',
     'sub_err_invalid_name': 'Nhập tên từ 1–64 ký tự.',
     'sub_err_invalid_url': 'Nhập liên kết https:// công khai hợp lệ.',
     'sub_err_empty': 'Không tìm thấy điểm cuối MASQUE công khai hợp lệ.',

@@ -1281,7 +1281,7 @@ Future<bool> previewAndUseScenario(
   direct: direct,
 );
 
-/// Previews and applies Custom: no selected scene, with Usque's default
+/// Previews and applies Custom: no selected scene, with ZERO's default
 /// scene settings for the current account.
 Future<bool> previewAndUseCustom(BuildContext context, AppController app) =>
     _previewAndUse(context, app, null, app.scenarios.previewReset);

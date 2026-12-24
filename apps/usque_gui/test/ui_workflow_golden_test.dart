@@ -26,10 +26,9 @@ import 'package:usque/state/window_frame.dart';
 import 'package:usque/widgets/chain_proxy_entry.dart';
 import 'package:usque/widgets/chain_source_picker.dart';
 import 'package:usque/widgets/common.dart';
-import 'package:usque/widgets/connection_ring.dart';
+import 'package:usque/widgets/zero/zero_emotion.dart';
 import 'package:usque/widgets/country_flag.dart';
 import 'package:usque/widgets/usque_dialog.dart';
-import 'package:usque/widgets/usque_logo.dart';
 import 'package:usque/widgets/vpn_gate_server_row.dart';
 import 'package:usque/widgets/warp_dns_editor.dart';
 import 'package:usque/widgets/window_titlebar.dart';
@@ -848,18 +847,6 @@ void main() {
         await tester.runAsync(() async {
           final context = tester.element(find.byType(ShellScreen));
           await Future.wait([
-            precacheImage(
-              AssetImage(
-                UsqueLogo.assetFor(dark ? Brightness.dark : Brightness.light),
-              ),
-              context,
-            ),
-            if (phone)
-              precacheImage(
-                const AssetImage('assets/flags/w80/jp.png'),
-                context,
-              ),
-          ]);
         });
         await tester.pumpAndSettle();
         expect(
@@ -937,8 +924,6 @@ void main() {
         final context = tester.element(find.byType(VpnGateChainEditor));
         await Future.wait([
           precacheImage(const AssetImage('assets/flags/w80/jp.png'), context),
-          precacheImage(const AssetImage(UsqueLogo.darkAsset), context),
-        ]);
       });
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -1007,8 +992,6 @@ void main() {
         await Future.wait([
           precacheImage(const AssetImage('assets/flags/w80/jp.png'), context),
           precacheImage(const AssetImage('assets/flags/w80/kr.png'), context),
-          precacheImage(const AssetImage(UsqueLogo.darkAsset), context),
-        ]);
       });
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -1215,7 +1198,7 @@ void main() {
                 reason: reason,
               );
               for (final button in [
-                find.byType(ConnectionRing),
+                find.byType(ZeroConnectButton),
                 for (final key in [
                   'home-tun-switch',
                   'home-system-proxy-switch',
@@ -1260,12 +1243,6 @@ void main() {
               );
               expect(tester.takeException(), isNull, reason: reason);
               if (dpi == 1.25 && !connected && zh) {
-                await tester.runAsync(
-                  () => precacheImage(
-                    const AssetImage(UsqueLogo.lightAsset),
-                    tester.element(find.byType(MaterialApp)),
-                  ),
-                );
                 await tester.pumpAndSettle();
                 await expectLater(
                   find.byKey(boundary),
@@ -1824,14 +1801,6 @@ void main() {
         );
         await tester.runAsync(() async {
           final context = tester.element(find.byType(MaterialApp));
-          await precacheImage(
-            AssetImage(
-              UsqueLogo.assetFor(
-                scene.dark ? Brightness.dark : Brightness.light,
-              ),
-            ),
-            context,
-          );
           if (scene.connected) {
             await precacheImage(
               const AssetImage('assets/flags/w80/sg.png'),
@@ -2027,14 +1996,6 @@ void main() {
             RepaintBoundary(
               key: boundary,
               child: workflowHost(app, dark: !phone, home: child),
-            ),
-          );
-          await tester.runAsync(
-            () => precacheImage(
-              AssetImage(
-                UsqueLogo.assetFor(phone ? Brightness.light : Brightness.dark),
-              ),
-              tester.element(find.byType(MaterialApp)),
             ),
           );
           await tester.pumpAndSettle();

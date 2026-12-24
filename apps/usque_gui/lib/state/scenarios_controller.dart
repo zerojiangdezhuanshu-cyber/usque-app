@@ -472,7 +472,7 @@ class ScenariosController extends ChangeNotifier {
   Future<ScenarioPreview?> previewRestore() =>
       _previewSwitch({'action': 'preview_restore'});
 
-  /// Previews returning to Custom with Usque's default scene settings.
+  /// Previews returning to Custom with ZERO's default scene settings.
   Future<ScenarioPreview?> previewReset() =>
       _previewSwitch({'action': 'preview_reset'});
 

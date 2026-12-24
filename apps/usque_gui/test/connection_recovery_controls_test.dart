@@ -13,7 +13,7 @@ import 'package:usque/screens/home_screen.dart';
 import 'package:usque/services/engine_client.dart';
 import 'package:usque/services/platform_shell_bridge.dart';
 import 'package:usque/state/app_controller.dart';
-import 'package:usque/widgets/connection_ring.dart';
+import 'package:usque/widgets/zero/zero_emotion.dart';
 
 import 'app_test.dart' show FakeEngineClient;
 
@@ -230,7 +230,7 @@ void main() {
       await _pumpHome(tester, controller);
       await tester.pump();
 
-      await tester.tap(find.byType(ConnectionRing));
+      await tester.tap(find.byType(ZeroConnectButton));
       await tester.pumpAndSettle();
       expect(engine.disconnectCalls, 1);
       expect(find.byType(AlertDialog), findsNothing);
@@ -399,7 +399,7 @@ void main() {
       expect(controller.connectionActionEnabled, isTrue);
       expect(find.text('Cancel'), findsOneWidget);
 
-      await tester.tap(find.byType(ConnectionRing));
+      await tester.tap(find.byType(ZeroConnectButton));
       await tester.pump();
       expect(engine.disconnectCalls, 1);
 
@@ -525,11 +525,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final ring = find.byType(ConnectionRing);
+      final ring = find.byType(ZeroConnectButton);
       expect(app.canDisconnectProtectedError, isTrue);
       expect(app.connectionActionDisconnects, isTrue);
       expect(
-        tester.widget<ConnectionRing>(ring).actionLabel,
+        tester.widget<ZeroConnectButton>(ring).actionLabel,
         'Retry disconnecting',
       );
       expect(app.lastError, app.strings.get('disconnect_cleanup_failed'));
@@ -549,7 +549,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(app.canDisconnectProtectedError, isFalse);
-      expect(tester.widget<ConnectionRing>(ring).onPressed, isNull);
+      expect(tester.widget<ZeroConnectButton>(ring).onPressed, isNull);
     });
   }
   test(
@@ -668,9 +668,9 @@ void main() {
 
       expect(controller.canDisconnectProtectedError, isTrue);
       expect(controller.connectionActionDisconnects, isTrue);
-      final ring = find.byType(ConnectionRing);
+      final ring = find.byType(ZeroConnectButton);
       expect(
-        tester.widget<ConnectionRing>(ring).actionLabel,
+        tester.widget<ZeroConnectButton>(ring).actionLabel,
         'Retry disconnecting',
       );
       expect(
@@ -1255,8 +1255,8 @@ void main() {
         expect(app.lastError, isNotNull);
         engine.emit(const EngineSnapshot(phase: ConnectionPhase.disconnected));
         await tester.pump();
-        final ring = find.byType(ConnectionRing);
-        expect(tester.widget<ConnectionRing>(ring).actionLabel, 'Connect');
+        final ring = find.byType(ZeroConnectButton);
+        expect(tester.widget<ZeroConnectButton>(ring).actionLabel, 'Connect');
         expect(app.lastError, isNull);
         expect(app.connectionActionDisconnects, isFalse);
         expect(trayUpdates.last['connected'], isFalse);
@@ -1290,12 +1290,12 @@ void main() {
         ..disconnectError = permission;
       final app = await engine.openController();
       await _pumpHome(tester, app);
-      final ring = find.byType(ConnectionRing);
+      final ring = find.byType(ZeroConnectButton);
       await app.disconnect();
       await tester.pump();
       expect(app.lastError, app.strings.get('macos_proxy_permission'));
       expect(
-        tester.widget<ConnectionRing>(ring).actionLabel,
+        tester.widget<ZeroConnectButton>(ring).actionLabel,
         'Retry disconnecting',
       );
       engine.snapshotReply = const EngineSnapshot(
@@ -1305,7 +1305,7 @@ void main() {
       await app.refreshSnapshot(silent: true);
       await tester.pump();
       expect(
-        tester.widget<ConnectionRing>(ring).actionLabel,
+        tester.widget<ZeroConnectButton>(ring).actionLabel,
         'Retry disconnecting',
       );
       engine.disconnectError = null;
@@ -1317,7 +1317,7 @@ void main() {
       engine.connectError = permission;
       await app.connectOrDisconnect();
       await tester.pumpAndSettle();
-      expect(tester.widget<ConnectionRing>(ring).actionLabel, 'Retry');
+      expect(tester.widget<ZeroConnectButton>(ring).actionLabel, 'Retry');
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );

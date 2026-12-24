@@ -33,10 +33,10 @@ import 'package:usque/services/update_downloader.dart';
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/widgets/clear_data_panel.dart';
 import 'package:usque/widgets/common.dart';
-import 'package:usque/widgets/connection_ring.dart';
+import 'package:usque/widgets/zero/zero_design.dart';
+import 'package:usque/widgets/zero/zero_emotion.dart';
 import 'package:usque/widgets/controller_selector.dart';
 import 'package:usque/widgets/profile_identity_dialog.dart';
-import 'package:usque/widgets/usque_logo.dart';
 
 class FakeEngineClient
     implements
@@ -1189,7 +1189,7 @@ void main() {
           home: Scaffold(body: HomeScreen(controller: controller)),
         ),
       );
-      final ring = tester.widget<ConnectionRing>(find.byType(ConnectionRing));
+      final ring = tester.widget<ZeroConnectButton>(find.byType(ZeroConnectButton));
       expect(ring.busy, isTrue);
       expect(ring.onPressed, isNotNull);
       ring.onPressed!();
@@ -3607,17 +3607,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(SafeArea), findsAtLeastNWidgets(2));
-    expect(find.text('Usque'), findsOneWidget);
+    expect(find.text('ZERO'), findsOneWidget);
     expect(
       find.byWidgetPredicate(
-        (widget) =>
-            widget is Image &&
-            widget.image is AssetImage &&
-            <String>{
-              UsqueLogo.lightAsset,
-              UsqueLogo.darkAsset,
-            }.contains((widget.image as AssetImage).assetName) &&
-            widget.width == 40,
+        (widget) => widget is ZeroMark && widget.size == 40,
       ),
       findsOneWidget,
     );
@@ -3867,18 +3860,11 @@ void main() {
     expect(railWidget.extended, isTrue);
     final Finder brand = find.descendant(
       of: rail,
-      matching: find.text('Usque'),
+      matching: find.text('ZERO'),
     );
     final Finder brandIcon = find.byWidgetPredicate(
-      (widget) =>
-          widget is Image &&
-          widget.image is AssetImage &&
-          <String>{
-            UsqueLogo.lightAsset,
-            UsqueLogo.darkAsset,
-          }.contains((widget.image as AssetImage).assetName) &&
-          widget.width == 30,
-    );
+        (widget) => widget is ZeroMark && widget.size == 30,
+      );
     final Finder homeIcon = find.descendant(
       of: rail,
       matching: find.byIcon(LucideIcons.house),
@@ -3915,17 +3901,10 @@ void main() {
     expect(railWidget.extended, isFalse);
     expect(railWidget.labelType, NavigationRailLabelType.all);
     final Finder brandIcon = find.byWidgetPredicate(
-      (widget) =>
-          widget is Image &&
-          widget.image is AssetImage &&
-          <String>{
-            UsqueLogo.lightAsset,
-            UsqueLogo.darkAsset,
-          }.contains((widget.image as AssetImage).assetName) &&
-          widget.width == 30,
-    );
+        (widget) => widget is ZeroMark && widget.size == 30,
+      );
     expect(
-      find.descendant(of: rail, matching: find.text('Usque')),
+      find.descendant(of: rail, matching: find.text('ZERO')),
       findsNothing,
     );
     expect(brandIcon, findsNothing);
@@ -4985,7 +4964,7 @@ void main() {
       expect(find.text('IPv6'), findsNothing);
       expect(find.text('Not available'), findsNothing);
 
-      final Rect heroRect = tester.getRect(find.byType(ConnectionRing));
+      final Rect heroRect = tester.getRect(find.byType(ZeroConnectButton));
       final Rect locationRect = tester.getRect(
         find.byKey(const ValueKey('home-exit-location')),
       );
@@ -5126,7 +5105,7 @@ void main() {
       expect(find.text('Network quality'), findsNothing);
       expect(find.byKey(const ValueKey('home-diagnostics')), findsNothing);
       expect(find.byKey(const ValueKey('home-network-quality')), findsNothing);
-      final ring = tester.widget<ConnectionRing>(find.byType(ConnectionRing));
+      final ring = tester.widget<ZeroConnectButton>(find.byType(ZeroConnectButton));
       expect(ring.onPressed, isNull);
     },
     variant: TargetPlatformVariant({

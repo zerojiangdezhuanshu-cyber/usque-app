@@ -2,10 +2,10 @@ const kMacDesktopFr = <String, String>{
   "macos_keychain_locked":
       "Connectez-vous pour déverrouiller ce compte dans le trousseau.",
   "macos_keychain_permission":
-      "L’accès au compte est en attente. Cliquez sur « Connecter » pour réessayer et autorisez Usque à lire le compte dans votre trousseau de session.",
+      "L’accès au compte est en attente. Cliquez sur « Connecter » pour réessayer et autorisez ZERO à lire le compte dans votre trousseau de session.",
   "macos_keychain_unlock_title": "Autoriser l’accès au trousseau",
   "macos_keychain_unlock_body":
-      "macOS demande votre accord avant qu’Usque puisse ouvrir vos comptes enregistrés. Saisissez votre mot de passe de session et choisissez « Toujours autoriser ». Une seule autorisation ouvre tous les comptes jusqu’à la prochaine mise à jour d’Usque.",
+      "macOS demande votre accord avant qu’ZERO puisse ouvrir vos comptes enregistrés. Saisissez votre mot de passe de session et choisissez « Toujours autoriser ». Une seule autorisation ouvre tous les comptes jusqu’à la prochaine mise à jour d’ZERO.",
   "macos_keychain_unlock": "Autoriser l’accès",
   "macos_service_title": "Service d’arrière-plan de macOS",
   "macos_service_admin_hint":
@@ -14,15 +14,15 @@ const kMacDesktopFr = <String, String>{
   "macos_service_incompatible": "Service indisponible ou incompatible",
   "macos_service_installed": "Installé",
   "macos_service_install_hint":
-      "TUN et le proxy système utilisent ce service. Autorisez son installation en tant qu’administrateur. Usque se rouvrira automatiquement une fois l’installation terminée.",
+      "TUN et le proxy système utilisent ce service. Autorisez son installation en tant qu’administrateur. ZERO se rouvrira automatiquement une fois l’installation terminée.",
   "macos_service_refresh": "Actualiser l’état du service",
   "macos_service_more": "Autres actions sur le service",
   "macos_service_status_failed":
       "Impossible de lire l’état du service. Actualisez pour réessayer.",
   "macos_service_relaunch_failed":
-      "Service installé. Vérifiez que le réseau est rétabli, puis quittez et rouvrez Usque.",
+      "Service installé. Vérifiez que le réseau est rétabli, puis quittez et rouvrez ZERO.",
   "macos_service_helper_missing":
-      "Réinstallez Usque à partir d’un paquet contenant le programme d’installation du service.",
+      "Réinstallez ZERO à partir d’un paquet contenant le programme d’installation du service.",
   "macos_service_version": "Version",
   "macos_service_protected": "La protection réseau est toujours active.",
   "macos_service_recovery": "La restauration du réseau est incomplète.",
@@ -33,7 +33,7 @@ const kMacDesktopFr = <String, String>{
       "La vérification préalable du réseau n’a pas abouti.",
   "macos_service_failed": "L’opération n’a pas abouti. Vous pouvez réessayer.",
   "macos_service_restart":
-      "Rouvrez Usque pour appliquer les modifications du service.",
+      "Rouvrez ZERO pour appliquer les modifications du service.",
   "macos_service_disconnect":
       "Déconnectez-vous avant d’intervenir sur le service.",
   "macos_service_repair": "Réparer / mettre à jour",
@@ -41,9 +41,9 @@ const kMacDesktopFr = <String, String>{
   "macos_service_restore": "Restaurer le réseau",
   "macos_service_uninstall": "Désinstaller le service",
   "macos_install_required":
-      "Faites glisser Usque dans Applications, ouvrez cette copie et réessayez.",
+      "Faites glisser ZERO dans Applications, ouvrez cette copie et réessayez.",
   "macos_login_approval":
-      "Autorisez Usque dans Réglages Système → Général → Ouverture, puis réessayez.",
+      "Autorisez ZERO dans Réglages Système → Général → Ouverture, puis réessayez.",
   "macos_login_failed":
       "macOS n’a pas pu modifier l’élément d’ouverture. Vérifiez les éléments d’ouverture dans Réglages Système et réessayez.",
   "macos_proxy_agent_required":

@@ -2,10 +2,10 @@ const kMacDesktopDe = <String, String>{
   "macos_keychain_locked":
       "Stelle eine Verbindung her, um diesen Account im Schlüsselbund zu entsperren.",
   "macos_keychain_permission":
-      "Der Zugriff auf den Account steht noch aus. Klicke erneut auf „Verbinden“ und erlaube Usque, den Account aus deinem Anmeldeschlüsselbund zu lesen.",
+      "Der Zugriff auf den Account steht noch aus. Klicke erneut auf „Verbinden“ und erlaube ZERO, den Account aus deinem Anmeldeschlüsselbund zu lesen.",
   "macos_keychain_unlock_title": "Zugriff auf den Schlüsselbund erlauben",
   "macos_keychain_unlock_body":
-      "macOS fragt nach deiner Zustimmung, bevor Usque deine gespeicherten Accounts öffnen kann. Gib dein Anmeldepasswort ein und wähle „Immer erlauben“. Eine Zustimmung öffnet alle Accounts bis zum nächsten Update von Usque.",
+      "macOS fragt nach deiner Zustimmung, bevor ZERO deine gespeicherten Accounts öffnen kann. Gib dein Anmeldepasswort ein und wähle „Immer erlauben“. Eine Zustimmung öffnet alle Accounts bis zum nächsten Update von ZERO.",
   "macos_keychain_unlock": "Zugriff erlauben",
   "macos_service_title": "macOS-Hintergrunddienst",
   "macos_service_admin_hint":
@@ -14,15 +14,15 @@ const kMacDesktopDe = <String, String>{
   "macos_service_incompatible": "Dienst nicht verfügbar oder inkompatibel",
   "macos_service_installed": "Installiert",
   "macos_service_install_hint":
-      "TUN und der Systemproxy verwenden diesen Dienst. Bestätige die Installation mit Administratorrechten. Nach Abschluss öffnet sich Usque automatisch erneut.",
+      "TUN und der Systemproxy verwenden diesen Dienst. Bestätige die Installation mit Administratorrechten. Nach Abschluss öffnet sich ZERO automatisch erneut.",
   "macos_service_refresh": "Dienststatus aktualisieren",
   "macos_service_more": "Weitere Dienstaktionen",
   "macos_service_status_failed":
       "Der Dienststatus konnte nicht gelesen werden. Aktualisiere die Anzeige und versuche es erneut.",
   "macos_service_relaunch_failed":
-      "Der Dienst ist installiert. Prüfe, ob das Netzwerk wiederhergestellt ist, beende Usque und öffne es erneut.",
+      "Der Dienst ist installiert. Prüfe, ob das Netzwerk wiederhergestellt ist, beende ZERO und öffne es erneut.",
   "macos_service_helper_missing":
-      "Installiere Usque mit einem Paket neu, das das Installationsprogramm für den Dienst enthält.",
+      "Installiere ZERO mit einem Paket neu, das das Installationsprogramm für den Dienst enthält.",
   "macos_service_version": "Version",
   "macos_service_protected": "Der Netzwerkschutz ist weiterhin aktiv.",
   "macos_service_recovery":
@@ -34,7 +34,7 @@ const kMacDesktopDe = <String, String>{
   "macos_service_failed":
       "Der Vorgang wurde nicht abgeschlossen. Du kannst es erneut versuchen.",
   "macos_service_restart":
-      "Öffne Usque erneut, um die Änderung am Dienst zu übernehmen.",
+      "Öffne ZERO erneut, um die Änderung am Dienst zu übernehmen.",
   "macos_service_disconnect":
       "Trenne die Verbindung, bevor du den Dienst wartest.",
   "macos_service_repair": "Reparieren / aktualisieren",
@@ -42,9 +42,9 @@ const kMacDesktopDe = <String, String>{
   "macos_service_restore": "Netzwerk wiederherstellen",
   "macos_service_uninstall": "Dienst deinstallieren",
   "macos_install_required":
-      "Ziehe Usque in den Ordner „Programme“, öffne diese Kopie und versuche es erneut.",
+      "Ziehe ZERO in den Ordner „Programme“, öffne diese Kopie und versuche es erneut.",
   "macos_login_approval":
-      "Erlaube Usque unter Systemeinstellungen → Allgemein → Anmeldeobjekte und versuche es erneut.",
+      "Erlaube ZERO unter Systemeinstellungen → Allgemein → Anmeldeobjekte und versuche es erneut.",
   "macos_login_failed":
       "macOS konnte das Anmeldeobjekt nicht ändern. Prüfe die Anmeldeobjekte in den Systemeinstellungen und versuche es erneut.",
   "macos_proxy_agent_required":

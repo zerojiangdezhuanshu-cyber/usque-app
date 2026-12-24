@@ -54,7 +54,7 @@ const kProtonId = <String, String>{
   'failed': 'Penyiapan Proton gagal. Coba lagi saat Anda siap.',
   'result_unconfirmed':
       'Hasil penyiapan Proton belum dikonfirmasi. Muat ulang status untuk melanjutkan atau batalkan penyiapan yang ada sebelum memulai lagi.',
-  'unavailable': 'Proton VPN tidak tersedia di versi Usque ini.',
+  'unavailable': 'Proton VPN tidak tersedia di versi ZERO ini.',
   'bad_credentials':
       'Periksa nama pengguna Proton, kata sandi, atau kode autentikator Anda.',
   'rate_limited':

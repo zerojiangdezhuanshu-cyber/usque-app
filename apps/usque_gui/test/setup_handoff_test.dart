@@ -6,7 +6,7 @@ import 'package:usque/core/usque_theme.dart';
 import 'package:usque/screens/onboarding_screen.dart';
 import 'package:usque/screens/shell_screen.dart';
 import 'package:usque/state/app_controller.dart';
-import 'package:usque/widgets/usque_logo.dart';
+import 'package:usque/widgets/zero/zero_design.dart';
 
 import 'app_test.dart' show FakeEngineClient, advanceToOnboardingIdentity;
 
@@ -38,7 +38,7 @@ Future<void> _pumpUntilShell(WidgetTester tester) async {
 
 Finder _setupLogo() => find.descendant(
   of: find.byType(OnboardingScreen),
-  matching: find.byType(UsqueLogo),
+  matching: find.byType(ZeroMark),
 );
 
 void main() {
@@ -111,7 +111,7 @@ void main() {
     final rail = find.byType(NavigationRail);
     final railLogo = find.descendant(
       of: rail,
-      matching: find.byType(UsqueLogo),
+      matching: find.byType(ZeroMark),
     );
     expect(tester.getRect(railLogo), ShellScreen.railBrandLogo);
     expect(

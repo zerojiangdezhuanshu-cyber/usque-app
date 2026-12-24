@@ -54,7 +54,7 @@ const kProtonVi = <String, String>{
   'failed': 'Thiết lập Proton thất bại. Hãy thử lại khi sẵn sàng.',
   'result_unconfirmed':
       'Kết quả thiết lập Proton chưa được xác nhận. Làm mới trạng thái để tiếp tục hoặc hủy thiết lập hiện tại trước khi bắt đầu lại.',
-  'unavailable': 'Proton VPN không khả dụng trong phiên bản Usque này.',
+  'unavailable': 'Proton VPN không khả dụng trong phiên bản ZERO này.',
   'bad_credentials':
       'Kiểm tra tên người dùng Proton, mật khẩu hoặc mã xác thực.',
   'rate_limited': 'Proton đã giới hạn yêu cầu này. Hãy đợi trước khi thử lại.',

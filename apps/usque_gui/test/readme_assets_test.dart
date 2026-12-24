@@ -28,7 +28,7 @@ import 'package:usque/services/engine_client.dart';
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/state/network_quality_controller.dart';
 import 'package:usque/state/window_frame.dart';
-import 'package:usque/widgets/usque_logo.dart';
+import 'package:usque/widgets/zero/zero_design.dart';
 import 'package:usque/widgets/window_titlebar.dart';
 
 import 'quality_test_support.dart' show qualityFixture;
@@ -314,12 +314,6 @@ Future<void> _precache(
   await tester.runAsync(() async {
     final context = tester.element(find.byType(MaterialApp).first);
     await Future.wait([
-      precacheImage(
-        AssetImage(
-          UsqueLogo.assetFor(dark ? Brightness.dark : Brightness.light),
-        ),
-        context,
-      ),
       precacheImage(const AssetImage('assets/flags/w80/sg.png'), context),
       for (final provider in extra) precacheImage(provider, context),
     ]);
@@ -510,14 +504,14 @@ class _Banner extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               // 128 logical pixels at 2x is the bundled logo's native size.
-              const UsqueLogo(size: 128),
+              const ZeroMark(size: 128),
               const SizedBox(width: 48),
               Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Usque',
+                    'ZERO',
                     style: TextStyle(
                       fontFamily: UsqueFonts.display,
                       fontWeight: FontWeight.w700,
@@ -617,10 +611,10 @@ class _SocialPreview extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      const UsqueLogo(size: 96),
+                      const ZeroMark(size: 96),
                       const SizedBox(width: 24),
                       Text(
-                        'Usque',
+                        'ZERO',
                         style: TextStyle(
                           fontFamily: UsqueFonts.display,
                           fontWeight: FontWeight.w700,

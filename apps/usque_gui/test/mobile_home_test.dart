@@ -5,7 +5,7 @@ import 'package:usque/models/app_models.dart';
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/state/network_quality_controller.dart';
 import 'package:usque/widgets/common.dart';
-import 'package:usque/widgets/connection_ring.dart';
+import 'package:usque/widgets/zero/zero_emotion.dart';
 import 'package:usque/widgets/live_duration.dart';
 import 'package:usque/widgets/traffic_chart.dart';
 
@@ -171,7 +171,7 @@ void main() {
         // The output card sits beside the session card, not below it.
         expect(
           tester.getRect(find.byKey(const ValueKey('home-local-proxies'))).left,
-          greaterThan(tester.getRect(find.byType(ConnectionRing)).right),
+          greaterThan(tester.getRect(find.byType(ZeroConnectButton)).right),
           reason: reason,
         );
       }
@@ -407,7 +407,7 @@ void main() {
         ..sample(2);
       await _show(tester, fixture);
       expect(find.byType(StatusPill), findsNothing);
-      final ring = tester.getRect(find.byType(ConnectionRing));
+      final ring = tester.getRect(find.byType(ZeroConnectButton));
       expect(ring.center.dx, closeTo(375 / 2, 0.1));
       final traffic = tester.getRect(
         find.byKey(const ValueKey('home-traffic')),
@@ -415,7 +415,8 @@ void main() {
       final status = tester.getRect(find.byKey(const ValueKey('home-status')));
       expect(traffic.top, greaterThan(ring.bottom));
       expect(status.top, greaterThan(traffic.bottom));
-      expect(find.byType(Panel), findsNWidgets(2));
+      expect(find.byKey(const ValueKey('home-connection-config')), findsOneWidget);
+      expect(find.byType(Panel), findsAtLeastNWidgets(3));
       expect(find.text('Singapore'), findsOneWidget);
       expect(
         tester.getRect(find.text('Singapore')).top,
@@ -536,7 +537,7 @@ void main() {
       expect(find.text('Recovery requires attention.'), findsOneWidget);
       expect(find.text('Retry'), findsNothing);
       expect(
-        tester.widget<ConnectionRing>(find.byType(ConnectionRing)).onPressed,
+        tester.widget<ZeroConnectButton>(find.byType(ZeroConnectButton)).onPressed,
         isNull,
       );
       expect(find.byKey(const ValueKey('home-diagnostics')), findsNothing);

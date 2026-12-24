@@ -701,7 +701,7 @@ class AppController extends ChangeNotifier {
         } on Object {
           throw const EngineException(
             'MACOS_SERVICE_RELAUNCH_FAILED',
-            'The service is installed. Reopen Usque.',
+            'The service is installed. Reopen ZERO.',
           );
         }
       } else {
@@ -2660,7 +2660,7 @@ class AppController extends ChangeNotifier {
         if (disconnected.phase != ConnectionPhase.disconnected) {
           throw const EngineException(
             'UPDATE_DISCONNECT_FAILED',
-            'Usque could not disconnect safely before installing the update.',
+            'ZERO could not disconnect safely before installing the update.',
           );
         }
         snapshot = disconnected;
@@ -3526,7 +3526,7 @@ class AppController extends ChangeNotifier {
   ProfileIdentityState identityState(String profileId) =>
       profileIdentityStates[profileId] ?? ProfileIdentityState.missing;
 
-  /// macOS asks once per Usque build before the Engine may open saved
+  /// macOS asks once per ZERO build before the Engine may open saved
   /// accounts. One approval opens every account, so the request can come from
   /// an explained action instead of from the middle of a connection attempt.
   bool get keychainAccessPending =>

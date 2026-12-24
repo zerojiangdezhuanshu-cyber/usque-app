@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/app_strings.dart';
 import '../../core/chain_home_status.dart';
@@ -9,11 +12,13 @@ import '../../core/chain_strings.dart';
 import '../../core/usque_motion.dart';
 import '../../core/usque_theme.dart';
 import '../../models/app_models.dart';
+import '../../models/openvpn_buff.dart';
 import '../../state/app_controller.dart';
 import '../chain_exit_summary.dart';
 import '../chain_source_icon.dart';
 import '../common.dart';
 import '../controller_selector.dart';
+import '../live_duration.dart';
 import 'home_details.dart';
 import 'home_endpoint_subscription.dart';
 import 'home_scenario.dart';
@@ -543,4 +548,146 @@ class HomeCurrentNodeCard extends StatelessWidget {
           );
         },
       );
+}
+
+/// Current connection config, shown in the space freed by the smaller
+/// connect button. Every row reads the real snapshot/profile/stored Buff
+/// settings; unknown values are hidden, never invented.
+class HomeConnectionConfigCard extends StatelessWidget {
+  const HomeConnectionConfigCard({
+    required this.controller,
+    required this.strings,
+    super.key,
+  });
+  final AppController controller;
+  final AppStrings strings;
+
+  @override
+  Widget build(BuildContext context) => ControllerSelector<String>(
+    controller: controller,
+    active: (app) => app.section == AppSection.home,
+    // Rebuild when any displayed real value changes.
+    selector: (app) {
+      final s = app.snapshot;
+      final p = app.activeProfile;
+      return [
+        s.phase, s.transport, s.addressFamily, s.connectedAt,
+        s.exit.location, s.exit.ipv4, s.chainExit.currentProfile?.name,
+        s.chainExit.currentProfile?.host, s.chainExit.currentProfile?.port,
+        s.chainExit.currentProfile?.protocol, s.chainExit.activeEndpoint,
+        s.vpnGate.server?.hostname, s.vpnGate.server?.protocol,
+        p.endpointSelection, p.endpointIpv4, p.endpointPort, p.dnsIpv4,
+        p.mtu, p.killSwitch, s.killSwitchState,
+      ].join('|');
+    },
+    builder: (context, _) => FutureBuilder<OvpnBuffSettings>(
+      future: _loadBuff(),
+      builder: (context, buffSnap) =>
+          _build(context, buffSnap.data ?? const OvpnBuffSettings()),
+    ),
+  );
+
+  static Future<OvpnBuffSettings> _loadBuff() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('zero_ovpn_buff');
+      if (raw != null) return OvpnBuffSettings.fromJson(jsonDecode(raw));
+    } on Object {
+      // Fall through to the real default preset （日常稳定）.
+    }
+    return const OvpnBuffSettings();
+  }
+
+  Widget _build(BuildContext context, OvpnBuffSettings buff) {
+    final theme = Theme.of(context);
+    final s = controller.snapshot;
+    final p = controller.activeProfile;
+    final chain = s.chainExit.currentProfile;
+    final gate = s.vpnGate.server;
+    String proto(String? v) => switch (v) {
+      'openvpn_tcp' => 'OpenVPN TCP',
+      'openvpn_udp' => 'OpenVPN UDP',
+      'wireguard' => 'WireGuard',
+      'tcp' => 'OpenVPN TCP',
+      'udp' => 'OpenVPN UDP',
+      _ => v ?? '',
+    };
+    final transport = [
+      if (s.transport?.isNotEmpty ?? false) s.transport!,
+      if (chain != null) proto(chain.protocol),
+      if (chain == null && gate?.protocol != null) proto(gate!.protocol),
+      if (s.addressFamily?.isNotEmpty ?? false) s.addressFamily!,
+    ].where((v) => v.isNotEmpty).join(' · ');
+    final presetLabel = ovpnBuffPresets
+        .where((e) => e.$1 == buff.preset)
+        .map((e) => e.$2)
+        .firstOrNull;
+    final rows = <(String, String)>[
+      if (s.isConnected && s.exit.location.isNotEmpty)
+        ('出口地区', s.exit.location),
+      if (s.isConnected && (s.exit.ipv4?.isNotEmpty ?? false))
+        ('出口 IP', s.exit.ipv4!),
+      if (chain != null) ('当前节点', '${chain.name} · ${chain.host}:${chain.port}'),
+      if (chain == null && gate != null)
+        ('当前节点', '${gate.countryName ?? gate.hostname} · ${gate.ip}'),
+      if (transport.isNotEmpty) ('传输方式', transport),
+      (
+        'WARP 端点',
+        s.chainExit.activeEndpoint ??
+            (p.endpointSelection == EndpointSelection.custom
+                ? '${p.endpointIpv4}:${p.endpointPort}'
+                : '自动分配'),
+      ),
+      (
+        'DNS',
+        chain != null && chain.dns.isNotEmpty
+            ? chain.dns.join(' · ')
+            : p.dnsIpv4,
+      ),
+      ('MTU', chain?.mtu != null ? '${chain!.mtu}' : 'WARP ${p.mtu} · OpenVPN ${buff.mtu}'),
+      if (presetLabel != null)
+        ('OpenVPN 预设', '$presetLabel · ${buff.mode == 'warp' ? 'WARP→OpenVPN' : '直连'}'),
+      (
+        'Kill Switch',
+        strings.get(killSwitchStatusKey(profile: p, snapshot: s)),
+      ),
+    ];
+    return Panel(
+      key: const ValueKey('home-connection-config'),
+      padding: const EdgeInsetsDirectional.fromSTEB(20, 16, 20, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '当前连接配置',
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: UsqueSpace.s),
+          for (final (label, value) in rows) ...[
+            ReadoutRow(
+              label: label,
+              value: Text(
+                  value,
+                  textAlign: TextAlign.end,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall,
+                ),
+            ),
+            const SizedBox(height: UsqueSpace.s),
+          ],
+          if (s.connectedAt != null)
+            ReadoutRow(
+              label: strings.get('duration'),
+              value: LiveDuration(
+                since: s.connectedAt,
+                style: UsqueTheme.readout(context, size: 14),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

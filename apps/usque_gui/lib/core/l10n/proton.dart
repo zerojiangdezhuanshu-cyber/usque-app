@@ -75,7 +75,7 @@ const kProtonEn = <String, String>{
   'failed': 'Proton setup failed. Retry when you are ready.',
   'result_unconfirmed':
       'The Proton setup result is not confirmed. Refresh status to continue or cancel the existing setup before starting again.',
-  'unavailable': 'Proton VPN is unavailable in this version of Usque.',
+  'unavailable': 'Proton VPN is unavailable in this version of ZERO.',
   'bad_credentials':
       'Check your Proton username, password or authenticator code.',
   'rate_limited': 'Proton limited this request. Wait before trying again.',
@@ -205,7 +205,7 @@ const kProtonZhCn = <String, String>{
   'cancelled': '已取消设置',
   'failed': 'Proton 设置失败，可稍后重试。',
   'result_unconfirmed': 'Proton 设置结果尚未确认。请刷新状态，继续或取消已有任务后再重新开始。',
-  'unavailable': '此版本的 Usque 不支持 Proton VPN。',
+  'unavailable': '此版本的 ZERO 不支持 Proton VPN。',
   'bad_credentials': '请检查 Proton 用户名、密码或身份验证器验证码。',
   'rate_limited': 'Proton 限制了此请求，请稍后再试。',
   'network': '无法连接 Proton，请检查当前网络或 VPN 后重试。',

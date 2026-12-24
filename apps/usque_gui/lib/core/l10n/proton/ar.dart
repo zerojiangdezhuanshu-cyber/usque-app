@@ -52,7 +52,7 @@ const kProtonAr = <String, String>{
   'failed': 'فشل إعداد Proton. أعد المحاولة عندما تكون مستعدًا.',
   'result_unconfirmed':
       'لم تُؤكّد نتيجة إعداد Proton. حدّث الحالة للمتابعة أو ألغِ الإعداد الحالي قبل البدء مجددًا.',
-  'unavailable': 'Proton VPN غير متاح في هذا الإصدار من Usque.',
+  'unavailable': 'Proton VPN غير متاح في هذا الإصدار من ZERO.',
   'bad_credentials':
       'تحقق من اسم مستخدم Proton أو كلمة المرور أو رمز المصادقة.',
   'rate_limited': 'قيّد Proton هذا الطلب. انتظر قبل إعادة المحاولة.',

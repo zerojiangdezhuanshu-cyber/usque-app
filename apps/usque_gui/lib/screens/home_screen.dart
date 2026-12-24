@@ -106,6 +106,8 @@ class HomeScreen extends StatelessWidget {
                 ],
               ),
               SizedBox(height: UsqueSpace.xs + expansion * UsqueSpace.m),
+              HomeConnectionConfigCard(controller: controller, strings: strings),
+              const SizedBox(height: UsqueSpace.m),
               HomeTrafficCard(
                 controller: controller,
                 compact: true,
@@ -207,8 +209,8 @@ class _DesktopHome extends StatelessWidget {
         final outputsWidth = width >= 960 ? 340.0 : 312.0;
         final heroInner = width - _cardGap - outputsWidth - 2 * _heroPadding;
         final ring = (heroInner - _readoutMin - UsqueSpace.xl).clamp(
-          200.0,
-          264.0,
+          140.0,
+          185.0,
         );
         return FillColumn(
           maxLastExtent: _maxTrafficExtent,
@@ -251,7 +253,7 @@ class _DesktopHome extends StatelessWidget {
       // enough, and moves above them otherwise.
       final heroInner = width - 2 * _heroPadding;
       final ring = heroInner >= 520 && !largeText
-          ? (heroInner - _readoutMin - UsqueSpace.xl).clamp(200.0, 264.0)
+          ? (heroInner - _readoutMin - UsqueSpace.xl).clamp(140.0, 185.0)
           : null;
       return FillColumn(
         maxLastExtent: _maxTrafficExtent,

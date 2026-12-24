@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usque/models/app_models.dart';
-import 'package:usque/widgets/connection_ring.dart';
+import 'package:usque/widgets/zero/zero_emotion.dart';
 import 'package:usque/widgets/usque_dialog.dart';
 
 import 'ui_workflow_test.dart';
@@ -36,9 +36,9 @@ void main() {
             find.widgetWithText(OutlinedButton, app.strings.get('retry')),
             findsNothing,
           );
-          final ring = find.byType(ConnectionRing);
+          final ring = find.byType(ZeroConnectButton);
           expect(
-            tester.widget<ConnectionRing>(ring).actionLabel,
+            tester.widget<ZeroConnectButton>(ring).actionLabel,
             app.strings.get('retry'),
           );
           await tester.tap(
@@ -64,9 +64,9 @@ void main() {
     app.snapshot = const EngineSnapshot(phase: ConnectionPhase.error);
     await tester.pumpWidget(workflowHost(app));
     await tester.pumpAndSettle();
-    final ring = find.byType(ConnectionRing);
+    final ring = find.byType(ZeroConnectButton);
     expect(
-      tester.widget<ConnectionRing>(ring).actionLabel,
+      tester.widget<ZeroConnectButton>(ring).actionLabel,
       app.strings.get('configure_identity'),
     );
     expect(find.text(app.strings.get('retry')), findsNothing);
@@ -89,7 +89,7 @@ void main() {
     await tester.pumpWidget(workflowHost(app));
     await tester.pumpAndSettle();
     expect(
-      tester.widget<ConnectionRing>(find.byType(ConnectionRing)).actionLabel,
+      tester.widget<ZeroConnectButton>(find.byType(ZeroConnectButton)).actionLabel,
       app.strings.get('disconnect'),
     );
     expect(

@@ -265,7 +265,7 @@ class DirectDnsSettings {
 }
 
 /// How an account's identity is obtained. [importConfig] reads a `config.json`
-/// that upstream usque or another Usque wrote; it registers nothing.
+/// that upstream usque or another ZERO wrote; it registers nothing.
 enum IdentityProvisioningMethod {
   register,
   registerWithLicense,

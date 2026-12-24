@@ -40,8 +40,8 @@ const kScenarioZhTw = <String, String>{
   'scenario_switched': '已切換至 {name}',
   'undo': '復原',
   'scenario_marks_modified': '套用後，情境「{name}」將顯示為已修改。',
-  'scenario_custom_hint': '取消所選情境，端點、傳輸、IP 偏好與出口還原為 Usque 預設值，其他設定保持不變。',
-  'scenario_unsupported': '此版本的 Usque 不支援情境，仍可管理帳號。',
+  'scenario_custom_hint': '取消所選情境，端點、傳輸、IP 偏好與出口還原為 ZERO 預設值，其他設定保持不變。',
+  'scenario_unsupported': '此版本的 ZERO 不支援情境，仍可管理帳號。',
   'scenario_save_failed': '操作未能完成，請先重新整理狀態再重試。',
   'scenario_reference_missing': '此情境需要的帳號或出口無法使用。',
   'scenario_global_hint': "{tunnel} 與代理開關、區域網路存取、廣告阻擋、分流與 DNS 沿用全域設定。",
@@ -52,7 +52,7 @@ const kScenarioZhTw = <String, String>{
   'scenario_current_account': '已選帳號',
   'scenario_running_account': '連線使用的帳號',
   'scenario_no_changes': '所選設定已一致。',
-  'scenario_will_reconnect': 'Usque 會自動套用這些變更，可能需要重新連線。',
+  'scenario_will_reconnect': 'ZERO 會自動套用這些變更，可能需要重新連線。',
   'scenario_disconnected_hint': '連線將保持中斷。',
   'scenario_delete_title': '刪除情境？',
   'scenario_delete_body': '刪除此已儲存的情境，保留目前網路設定。',
@@ -131,9 +131,9 @@ const kScenarioAr = <String, String>{
   'undo': 'تراجع',
   'scenario_marks_modified': 'بعد التطبيق سيظهر المشهد «{name}» على أنه معدّل.',
   'scenario_custom_hint':
-      'يلغي تحديد المشهد. تعود نقطة النهاية والنقل وتفضيل IP والمخرج إلى إعدادات Usque الافتراضية، وتبقى الإعدادات الأخرى كما هي.',
+      'يلغي تحديد المشهد. تعود نقطة النهاية والنقل وتفضيل IP والمخرج إلى إعدادات ZERO الافتراضية، وتبقى الإعدادات الأخرى كما هي.',
   'scenario_unsupported':
-      'لا يدعم هذا الإصدار من Usque المشاهد. تظل إدارة الحسابات متاحة.',
+      'لا يدعم هذا الإصدار من ZERO المشاهد. تظل إدارة الحسابات متاحة.',
   'scenario_save_failed': 'تعذر إكمال العملية. حدّث الحالة قبل إعادة المحاولة.',
   'scenario_reference_missing':
       'أحد الحسابات أو المخارج المطلوبة لهذا المشهد غير متاح.',
@@ -147,7 +147,7 @@ const kScenarioAr = <String, String>{
   'scenario_running_account': 'حساب الاتصال',
   'scenario_no_changes': 'الإعدادات المحددة متطابقة بالفعل.',
   'scenario_will_reconnect':
-      'سيطبّق Usque هذه التغييرات تلقائيًا. قد يحتاج إلى إعادة الاتصال.',
+      'سيطبّق ZERO هذه التغييرات تلقائيًا. قد يحتاج إلى إعادة الاتصال.',
   'scenario_disconnected_hint': 'سيظل الاتصال مقطوعًا.',
   'scenario_delete_title': 'حذف المشهد؟',
   'scenario_delete_body':
@@ -233,9 +233,9 @@ const kScenarioFa = <String, String>{
   'scenario_marks_modified':
       'پس از اعمال، سناریوی «{name}» به‌صورت تغییریافته نشان داده می‌شود.',
   'scenario_custom_hint':
-      'انتخاب سناریو لغو می‌شود. نقطهٔ پایانی، انتقال، ترجیح IP و خروجی به پیش‌فرض‌های Usque برمی‌گردند و سایر تنظیمات تغییری نمی‌کنند.',
+      'انتخاب سناریو لغو می‌شود. نقطهٔ پایانی، انتقال، ترجیح IP و خروجی به پیش‌فرض‌های ZERO برمی‌گردند و سایر تنظیمات تغییری نمی‌کنند.',
   'scenario_unsupported':
-      'این نسخه از Usque از سناریوها پشتیبانی نمی‌کند. مدیریت حساب‌ها همچنان در دسترس است.',
+      'این نسخه از ZERO از سناریوها پشتیبانی نمی‌کند. مدیریت حساب‌ها همچنان در دسترس است.',
   'scenario_save_failed':
       'عملیات تکمیل نشد. پیش از تلاش مجدد، وضعیت را تازه‌سازی کنید.',
   'scenario_reference_missing':
@@ -250,7 +250,7 @@ const kScenarioFa = <String, String>{
   'scenario_running_account': 'حساب اتصال',
   'scenario_no_changes': 'تنظیمات انتخاب‌شده از قبل یکسان هستند.',
   'scenario_will_reconnect':
-      'Usque این تغییرات را به‌طور خودکار اعمال می‌کند. ممکن است لازم باشد دوباره متصل شود.',
+      'ZERO این تغییرات را به‌طور خودکار اعمال می‌کند. ممکن است لازم باشد دوباره متصل شود.',
   'scenario_disconnected_hint': 'اتصال قطع می‌ماند.',
   'scenario_delete_title': 'سناریو حذف شود؟',
   'scenario_delete_body':
@@ -339,9 +339,9 @@ const kScenarioId = <String, String>{
   'scenario_marks_modified':
       'Setelah diterapkan, skenario “{name}” akan ditampilkan sebagai diubah.',
   'scenario_custom_hint':
-      'Menghapus pilihan skenario. Endpoint, transport, preferensi IP, dan pintu keluar kembali ke default Usque; pengaturan lain tetap sama.',
+      'Menghapus pilihan skenario. Endpoint, transport, preferensi IP, dan pintu keluar kembali ke default ZERO; pengaturan lain tetap sama.',
   'scenario_unsupported':
-      'Versi Usque ini tidak mendukung skenario. Pengelolaan akun tetap tersedia.',
+      'Versi ZERO ini tidak mendukung skenario. Pengelolaan akun tetap tersedia.',
   'scenario_save_failed':
       'Operasi tidak dapat diselesaikan. Muat ulang status sebelum mencoba lagi.',
   'scenario_reference_missing':
@@ -356,7 +356,7 @@ const kScenarioId = <String, String>{
   'scenario_running_account': 'Akun tersambung',
   'scenario_no_changes': 'Pengaturan yang dipilih sudah sesuai.',
   'scenario_will_reconnect':
-      'Usque akan menerapkan perubahan ini secara otomatis. Koneksi mungkin perlu disambungkan ulang.',
+      'ZERO akan menerapkan perubahan ini secara otomatis. Koneksi mungkin perlu disambungkan ulang.',
   'scenario_disconnected_hint': 'Koneksi akan tetap terputus.',
   'scenario_delete_title': 'Hapus skenario?',
   'scenario_delete_body':
@@ -446,9 +446,9 @@ const kScenarioTh = <String, String>{
   'scenario_marks_modified':
       'เมื่อใช้แล้ว สถานการณ์ “{name}” จะแสดงเป็นแก้ไขแล้ว',
   'scenario_custom_hint':
-      'ยกเลิกการเลือกสถานการณ์ ปลายทาง ทรานสปอร์ต ค่ากำหนด IP และทางออกจะกลับเป็นค่าเริ่มต้นของ Usque ส่วนการตั้งค่าอื่นยังคงเดิม',
+      'ยกเลิกการเลือกสถานการณ์ ปลายทาง ทรานสปอร์ต ค่ากำหนด IP และทางออกจะกลับเป็นค่าเริ่มต้นของ ZERO ส่วนการตั้งค่าอื่นยังคงเดิม',
   'scenario_unsupported':
-      'Usque เวอร์ชันนี้ไม่รองรับสถานการณ์ แต่ยังจัดการบัญชีได้',
+      'ZERO เวอร์ชันนี้ไม่รองรับสถานการณ์ แต่ยังจัดการบัญชีได้',
   'scenario_save_failed': 'ดำเนินการไม่สำเร็จ โปรดรีเฟรชสถานะก่อนลองอีกครั้ง',
   'scenario_reference_missing':
       'บัญชีหรือทางออกที่สถานการณ์นี้ต้องใช้ไม่พร้อมใช้งาน',
@@ -462,7 +462,7 @@ const kScenarioTh = <String, String>{
   'scenario_running_account': 'บัญชีที่ใช้เชื่อมต่อ',
   'scenario_no_changes': 'การตั้งค่าที่เลือกตรงกันอยู่แล้ว',
   'scenario_will_reconnect':
-      'Usque จะใช้การเปลี่ยนแปลงเหล่านี้โดยอัตโนมัติ และอาจต้องเชื่อมต่อใหม่',
+      'ZERO จะใช้การเปลี่ยนแปลงเหล่านี้โดยอัตโนมัติ และอาจต้องเชื่อมต่อใหม่',
   'scenario_disconnected_hint': 'จะยังคงตัดการเชื่อมต่ออยู่',
   'scenario_delete_title': 'ลบสถานการณ์หรือไม่?',
   'scenario_delete_body':
@@ -552,9 +552,9 @@ const kScenarioUk = <String, String>{
   'scenario_marks_modified':
       'Після застосування сценарій «{name}» буде позначено як змінений.',
   'scenario_custom_hint':
-      'Скасовує вибір сценарію. Кінцева точка, транспорт, перевага IP і вихід повертаються до типових значень Usque; інші налаштування не змінюються.',
+      'Скасовує вибір сценарію. Кінцева точка, транспорт, перевага IP і вихід повертаються до типових значень ZERO; інші налаштування не змінюються.',
   'scenario_unsupported':
-      'Ця версія Usque не підтримує сценарії. Керування обліковими записами й далі доступне.',
+      'Ця версія ZERO не підтримує сценарії. Керування обліковими записами й далі доступне.',
   'scenario_save_failed':
       'Не вдалося завершити операцію. Оновіть стан перед повторною спробою.',
   'scenario_reference_missing':
@@ -569,7 +569,7 @@ const kScenarioUk = <String, String>{
   'scenario_running_account': 'Обліковий запис з’єднання',
   'scenario_no_changes': 'Вибрані налаштування вже збігаються.',
   'scenario_will_reconnect':
-      'Usque застосує зміни автоматично. Може знадобитися повторне підключення.',
+      'ZERO застосує зміни автоматично. Може знадобитися повторне підключення.',
   'scenario_disconnected_hint': 'З’єднання залишиться розірваним.',
   'scenario_delete_title': 'Видалити сценарій?',
   'scenario_delete_body':
@@ -660,9 +660,9 @@ const kScenarioVi = <String, String>{
   'scenario_marks_modified':
       'Sau khi áp dụng, kịch bản “{name}” sẽ hiển thị là đã sửa đổi.',
   'scenario_custom_hint':
-      'Bỏ chọn kịch bản. Điểm cuối, truyền tải, ưu tiên IP và lối ra trở về mặc định của Usque; các thiết lập khác giữ nguyên.',
+      'Bỏ chọn kịch bản. Điểm cuối, truyền tải, ưu tiên IP và lối ra trở về mặc định của ZERO; các thiết lập khác giữ nguyên.',
   'scenario_unsupported':
-      'Phiên bản Usque này không hỗ trợ kịch bản. Bạn vẫn có thể quản lý tài khoản.',
+      'Phiên bản ZERO này không hỗ trợ kịch bản. Bạn vẫn có thể quản lý tài khoản.',
   'scenario_save_failed':
       'Không thể hoàn tất thao tác. Hãy làm mới trạng thái trước khi thử lại.',
   'scenario_reference_missing':
@@ -677,7 +677,7 @@ const kScenarioVi = <String, String>{
   'scenario_running_account': 'Tài khoản đang kết nối',
   'scenario_no_changes': 'Các thiết lập đã chọn đã khớp.',
   'scenario_will_reconnect':
-      'Usque sẽ tự động áp dụng các thay đổi này. Có thể cần kết nối lại.',
+      'ZERO sẽ tự động áp dụng các thay đổi này. Có thể cần kết nối lại.',
   'scenario_disconnected_hint': 'Kết nối sẽ tiếp tục ngắt.',
   'scenario_delete_title': 'Xóa kịch bản?',
   'scenario_delete_body':
@@ -758,8 +758,8 @@ const kScenarioZhHk = <String, String>{
   'scenario_switched': '已切換至 {name}',
   'undo': '復原',
   'scenario_marks_modified': '套用後，情境「{name}」將顯示為已修改。',
-  'scenario_custom_hint': '取消所選情境，端點、傳輸、IP 偏好及出口還原為 Usque 預設值，其他設定保持不變。',
-  'scenario_unsupported': '此版本的 Usque 不支援情境，仍可管理帳戶。',
+  'scenario_custom_hint': '取消所選情境，端點、傳輸、IP 偏好及出口還原為 ZERO 預設值，其他設定保持不變。',
+  'scenario_unsupported': '此版本的 ZERO 不支援情境，仍可管理帳戶。',
   'scenario_save_failed': '操作未能完成，請先重新整理狀態再重試。',
   'scenario_reference_missing': '此情境需要的帳戶或出口無法使用。',
   'scenario_global_hint': "{tunnel} 及代理開關、區域網絡存取、廣告封鎖、分流與 DNS 沿用全域設定。",
@@ -770,7 +770,7 @@ const kScenarioZhHk = <String, String>{
   'scenario_current_account': '已選帳戶',
   'scenario_running_account': '連線使用的帳戶',
   'scenario_no_changes': '所選設定已一致。',
-  'scenario_will_reconnect': 'Usque 會自動套用這些變更，可能需要重新連線。',
+  'scenario_will_reconnect': 'ZERO 會自動套用這些變更，可能需要重新連線。',
   'scenario_disconnected_hint': '連線將保持中斷。',
   'scenario_delete_title': '刪除情境？',
   'scenario_delete_body': '刪除此已儲存的情境，保留目前網絡設定。',

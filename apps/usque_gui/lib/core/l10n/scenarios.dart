@@ -45,9 +45,9 @@ const kScenarioEn = <String, String>{
   'scenario_marks_modified':
       'Applying will mark the scene “{name}” as modified.',
   'scenario_custom_hint':
-      'Clears the selected scene. Endpoint, transport, IP preference and exit return to Usque defaults; other settings stay as they are.',
+      'Clears the selected scene. Endpoint, transport, IP preference and exit return to ZERO defaults; other settings stay as they are.',
   'scenario_unsupported':
-      'This version of Usque does not support scenes. Account management is still available.',
+      'This version of ZERO does not support scenes. Account management is still available.',
   'scenario_save_failed':
       'The operation could not be completed. Refresh the state before retrying.',
   'scenario_reference_missing':
@@ -62,7 +62,7 @@ const kScenarioEn = <String, String>{
   'scenario_running_account': 'Connected account',
   'scenario_no_changes': 'The selected settings already match.',
   'scenario_will_reconnect':
-      'Usque will apply these changes automatically. It may need to reconnect.',
+      'ZERO will apply these changes automatically. It may need to reconnect.',
   'scenario_disconnected_hint': 'The connection will remain disconnected.',
   'scenario_delete_title': 'Delete scene?',
   'scenario_delete_body':
@@ -145,8 +145,8 @@ const kScenarioZhCn = <String, String>{
   'scenario_switched': '已切换到 {name}',
   'undo': '撤销',
   'scenario_marks_modified': '应用后，场景“{name}”将显示为已修改。',
-  'scenario_custom_hint': '取消所选场景，端点、传输协议、IP 偏好和出口恢复为 Usque 默认设置，其他设置保持不变。',
-  'scenario_unsupported': '此版本的 Usque 不支持场景，仍可管理账号。',
+  'scenario_custom_hint': '取消所选场景，端点、传输协议、IP 偏好和出口恢复为 ZERO 默认设置，其他设置保持不变。',
+  'scenario_unsupported': '此版本的 ZERO 不支持场景，仍可管理账号。',
   'scenario_save_failed': '操作未能完成，请先刷新状态再重试。',
   'scenario_reference_missing': '此场景需要的账号或出口不可用。',
   'scenario_global_hint': "{tunnel}与代理开关、局域网访问、广告拦截、分流与 DNS 沿用全局设置。",
@@ -157,7 +157,7 @@ const kScenarioZhCn = <String, String>{
   'scenario_current_account': '已选账号',
   'scenario_running_account': '连接使用的账号',
   'scenario_no_changes': '所选设置已一致。',
-  'scenario_will_reconnect': 'Usque 会自动应用这些更改，可能需要重新连接。',
+  'scenario_will_reconnect': 'ZERO 会自动应用这些更改，可能需要重新连接。',
   'scenario_disconnected_hint': '连接将保持断开。',
   'scenario_delete_title': '删除场景？',
   'scenario_delete_body': '删除此场景，保留当前网络设置。',

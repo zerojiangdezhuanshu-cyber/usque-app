@@ -5,7 +5,7 @@ import 'package:usque/models/app_models.dart';
 import 'package:usque/screens/home_screen.dart';
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/widgets/common.dart';
-import 'package:usque/widgets/connection_ring.dart';
+import 'package:usque/widgets/zero/zero_emotion.dart';
 import 'package:usque/widgets/home_desktop_controls.dart';
 
 import 'ui_workflow_test.dart' show WorkflowEngine, pumpWorkflow, workflowHost;
@@ -58,7 +58,7 @@ void main() {
         Rect card(Finder child) => tester.getRect(
           find.ancestor(of: child, matching: find.byType(Panel)).first,
         );
-        final session = card(find.byType(ConnectionRing));
+        final session = card(find.byType(ZeroConnectButton));
         final outputs = card(find.byType(HomeDesktopControls));
         final traffic = tester.getRect(
           find.byKey(const ValueKey('home-traffic')),

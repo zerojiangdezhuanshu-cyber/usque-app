@@ -59,7 +59,7 @@ const kProtonTr = <String, String>{
       'Proton kurulumu başarısız oldu. Hazır olduğunuzda yeniden deneyin.',
   'result_unconfirmed':
       'Proton kurulum sonucu doğrulanmadı. Devam etmek için durumu yenileyin veya yeniden başlamadan önce mevcut kurulumu iptal edin.',
-  'unavailable': 'Proton VPN, Usque’nin bu sürümünde kullanılamıyor.',
+  'unavailable': 'Proton VPN, ZERO’nin bu sürümünde kullanılamıyor.',
   'bad_credentials':
       'Proton kullanıcı adınızı, parolanızı veya kimlik doğrulama kodunuzu kontrol edin.',
   'rate_limited':

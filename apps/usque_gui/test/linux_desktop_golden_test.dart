@@ -26,7 +26,6 @@ import 'package:usque/widgets/chain_source_picker.dart';
 import 'package:usque/widgets/diagnostic_finding_card.dart';
 import 'package:usque/widgets/linux_service_section.dart';
 import 'package:usque/widgets/proton_vpn_panel.dart';
-import 'package:usque/widgets/usque_logo.dart';
 import 'package:usque/widgets/window_titlebar.dart';
 
 import 'app_test.dart' show FakeEngineClient;
@@ -930,14 +929,6 @@ void main() {
             );
             await tester.runAsync(() async {
               final context = tester.element(find.byType(MaterialApp));
-              await precacheImage(
-                AssetImage(
-                  UsqueLogo.assetFor(
-                    fixture.dark ? Brightness.dark : Brightness.light,
-                  ),
-                ),
-                context,
-              );
               if (connected) {
                 await precacheImage(
                   const AssetImage('assets/flags/w80/sg.png'),

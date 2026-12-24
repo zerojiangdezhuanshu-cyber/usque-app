@@ -8,7 +8,7 @@ import 'package:usque/core/usque_theme.dart';
 import 'package:usque/models/app_models.dart';
 import 'package:usque/widgets/animated_index_stack.dart';
 import 'package:usque/widgets/common.dart';
-import 'package:usque/widgets/connection_ring.dart';
+import 'package:usque/widgets/zero/zero_emotion.dart';
 import 'package:usque/widgets/live_duration.dart';
 
 /// Counts its own builds and holds a value, so a test can tell "still mounted"
@@ -46,10 +46,10 @@ class _TickerProbe extends StatelessWidget {
   }
 }
 
-double _ringProgress(WidgetTester tester) {
+double _sweepProgress(WidgetTester tester) {
   final Iterable<CustomPaint> paints = tester.widgetList<CustomPaint>(
     find.descendant(
-      of: find.byType(ConnectionRing),
+      of: find.byType(ZeroConnectButton),
       matching: find.byType(CustomPaint),
     ),
   );
@@ -64,7 +64,7 @@ double _ringProgress(WidgetTester tester) {
       continue;
     }
   }
-  fail('ConnectionRing has no progress painter');
+  fail('ZeroConnectButton has no progress painter');
 }
 
 double _contrastRatio(Color foreground, Color background) {
@@ -210,35 +210,35 @@ void main() {
     );
   });
 
-  group('ConnectionRing', () {
+  group('ZeroConnectButton', () {
     for (final ConnectionPhase phase in ConnectionPhase.values) {
       testWidgets('builds for $phase', (tester) async {
         await tester.pumpWidget(
           _host(
-            ConnectionRing(
+            ZeroConnectButton(
               phase: phase,
               busy: false,
               actionLabel: 'Connect',
               onPressed: () {},
-              semanticLabel: 'ring',
+              semanticLabel: 'connect',
             ),
           ),
         );
         await tester.pump(const Duration(milliseconds: 800));
-        expect(find.byType(ConnectionRing), findsOneWidget);
+        expect(find.byType(ZeroConnectButton), findsOneWidget);
         expect(find.text('Connect'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }
 
-    testWidgets('D-pad focus shows a halo without moving the layout', (
+    testWidgets('D-pad focus does not move the layout', (
       tester,
     ) async {
       var taps = 0;
       await tester.pumpWidget(
         _host(
           Center(
-            child: ConnectionRing(
+            child: ZeroConnectButton(
               phase: ConnectionPhase.disconnected,
               busy: false,
               actionLabel: 'Connect',
@@ -247,22 +247,15 @@ void main() {
           ),
         ),
       );
-      double haloOpacity() => tester
-          .widget<AnimatedOpacity>(
-            find.byKey(const ValueKey<String>('power-focus-ring')),
-          )
-          .opacity;
       final Finder control = find.descendant(
-        of: find.byType(ConnectionRing),
+        of: find.byType(ZeroConnectButton),
         matching: find.byType(InkWell),
       );
       final Rect before = tester.getRect(control);
-      expect(haloOpacity(), 0);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
-      expect(haloOpacity(), 1);
-      expect(tester.getSize(find.byType(ConnectionRing)), const Size(232, 232));
+      expect(tester.getSize(find.byType(ZeroConnectButton)), const Size(250.88, 250.88));
       final Offset center = tester.getRect(control).center;
       expect(center.dx, closeTo(before.center.dx, 0.01));
       expect(center.dy, closeTo(before.center.dy, 0.01));
@@ -279,7 +272,7 @@ void main() {
     testWidgets('settles once the tunnel is up', (tester) async {
       await tester.pumpWidget(
         _host(
-          const ConnectionRing(
+          const ZeroConnectButton(
             phase: ConnectionPhase.connectingH3,
             busy: false,
             actionLabel: 'Connect',
@@ -292,7 +285,7 @@ void main() {
 
       await tester.pumpWidget(
         _host(
-          const ConnectionRing(
+          const ZeroConnectButton(
             phase: ConnectionPhase.connected,
             busy: false,
             actionLabel: 'Disconnect',
@@ -305,14 +298,14 @@ void main() {
       expect(tester.hasRunningAnimations, isFalse);
     });
 
-    testWidgets('a theme change does not restart a scanning ring', (
+    testWidgets('a theme change does not restart a scanning button', (
       tester,
     ) async {
       Widget ring(ThemeData theme) {
         return MaterialApp(
           theme: theme,
           home: const Scaffold(
-            body: ConnectionRing(
+            body: ZeroConnectButton(
               phase: ConnectionPhase.connectingH3,
               busy: false,
               actionLabel: 'Connect',
@@ -324,12 +317,12 @@ void main() {
 
       await tester.pumpWidget(ring(UsqueTheme.light()));
       await tester.pump(const Duration(milliseconds: 400));
-      final double before = _ringProgress(tester);
+      final double before = _sweepProgress(tester);
       expect(before, greaterThan(0.1));
 
       await tester.pumpWidget(ring(UsqueTheme.dark()));
       await tester.pump();
-      final double after = _ringProgress(tester);
+      final double after = _sweepProgress(tester);
       expect(tester.hasRunningAnimations, isTrue);
       expect(after, greaterThan(before - 0.02));
     });
@@ -341,7 +334,7 @@ void main() {
           home: const MediaQuery(
             data: MediaQueryData(disableAnimations: true),
             child: Scaffold(
-              body: ConnectionRing(
+              body: ZeroConnectButton(
                 phase: ConnectionPhase.connectingH3,
                 busy: false,
                 actionLabel: 'Connect',

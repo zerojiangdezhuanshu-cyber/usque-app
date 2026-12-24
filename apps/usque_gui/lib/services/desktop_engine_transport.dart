@@ -219,7 +219,7 @@ class DesktopEngineTransport {
         .listen(
           (Object? value) {
             if (value is! Uint8List) {
-              debugPrint('Usque: ignored invalid engine event frame type.');
+              debugPrint('ZERO: ignored invalid engine event frame type.');
               return;
             }
             if (!controller.isClosed) {
@@ -258,7 +258,7 @@ class DesktopEngineTransport {
   Future<void> ensureStarted() async {
     _throwIfDisposed();
     if (_relaunching) {
-      throw const EngineException('ENGINE_CLOSED', 'Usque is restarting.');
+      throw const EngineException('ENGINE_CLOSED', 'ZERO is restarting.');
     }
     if (_isTestTransport && _startCount > 0) return;
     final existing = _starting;
@@ -412,7 +412,7 @@ class DesktopEngineTransport {
   Future<void> relaunchMacosAppAfterCleanup() async {
     _throwIfDisposed();
     if (_relaunching) {
-      throw const EngineException('MACOS_AGENT_BUSY', 'Usque is restarting.');
+      throw const EngineException('MACOS_AGENT_BUSY', 'ZERO is restarting.');
     }
     _relaunching = true;
     try {
@@ -443,7 +443,7 @@ class DesktopEngineTransport {
     if (_disposed) {
       throw const EngineException(
         'ENGINE_CLOSED',
-        'The Usque Engine client has already closed.',
+        'The ZERO Engine client has already closed.',
       );
     }
   }
@@ -528,7 +528,7 @@ class DesktopEngineTransport {
       process.kill();
       throw const EngineException(
         'ENGINE_CLOSED',
-        'The Usque Engine client has already closed.',
+        'The ZERO Engine client has already closed.',
       );
     }
     _process = process;
@@ -578,7 +578,7 @@ class DesktopEngineTransport {
         final stderr = stderrCapture.text();
         throw EngineException(
           'ENGINE_START_FAILED',
-          'The local Usque Engine exited during startup with code $code'
+          'The local ZERO Engine exited during startup with code $code'
               '${stderr.isEmpty ? '.' : ': $stderr'}',
         );
       }
@@ -620,7 +620,7 @@ class DesktopEngineTransport {
       throw EngineException(
         error.code,
         error.message ??
-            'The local Usque Engine did not create its Named Pipe in time.',
+            'The local ZERO Engine did not create its Named Pipe in time.',
       );
     }
   }
@@ -779,7 +779,7 @@ String linuxSocketPath(Map<String, String> environment, {int? effectiveUid}) {
   if (effectiveUid == 0) {
     throw const EngineException(
       'LINUX_USER_SESSION_REQUIRED',
-      'Usque cannot run as root.',
+      'ZERO cannot run as root.',
     );
   }
   final runtime = environment['XDG_RUNTIME_DIR'];

@@ -230,7 +230,7 @@ class UpdateDownloader {
       _validateDownloadUri(uri, initial: redirects == 0);
       final request = await client.getUrl(uri);
       request.followRedirects = false;
-      request.headers.set(HttpHeaders.userAgentHeader, 'Usque update-download');
+      request.headers.set(HttpHeaders.userAgentHeader, 'ZERO update-download');
       request.headers.set(HttpHeaders.acceptHeader, 'application/octet-stream');
       final response = await request.close().timeout(responseTimeout);
       if (response.isRedirect) {

@@ -14,7 +14,6 @@ import 'package:usque/services/engine_client.dart';
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/widgets/local_proxy_outputs.dart';
 import 'package:usque/widgets/macos_service_section.dart';
-import 'package:usque/widgets/usque_logo.dart';
 
 import 'app_test.dart' show FakeEngineClient;
 import 'ui_workflow_test.dart' show workflowHost;
@@ -736,14 +735,6 @@ void main() {
             ),
           ),
         );
-        if (onboarding) {
-          await tester.runAsync(
-            () => precacheImage(
-              const AssetImage(UsqueLogo.lightAsset),
-              tester.element(find.byType(MaterialApp)),
-            ),
-          );
-        }
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         final arch = Abi.current() == Abi.macosArm64 ? 'arm64' : 'x86_64';

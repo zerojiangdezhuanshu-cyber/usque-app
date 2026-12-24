@@ -16,7 +16,7 @@ const Map<String, String> kUiWorkflowPt = <String, String>{
   'proxy_switches_hint': 'Os interruptores entram em vigor imediatamente.',
   'cc_label': 'Controle de congestionamento HTTP/3',
   'cc_help': 'Vale na próxima conexão manual.',
-  'cc_upgrade': 'Atualize o Usque em Configurações para usar esta opção.',
+  'cc_upgrade': 'Atualize o ZERO em Configurações para usar esta opção.',
   'cc_h2': 'Esta opção afeta apenas conexões HTTP/3.',
   'cc_saved': 'Salvo',
   'cc_pending': 'Pendente da próxima conexão manual.',
@@ -92,7 +92,7 @@ const Map<String, String> kNetworkQualityPt = <String, String>{
   'nq_finding_dns_system':
       'Usando o DNS da rede atual; as verificações de DNS criptografado não se aplicam.',
   'nq_finding_unsupported':
-      'Atualize o Usque para usar DNS criptografado. As consultas não mudarão para DNS sem criptografia.',
+      'Atualize o ZERO para usar DNS criptografado. As consultas não mudarão para DNS sem criptografia.',
   'nq_finding_dns_custom_valid':
       'A configuração DNS criptografada personalizada é válida. O fallback '
       'em texto simples está desabilitado.',
@@ -104,7 +104,7 @@ const Map<String, String> kNetworkQualityPt = <String, String>{
   'nq_finding_queue_pressure':
       'Há tráfego aguardando envio ou dados foram descartados nesta conexão.',
   'nq_finding_pmtu_degraded':
-      'O Usque não confirmou um tamanho de pacote adequado para esta conexão.',
+      'O ZERO não confirmou um tamanho de pacote adequado para esta conexão.',
   'nq_finding_migration_reconnect':
       'Esta conexão precisa ser restabelecida ao mudar de rede.',
   'nq_finding_dns_changed':
@@ -179,10 +179,10 @@ const Map<String, String> kNetworkQualityPt = <String, String>{
   'nq_outer_pmtu': 'Limite de carga útil UDP externa',
   'nq_inner_payload': 'Limite de carga útil CONNECT-IP',
   'nq_pmtu_help':
-      'É o tamanho de pacote que o caminho de rede comporta. O Usque verifica automaticamente para reduzir perdas. A verificação não aumenta a MTU da VPN definida em Configurações avançadas de rede.',
+      'É o tamanho de pacote que o caminho de rede comporta. O ZERO verifica automaticamente para reduzir perdas. A verificação não aumenta a MTU da VPN definida em Configurações avançadas de rede.',
   'nq_migration': 'Migração de rede',
   'nq_migration_help':
-      'O Usque tenta manter a conexão ao trocar de rede, como de Wi-Fi para dados móveis. Ambas precisam usar a mesma versão de IP, IPv4 ou IPv6.',
+      'O ZERO tenta manter a conexão ao trocar de rede, como de Wi-Fi para dados móveis. Ambas precisam usar a mesma versão de IP, IPv4 ou IPv6.',
   'nq_attempts': 'Tentativas',
   'nq_successes': 'Bem-sucedidas',
   'nq_failures': 'Com falha',
@@ -234,20 +234,20 @@ const Map<String, String> kNetworkQualityPt = <String, String>{
   'nq_reason_family_unavailable':
       'A nova rede não pode usar a mesma versão de IP. É necessário reconectar.',
   'nq_reason_socket_protect_failed':
-      'O Usque não pôde usar a nova rede com segurança. Se a conexão não voltar, reconecte manualmente.',
+      'O ZERO não pôde usar a nova rede com segurança. Se a conexão não voltar, reconecte manualmente.',
   'nq_reason_generation_changed_during_setup':
       'A rede mudou novamente durante a preparação.',
   'nq_reason_peer_cid_unavailable':
       'O servidor não manteve a conexão na nova rede. Se ela não voltar, reconecte manualmente.',
   'nq_reason_local_cid_unavailable':
-      'O Usque não manteve a conexão na nova rede. Se ela não voltar, reconecte manualmente.',
+      'O ZERO não manteve a conexão na nova rede. Se ela não voltar, reconecte manualmente.',
   'nq_reason_path_probe_rejected':
       'A nova rede não passou na verificação. Confira se ela tem acesso à Internet.',
   'nq_reason_path_validation_timeout':
       'A nova rede não respondeu a tempo. Verifique-a e reconecte se necessário.',
   'nq_reason_superseded': 'A rede mudou novamente antes do fim da troca.',
   'nq_reason_promotion_failed':
-      'O Usque não concluiu a troca de rede com segurança. Se a conexão não voltar, reconecte manualmente.',
+      'O ZERO não concluiu a troca de rede com segurança. Se a conexão não voltar, reconecte manualmente.',
   'nq_reason_connection_closed':
       'A conexão foi encerrada durante a troca de rede. Reconecte para continuar.',
   'nq_reason_unsupported': 'A migração não está disponível nesta conexão.',
@@ -258,7 +258,7 @@ const Map<String, String> kNetworkQualityPt = <String, String>{
   'nq_dns_port': 'Porta (0 usa o padrão)',
   'nq_dns_bootstrap': 'Endereços IP do servidor DNS',
   'nq_dns_bootstrap_help':
-      'Informe de 1 a 8 IPs fornecidos pelo serviço DNS, um por linha, como 1.1.1.1. O Usque conecta diretamente a esses endereços sem consultar primeiro o nome do servidor.',
+      'Informe de 1 a 8 IPs fornecidos pelo serviço DNS, um por linha, como 1.1.1.1. O ZERO conecta diretamente a esses endereços sem consultar primeiro o nome do servidor.',
   'nq_dns_no_fallback':
       'Se o DNS criptografado estiver indisponível, as consultas falham em vez de passar para DNS não criptografado.',
   'nq_dns_system_privacy':
@@ -266,7 +266,7 @@ const Map<String, String> kNetworkQualityPt = <String, String>{
   'nq_dns_scope':
       'Usado para regras de conexão direta por país e por domínios personalizados. O DNS do tráfego VPN não muda.',
   'nq_dns_no_capability':
-      'Atualize o Usque para usar DNS criptografado nas conexões diretas. Suas configurações são mantidas. Você pode escolher DNS da rede atual se aceitar o impacto na privacidade.',
+      'Atualize o ZERO para usar DNS criptografado nas conexões diretas. Suas configurações são mantidas. Você pode escolher DNS da rede atual se aceitar o impacto na privacidade.',
   'nq_dns_invalid_name':
       'Informe um domínio como dns.example.com, sem https://, porta ou espaços.',
   'nq_dns_invalid_path':
@@ -285,9 +285,9 @@ const Map<String, String> kNetworkQualityPt = <String, String>{
 
 const Map<String, String> kWindowsRecoveryPt = <String, String>{
   'WINDOWS_DEVICE_REUSE_UNSUPPORTED':
-      'Os componentes de conexão do Usque precisam ser atualizados juntos. Procure atualizações em Configurações. Nenhuma nova conexão VPN foi iniciada.',
+      'Os componentes de conexão do ZERO precisam ser atualizados juntos. Procure atualizações em Configurações. Nenhuma nova conexão VPN foi iniciada.',
   'WINDOWS_DEVICE_RECOVERY_REQUIRED':
-      'A limpeza da conexão VPN anterior não terminou. Feche o Usque por completo e abra novamente. Se continuar falhando, abra Diagnósticos.',
+      'A limpeza da conexão VPN anterior não terminou. Feche o ZERO por completo e abra novamente. Se continuar falhando, abra Diagnósticos.',
   'WINDOWS_RECOVERY_FAILED':
       'Não foi possível restaurar por completo o estado de rede VPN '
       'anterior. Nenhuma nova conexão VPN foi iniciada. Tente conectar '
@@ -297,7 +297,7 @@ const Map<String, String> kWindowsRecoveryPt = <String, String>{
       'após três tentativas automáticas. Tente novamente quando estiver '
       'pronto ou inspecione os diagnósticos locais.',
   'WINDOWS_RECOVERY_BLOCKED':
-      'O Usque interrompeu o reparo automático porque não conseguiu confirmar que era seguro restaurar as configurações VPN anteriores. Abra Configurações e procure atualizações; se o problema persistir, abra Diagnósticos e exporte um pacote de diagnóstico.',
+      'O ZERO interrompeu o reparo automático porque não conseguiu confirmar que era seguro restaurar as configurações VPN anteriores. Abra Configurações e procure atualizações; se o problema persistir, abra Diagnósticos e exporte um pacote de diagnóstico.',
   'WINDOWS_RECOVERY_TIMEOUT':
       'A recuperação de rede do Windows está demorando mais do que o '
       'esperado. Nenhuma nova conexão VPN foi iniciada. Aguarde o término '
@@ -307,7 +307,7 @@ const Map<String, String> kWindowsRecoveryPt = <String, String>{
       'recuperação automática foi interrompida para proteger a conexão '
       'ativa.',
   'WINDOWS_RECOVERY_UNSUPPORTED':
-      'Esta instalação não restaura automaticamente as configurações VPN anteriores. Atualize o Usque em Configurações antes de tentar novamente.',
+      'Esta instalação não restaura automaticamente as configurações VPN anteriores. Atualize o ZERO em Configurações antes de tentar novamente.',
 };
 
 const String kWindowsAdapterCleanupPt =
@@ -324,7 +324,7 @@ const Map<String, String> kL4Pt = <String, String>{
   'l4_explanation':
       'L4 transporta TCP por HTTP/3 e funciona com VPN e proxies SOCKS5 e HTTP. Consultas DNS da VPN são convertidas para TCP. Aplicativos que exigem outro tráfego UDP, Ping remoto, fragmentos IP ou cabeçalhos de extensão podem não funcionar.',
   'l4_unsupported':
-      'L4 não está disponível nesta versão do Usque. Procure atualizações em Configurações.',
+      'L4 não está disponível nesta versão do ZERO. Procure atualizações em Configurações.',
   'l4_sni_identity':
       'Definido automaticamente pela conta. O nome do servidor dos outros modos de conexão é mantido.',
   'l4_edge_requires_l4':
@@ -358,10 +358,10 @@ const Map<String, String> kNetworkSettingsPt = <String, String>{
       'Não foi possível confirmar se as configurações de rede entraram em vigor.',
   'settings_refresh': 'Atualizar status',
   'settings_confirmation_unavailable':
-      'As configurações de rede ainda não podem ser confirmadas. Se atualizar não ajudar, feche o Usque por completo, abra novamente e confira as configurações.',
+      'As configurações de rede ainda não podem ser confirmadas. Se atualizar não ajudar, feche o ZERO por completo, abra novamente e confira as configurações.',
   'settings_saved': 'Salvo',
   'settings_unsupported':
-      'Feche o Usque por completo, abra novamente e tente salvar. Se continuar falhando, procure atualizações em Configurações.',
+      'Feche o ZERO por completo, abra novamente e tente salvar. Se continuar falhando, procure atualizações em Configurações.',
   'settings_save_failed':
       'Não foi possível salvar as configurações. Suas edições foram mantidas.',
   'settings_reconnect': 'Reconectar',
@@ -392,7 +392,7 @@ const Map<String, String> kChainPt = <String, String>{
   "dns_inherit":
       "Deixe vazio para usar o DNS da rede. As consultas usam esta saída.",
   "scope_proxy_only":
-      "O Usque encaminha apenas as conexões que os aplicativos enviam a ele. Outras conexões podem revelar seu IP público.",
+      "O ZERO encaminha apenas as conexões que os aplicativos enviam a ele. Outras conexões podem revelar seu IP público.",
   "scope_bypass":
       "Suas regras de conexão direta e por aplicativo continuam valendo.",
   "scope_interrupted":
@@ -422,7 +422,7 @@ const Map<String, String> kChainPt = <String, String>{
       'CLIENT_CERT entra em conflito com o certificado embutido ou com o modo de autenticação.',
   'serialized_size_limit': 'A configuração é grande demais para ser salva.',
   'multi_endpoint_unavailable':
-      'Esta configuração lista vários servidores. Atualize o Usque para usá-la.',
+      'Esta configuração lista vários servidores. Atualize o ZERO para usá-la.',
   'candidates': 'Servidores a tentar',
   'random_order':
       'Cada conexão tenta estes servidores em uma nova ordem aleatória.',
@@ -500,7 +500,7 @@ const Map<String, String> kChainPt = <String, String>{
   'l4': 'Esta configuração precisa de UDP, que o L4 não suporta.',
   'switch_mode': 'Desativar L4 e aplicar',
   'unsupported':
-      'Esta versão do Usque não pode usar esta origem de saída. Procure atualizações em Configurações.',
+      'Esta versão do ZERO não pode usar esta origem de saída. Procure atualizações em Configurações.',
   'scope':
       'Suas regras de conexão direta continuam valendo. O restante do tráfego usa a saída escolhida.',
   'allowed': 'Destinos permitidos',

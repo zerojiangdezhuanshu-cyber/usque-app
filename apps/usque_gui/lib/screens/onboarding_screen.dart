@@ -1238,7 +1238,7 @@ class _StepHeading extends StatelessWidget {
   final String title;
   final String? body;
 
-  /// Shows the Usque mark in place of the step's tile, for a welcome that
+  /// Shows the ZERO mark in place of the step's tile, for a welcome that
   /// has no brand pane beside it.
   final bool brand;
 

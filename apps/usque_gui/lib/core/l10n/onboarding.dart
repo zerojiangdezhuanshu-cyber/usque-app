@@ -5,7 +5,7 @@ const Map<String, String> kOnboardingEn = <String, String>{
       'The new account\'s license could not be unbound. Reconnect to the Internet and retry cleanup. Account data has not been cleared.',
   'onboarding_zero_trust_privacy': 'Zero Trust privacy policy',
   'onboarding_android_permissions_body':
-      'Notifications help keep Usque running in the background by showing a persistent service notification. No other notifications will be sent. You can decline and continue setup.',
+      'Notifications help keep ZERO running in the background by showing a persistent service notification. No other notifications will be sent. You can decline and continue setup.',
   'onboarding_vpn_required': 'VPN permission required',
   'onboarding_notifications_title': 'Notifications',
   'onboarding_notifications_optional': 'Notifications are optional',
@@ -37,7 +37,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
     'onboarding_cleanup_required': '新账号的许可证未能解绑。请联网后重试清理；账号数据尚未清除。',
     'onboarding_zero_trust_privacy': 'Zero Trust 隐私政策',
     'onboarding_android_permissions_body':
-        '通知权限用于显示常驻通知，帮助 Usque 在后台保持运行，不会推送其他通知。你也可以选择不允许并继续设置。',
+        '通知权限用于显示常驻通知，帮助 ZERO 在后台保持运行，不会推送其他通知。你也可以选择不允许并继续设置。',
     'onboarding_vpn_required': '需要 VPN 权限',
     'onboarding_notifications_title': '通知',
     'onboarding_notifications_optional': '通知权限可选',
@@ -63,7 +63,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
     'onboarding_cleanup_required': '新帳戶的授權金鑰未能解除綁定。請連線至互聯網後重試清理；帳戶資料尚未清除。',
     'onboarding_zero_trust_privacy': 'Zero Trust 私隱政策',
     'onboarding_android_permissions_body':
-        '通知權限用於顯示常駐通知，協助 Usque 在背景持續運作，不會推送其他通知。你亦可選擇不允許並繼續設定。',
+        '通知權限用於顯示常駐通知，協助 ZERO 在背景持續運作，不會推送其他通知。你亦可選擇不允許並繼續設定。',
     'onboarding_vpn_required': '需要 VPN 權限',
     'onboarding_notifications_title': '通知',
     'onboarding_notifications_optional': '通知權限可選',
@@ -89,7 +89,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
     'onboarding_cleanup_required': '新帳號的授權金鑰未能解除綁定。請連線至網際網路後重試清理；帳號資料尚未清除。',
     'onboarding_zero_trust_privacy': 'Zero Trust 隱私權政策',
     'onboarding_android_permissions_body':
-        '通知權限用於顯示常駐通知，協助 Usque 在背景持續執行，不會推送其他通知。你也可以選擇不允許並繼續設定。',
+        '通知權限用於顯示常駐通知，協助 ZERO 在背景持續執行，不會推送其他通知。你也可以選擇不允許並繼續設定。',
     'onboarding_vpn_required': '需要 VPN 權限',
     'onboarding_notifications_title': '通知',
     'onboarding_notifications_optional': '通知權限為選用',
@@ -116,7 +116,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         '新しいアカウントのライセンスを解除できませんでした。インターネットに接続してから、もう一度削除してください。アカウントのデータはまだ削除されていません。',
     'onboarding_zero_trust_privacy': 'Zero Trust のプライバシーポリシー',
     'onboarding_android_permissions_body':
-        '通知の許可は、常駐通知を表示して Usque のバックグラウンド動作を維持するために使用します。その他の通知は送信しません。許可せずに設定を続けることもできます。',
+        '通知の許可は、常駐通知を表示して ZERO のバックグラウンド動作を維持するために使用します。その他の通知は送信しません。許可せずに設定を続けることもできます。',
     'onboarding_vpn_required': 'VPN 権限が必要です',
     'onboarding_notifications_title': '通知',
     'onboarding_notifications_optional': '通知は任意です',
@@ -143,7 +143,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         '새 계정의 라이선스 연결을 해제하지 못했습니다. 인터넷에 연결한 후 정리를 다시 시도하세요. 계정 데이터는 아직 삭제되지 않았습니다.',
     'onboarding_zero_trust_privacy': 'Zero Trust 개인정보 처리방침',
     'onboarding_android_permissions_body':
-        '알림 권한은 상시 알림을 표시하여 Usque가 백그라운드에서 계속 실행되도록 돕는 데 사용됩니다. 다른 알림은 보내지 않습니다. 허용하지 않고 설정을 계속할 수도 있습니다.',
+        '알림 권한은 상시 알림을 표시하여 ZERO가 백그라운드에서 계속 실행되도록 돕는 데 사용됩니다. 다른 알림은 보내지 않습니다. 허용하지 않고 설정을 계속할 수도 있습니다.',
     'onboarding_vpn_required': 'VPN 권한 필요',
     'onboarding_notifications_title': '알림',
     'onboarding_notifications_optional': '알림은 선택 사항입니다',
@@ -171,7 +171,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'No se pudo desvincular la licencia de la cuenta nueva. Conéctate a Internet y vuelve a intentar la limpieza. Los datos de la cuenta aún no se han borrado.',
     'onboarding_zero_trust_privacy': 'Privacidad de Zero Trust',
     'onboarding_android_permissions_body':
-        'Las notificaciones ayudan a mantener Usque en segundo plano mediante una notificación permanente del servicio. No se enviarán otras notificaciones. Puedes rechazarlas y continuar la configuración.',
+        'Las notificaciones ayudan a mantener ZERO en segundo plano mediante una notificación permanente del servicio. No se enviarán otras notificaciones. Puedes rechazarlas y continuar la configuración.',
     'onboarding_vpn_required': 'Se necesita permiso de VPN',
     'onboarding_notifications_title': 'Notificaciones',
     'onboarding_notifications_optional': 'Las notificaciones son opcionales',
@@ -201,7 +201,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'Não foi possível desvincular a licença da nova conta. Conecte-se à Internet e tente a limpeza novamente. Os dados da conta ainda não foram apagados.',
     'onboarding_zero_trust_privacy': 'Privacidade do Zero Trust',
     'onboarding_android_permissions_body':
-        'As notificações ajudam a manter o Usque em execução em segundo plano com uma notificação permanente do serviço. Nenhuma outra notificação será enviada. Você pode recusar e continuar a configuração.',
+        'As notificações ajudam a manter o ZERO em execução em segundo plano com uma notificação permanente do serviço. Nenhuma outra notificação será enviada. Você pode recusar e continuar a configuração.',
     'onboarding_vpn_required': 'Permissão de VPN necessária',
     'onboarding_notifications_title': 'Notificações',
     'onboarding_notifications_optional': 'As notificações são opcionais',
@@ -231,7 +231,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'La licence du nouveau compte n’a pas pu être dissociée. Connectez-vous à Internet et réessayez le nettoyage. Les données du compte n’ont pas été effacées.',
     'onboarding_zero_trust_privacy': 'Confidentialité de Zero Trust',
     'onboarding_android_permissions_body':
-        'Les notifications aident Usque à rester actif en arrière-plan grâce à une notification permanente du service. Aucune autre notification ne sera envoyée. Vous pouvez refuser et poursuivre la configuration.',
+        'Les notifications aident ZERO à rester actif en arrière-plan grâce à une notification permanente du service. Aucune autre notification ne sera envoyée. Vous pouvez refuser et poursuivre la configuration.',
     'onboarding_vpn_required': 'Autorisation VPN nécessaire',
     'onboarding_notifications_title': 'Notifications',
     'onboarding_notifications_optional': 'Les notifications sont facultatives',
@@ -261,7 +261,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'De licentie van het nieuwe account kon niet worden losgekoppeld. Maak verbinding met internet en probeer het opruimen opnieuw. De accountgegevens zijn nog niet gewist.',
     'onboarding_zero_trust_privacy': 'Privacybeleid voor Zero Trust',
     'onboarding_android_permissions_body':
-        'Meldingen helpen Usque op de achtergrond actief te blijven door een permanente servicemelding te tonen. Er worden geen andere meldingen verstuurd. Je kunt weigeren en doorgaan met instellen.',
+        'Meldingen helpen ZERO op de achtergrond actief te blijven door een permanente servicemelding te tonen. Er worden geen andere meldingen verstuurd. Je kunt weigeren en doorgaan met instellen.',
     'onboarding_vpn_required': 'VPN-toestemming vereist',
     'onboarding_notifications_title': 'Meldingen',
     'onboarding_notifications_optional': 'Meldingen zijn optioneel',
@@ -290,7 +290,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'Yeni hesabın lisansı ayrılamadı. İnternete bağlanıp temizlemeyi yeniden deneyin. Hesap verileri henüz silinmedi.',
     'onboarding_zero_trust_privacy': 'Zero Trust gizlilik politikası',
     'onboarding_android_permissions_body':
-        'Bildirimler, kalıcı bir hizmet bildirimi göstererek Usque uygulamasının arka planda çalışmasını destekler. Başka bildirim gönderilmez. İzin vermeden kuruluma devam edebilirsiniz.',
+        'Bildirimler, kalıcı bir hizmet bildirimi göstererek ZERO uygulamasının arka planda çalışmasını destekler. Başka bildirim gönderilmez. İzin vermeden kuruluma devam edebilirsiniz.',
     'onboarding_vpn_required': 'VPN izni gerekli',
     'onboarding_notifications_title': 'Bildirimler',
     'onboarding_notifications_optional': 'Bildirimler isteğe bağlıdır',
@@ -320,7 +320,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'Не удалось отвязать лицензию нового аккаунта. Подключитесь к Интернету и повторите очистку. Данные аккаунта ещё не удалены.',
     'onboarding_zero_trust_privacy': 'Конфиденциальность Zero Trust',
     'onboarding_android_permissions_body':
-        'Разрешение на уведомления используется для постоянного уведомления службы, помогающего Usque работать в фоне. Другие уведомления отправляться не будут. Можно отказаться и продолжить настройку.',
+        'Разрешение на уведомления используется для постоянного уведомления службы, помогающего ZERO работать в фоне. Другие уведомления отправляться не будут. Можно отказаться и продолжить настройку.',
     'onboarding_vpn_required': 'Требуется разрешение на VPN',
     'onboarding_notifications_title': 'Уведомления',
     'onboarding_notifications_optional': 'Уведомления необязательны',
@@ -350,7 +350,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'مجوز حساب جدید جدا نشد. به اینترنت وصل شوید و پاک‌سازی را دوباره انجام دهید. داده‌های حساب هنوز پاک نشده‌اند.',
     'onboarding_zero_trust_privacy': 'سیاست حریم خصوصی Zero Trust',
     'onboarding_android_permissions_body':
-        'اجازهٔ اعلان برای نمایش اعلان دائمی سرویس و کمک به اجرای Usque در پس‌زمینه استفاده می‌شود. هیچ اعلان دیگری ارسال نمی‌شود. می‌توانید اجازه ندهید و راه‌اندازی را ادامه دهید.',
+        'اجازهٔ اعلان برای نمایش اعلان دائمی سرویس و کمک به اجرای ZERO در پس‌زمینه استفاده می‌شود. هیچ اعلان دیگری ارسال نمی‌شود. می‌توانید اجازه ندهید و راه‌اندازی را ادامه دهید.',
     'onboarding_vpn_required': 'مجوز VPN لازم است',
     'onboarding_notifications_title': 'اعلان‌ها',
     'onboarding_notifications_optional': 'اعلان‌ها اختیاری هستند',
@@ -380,7 +380,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'تعذر إلغاء ربط ترخيص الحساب الجديد. اتصل بالإنترنت وحاول التنظيف مجددًا. لم تُمسح بيانات الحساب بعد.',
     'onboarding_zero_trust_privacy': 'سياسة خصوصية Zero Trust',
     'onboarding_android_permissions_body':
-        'يساعد إذن الإشعارات على استمرار تشغيل Usque في الخلفية من خلال إشعار دائم للخدمة. لن تُرسل أي إشعارات أخرى. يمكنك الرفض ومتابعة الإعداد.',
+        'يساعد إذن الإشعارات على استمرار تشغيل ZERO في الخلفية من خلال إشعار دائم للخدمة. لن تُرسل أي إشعارات أخرى. يمكنك الرفض ومتابعة الإعداد.',
     'onboarding_vpn_required': 'يلزم إذن VPN',
     'onboarding_notifications_title': 'الإشعارات',
     'onboarding_notifications_optional': 'الإشعارات اختيارية',
@@ -407,7 +407,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'Die Lizenz des neuen Kontos konnte nicht getrennt werden. Verbinde dich mit dem Internet und versuche die Bereinigung erneut. Die Kontodaten wurden noch nicht gelöscht.',
     'onboarding_zero_trust_privacy': 'Datenschutz für Zero Trust',
     'onboarding_android_permissions_body':
-        'Benachrichtigungen helfen Usque durch eine dauerhafte Dienstbenachrichtigung, im Hintergrund aktiv zu bleiben. Es werden keine anderen Benachrichtigungen gesendet. Du kannst ablehnen und die Einrichtung fortsetzen.',
+        'Benachrichtigungen helfen ZERO durch eine dauerhafte Dienstbenachrichtigung, im Hintergrund aktiv zu bleiben. Es werden keine anderen Benachrichtigungen gesendet. Du kannst ablehnen und die Einrichtung fortsetzen.',
     'onboarding_vpn_required': 'VPN-Berechtigung erforderlich',
     'onboarding_notifications_title': 'Benachrichtigungen',
     'onboarding_notifications_optional': 'Benachrichtigungen sind optional',
@@ -437,7 +437,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'Lisensi akun baru tidak dapat dilepas. Hubungkan ke internet dan coba pembersihan lagi. Data akun belum dihapus.',
     'onboarding_zero_trust_privacy': 'Kebijakan privasi Zero Trust',
     'onboarding_android_permissions_body':
-        'Izin notifikasi digunakan untuk menampilkan notifikasi layanan tetap yang membantu Usque terus berjalan di latar belakang. Tidak ada notifikasi lain yang akan dikirim. Anda dapat menolak dan melanjutkan penyiapan.',
+        'Izin notifikasi digunakan untuk menampilkan notifikasi layanan tetap yang membantu ZERO terus berjalan di latar belakang. Tidak ada notifikasi lain yang akan dikirim. Anda dapat menolak dan melanjutkan penyiapan.',
     'onboarding_vpn_required': 'Izin VPN diperlukan',
     'onboarding_notifications_title': 'Notifikasi',
     'onboarding_notifications_optional': 'Notifikasi bersifat opsional',
@@ -467,7 +467,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'Non è stato possibile scollegare la licenza del nuovo account. Connettiti a Internet e riprova la pulizia. I dati dell’account non sono stati ancora eliminati.',
     'onboarding_zero_trust_privacy': 'Privacy di Zero Trust',
     'onboarding_android_permissions_body':
-        'Le notifiche aiutano Usque a rimanere attivo in background mostrando una notifica permanente del servizio. Non verranno inviate altre notifiche. Puoi rifiutare e continuare la configurazione.',
+        'Le notifiche aiutano ZERO a rimanere attivo in background mostrando una notifica permanente del servizio. Non verranno inviate altre notifiche. Puoi rifiutare e continuare la configurazione.',
     'onboarding_vpn_required': 'Autorizzazione VPN necessaria',
     'onboarding_notifications_title': 'Notifiche',
     'onboarding_notifications_optional': 'Le notifiche sono facoltative',
@@ -497,7 +497,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'Nie udało się odłączyć licencji nowego konta. Połącz się z internetem i ponów czyszczenie. Dane konta nie zostały jeszcze usunięte.',
     'onboarding_zero_trust_privacy': 'Prywatność Zero Trust',
     'onboarding_android_permissions_body':
-        'Uprawnienie do powiadomień służy do wyświetlania stałego powiadomienia usługi, które pomaga Usque działać w tle. Inne powiadomienia nie będą wysyłane. Możesz odmówić i kontynuować konfigurację.',
+        'Uprawnienie do powiadomień służy do wyświetlania stałego powiadomienia usługi, które pomaga ZERO działać w tle. Inne powiadomienia nie będą wysyłane. Możesz odmówić i kontynuować konfigurację.',
     'onboarding_vpn_required': 'Wymagane uprawnienie VPN',
     'onboarding_notifications_title': 'Powiadomienia',
     'onboarding_notifications_optional': 'Powiadomienia są opcjonalne',
@@ -527,7 +527,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'ยกเลิกการผูกใบอนุญาตของบัญชีใหม่ไม่ได้ โปรดเชื่อมต่ออินเทอร์เน็ตแล้วลองล้างข้อมูลอีกครั้ง ข้อมูลบัญชียังไม่ได้ถูกลบ',
     'onboarding_zero_trust_privacy': 'นโยบายความเป็นส่วนตัวของ Zero Trust',
     'onboarding_android_permissions_body':
-        'สิทธิ์การแจ้งเตือนใช้เพื่อแสดงการแจ้งเตือนบริการแบบถาวร ซึ่งช่วยให้ Usque ทำงานในเบื้องหลังต่อไป โดยจะไม่ส่งการแจ้งเตือนอื่น คุณสามารถปฏิเสธและตั้งค่าต่อได้',
+        'สิทธิ์การแจ้งเตือนใช้เพื่อแสดงการแจ้งเตือนบริการแบบถาวร ซึ่งช่วยให้ ZERO ทำงานในเบื้องหลังต่อไป โดยจะไม่ส่งการแจ้งเตือนอื่น คุณสามารถปฏิเสธและตั้งค่าต่อได้',
     'onboarding_vpn_required': 'ต้องอนุญาต VPN',
     'onboarding_notifications_title': 'การแจ้งเตือน',
     'onboarding_notifications_optional': 'การแจ้งเตือนเป็นทางเลือก',
@@ -556,7 +556,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'Не вдалося відв’язати ліцензію нового облікового запису. Під’єднайтеся до Інтернету та повторіть очищення. Дані облікового запису ще не видалено.',
     'onboarding_zero_trust_privacy': 'Конфіденційність Zero Trust',
     'onboarding_android_permissions_body':
-        'Дозвіл на сповіщення використовується для постійного сповіщення служби, яке допомагає Usque працювати у фоні. Інші сповіщення не надсилатимуться. Можна відмовити й продовжити налаштування.',
+        'Дозвіл на сповіщення використовується для постійного сповіщення служби, яке допомагає ZERO працювати у фоні. Інші сповіщення не надсилатимуться. Можна відмовити й продовжити налаштування.',
     'onboarding_vpn_required': 'Потрібен дозвіл на VPN',
     'onboarding_notifications_title': 'Сповіщення',
     'onboarding_notifications_optional': 'Сповіщення необов’язкові',
@@ -587,7 +587,7 @@ kOnboardingCatalogs = <String, Map<String, String>>{
         'Không thể gỡ liên kết giấy phép của tài khoản mới. Hãy kết nối Internet và thử dọn dẹp lại. Dữ liệu tài khoản chưa bị xóa.',
     'onboarding_zero_trust_privacy': 'Chính sách riêng tư Zero Trust',
     'onboarding_android_permissions_body':
-        'Quyền thông báo dùng để hiển thị thông báo dịch vụ thường trực, giúp Usque tiếp tục chạy trong nền. Ứng dụng sẽ không gửi thông báo nào khác. Bạn có thể từ chối và tiếp tục thiết lập.',
+        'Quyền thông báo dùng để hiển thị thông báo dịch vụ thường trực, giúp ZERO tiếp tục chạy trong nền. Ứng dụng sẽ không gửi thông báo nào khác. Bạn có thể từ chối và tiếp tục thiết lập.',
     'onboarding_vpn_required': 'Cần quyền VPN',
     'onboarding_notifications_title': 'Thông báo',
     'onboarding_notifications_optional': 'Thông báo là tùy chọn',

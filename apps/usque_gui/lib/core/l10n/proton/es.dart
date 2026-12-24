@@ -59,7 +59,7 @@ const kProtonEs = <String, String>{
       'La configuración de Proton ha fallado. Vuelve a intentarlo cuando quieras.',
   'result_unconfirmed':
       'El resultado de la configuración de Proton no está confirmado. Actualiza el estado para continuar o cancela la configuración actual antes de empezar de nuevo.',
-  'unavailable': 'Proton VPN no está disponible en esta versión de Usque.',
+  'unavailable': 'Proton VPN no está disponible en esta versión de ZERO.',
   'bad_credentials':
       'Comprueba tu nombre de usuario Proton, contraseña o código de autenticación.',
   'rate_limited':

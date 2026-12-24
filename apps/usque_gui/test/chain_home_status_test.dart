@@ -10,7 +10,7 @@ import 'package:usque/models/app_models.dart';
 import 'package:usque/screens/home_screen.dart';
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/widgets/common.dart';
-import 'package:usque/widgets/connection_ring.dart';
+import 'package:usque/widgets/zero/zero_emotion.dart';
 
 import 'app_test.dart' show FakeEngineClient;
 import 'ui_workflow_test.dart' show workflowHost;
@@ -150,7 +150,7 @@ void main() {
               home: HomeScreen(controller: app),
             ),
           );
-          final ring = find.byType(ConnectionRing);
+          final ring = find.byType(ZeroConnectButton);
           final powerSurface = find.descendant(
             of: ring,
             matching: find.byWidgetPredicate(
@@ -183,8 +183,8 @@ void main() {
             tester.widget<Material>(powerSurface).color,
             scheme.surfaceContainerHigh,
           );
-          expect(tester.widget<ConnectionRing>(ring).phase, phase);
-          expect(tester.widget<ConnectionRing>(ring).onPressed, isNotNull);
+          expect(tester.widget<ZeroConnectButton>(ring).phase, phase);
+          expect(tester.widget<ZeroConnectButton>(ring).onPressed, isNotNull);
 
           await tester.pump(const Duration(milliseconds: 200));
           final closingProgress = animation.value;
@@ -199,7 +199,7 @@ void main() {
             tester.widget<Material>(powerSurface).color,
             scheme.surfaceContainerHigh,
           );
-          expect(tester.widget<ConnectionRing>(ring).onPressed, isNotNull);
+          expect(tester.widget<ZeroConnectButton>(ring).onPressed, isNotNull);
           await tester.pumpWidget(const SizedBox());
         },
         variant: TargetPlatformVariant({
@@ -262,7 +262,7 @@ void main() {
           await tester.pumpAndSettle();
           final connected = 'WARP: ${app.strings.get('connected')}';
           expect(find.text(connected), findsOneWidget);
-          final ring = tester.getRect(find.byType(ConnectionRing));
+          final ring = tester.getRect(find.byType(ZeroConnectButton));
           for (final next in [
             sample(),
             sample(warp: 'connected'),
@@ -273,7 +273,7 @@ void main() {
             app.selectSection(AppSection.home);
             await tester.pumpAndSettle();
             expect(find.text(connected), findsOneWidget);
-            expect(tester.getRect(find.byType(ConnectionRing)), ring);
+            expect(tester.getRect(find.byType(ZeroConnectButton)), ring);
           }
           expect(find.byKey(const ValueKey('home-chain-scope')), findsNothing);
 

@@ -11,7 +11,7 @@ import 'common.dart';
 /// The fixed exit sources, with a compact picker on narrow layouts.
 ///
 /// Sources are grouped by who provides the exit: configurations the user
-/// brings, then services Usque prepares. The sheet and wide-layout choices
+/// brings, then services ZERO prepares. The sheet and wide-layout choices
 /// show unavailable sources with their reason. The compact trigger keeps the
 /// selected choice's dimensions below the heading.
 class ChainSourcePicker extends StatelessWidget {

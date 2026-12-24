@@ -6,7 +6,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'en': {
     'cfg_import_title': "Import config.json",
     'cfg_import_subtitle':
-        "Use an account file made by usque or another Usque app.",
+        "Use an account file made by usque or another ZERO app.",
     'cfg_relogin_title': "Sign in again",
     'cfg_choose_file': "Choose config.json…",
     'cfg_change_file': "Choose another file…",
@@ -51,7 +51,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   },
   'zh_CN': {
     'cfg_import_title': "导入 config.json",
-    'cfg_import_subtitle': "使用 usque 或其他 Usque 应用生成的账号文件。",
+    'cfg_import_subtitle': "使用 usque 或其他 ZERO 应用生成的账号文件。",
     'cfg_relogin_title': "重新登录",
     'cfg_choose_file': "选择 config.json…",
     'cfg_change_file': "选择其他文件…",
@@ -86,7 +86,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   },
   'zh_TW': {
     'cfg_import_title': "匯入 config.json",
-    'cfg_import_subtitle': "使用 usque 或其他 Usque 應用程式產生的帳號檔案。",
+    'cfg_import_subtitle': "使用 usque 或其他 ZERO 應用程式產生的帳號檔案。",
     'cfg_relogin_title': "重新登入",
     'cfg_choose_file': "選擇 config.json…",
     'cfg_change_file': "選擇其他檔案…",
@@ -122,7 +122,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   },
   'zh_HK': {
     'cfg_import_title': "匯入 config.json",
-    'cfg_import_subtitle': "使用 usque 或其他 Usque 應用程式產生的帳戶檔案。",
+    'cfg_import_subtitle': "使用 usque 或其他 ZERO 應用程式產生的帳戶檔案。",
     'cfg_relogin_title': "重新登入",
     'cfg_choose_file': "選擇 config.json…",
     'cfg_change_file': "選擇其他檔案…",
@@ -158,7 +158,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   },
   'ja': {
     'cfg_import_title': "config.json をインポート",
-    'cfg_import_subtitle': "usque または別の Usque アプリで作成したアカウントファイルを使用します。",
+    'cfg_import_subtitle': "usque または別の ZERO アプリで作成したアカウントファイルを使用します。",
     'cfg_relogin_title': "もう一度サインイン",
     'cfg_choose_file': "config.json を選択…",
     'cfg_change_file': "別のファイルを選択…",
@@ -200,7 +200,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   },
   'ko': {
     'cfg_import_title': "config.json 가져오기",
-    'cfg_import_subtitle': "usque 또는 다른 Usque 앱에서 만든 계정 파일을 사용합니다.",
+    'cfg_import_subtitle': "usque 또는 다른 ZERO 앱에서 만든 계정 파일을 사용합니다.",
     'cfg_relogin_title': "다시 로그인",
     'cfg_choose_file': "config.json 선택…",
     'cfg_change_file': "다른 파일 선택…",
@@ -243,7 +243,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'es': {
     'cfg_import_title': "Importar config.json",
     'cfg_import_subtitle':
-        "Usa un archivo de cuenta creado por usque u otra app Usque.",
+        "Usa un archivo de cuenta creado por usque u otra app ZERO.",
     'cfg_relogin_title': "Iniciar sesión de nuevo",
     'cfg_choose_file': "Elegir config.json…",
     'cfg_change_file': "Elegir otro archivo…",
@@ -291,7 +291,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'pt': {
     'cfg_import_title': "Importar config.json",
     'cfg_import_subtitle':
-        "Use um arquivo de conta criado pelo usque ou por outro app Usque.",
+        "Use um arquivo de conta criado pelo usque ou por outro app ZERO.",
     'cfg_relogin_title': "Entrar novamente",
     'cfg_choose_file': "Escolher config.json…",
     'cfg_change_file': "Escolher outro arquivo…",
@@ -339,7 +339,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'fr': {
     'cfg_import_title': "Importer config.json",
     'cfg_import_subtitle':
-        "Utilisez un fichier de compte créé par usque ou une autre application Usque.",
+        "Utilisez un fichier de compte créé par usque ou une autre application ZERO.",
     'cfg_relogin_title': "Se reconnecter",
     'cfg_choose_file': "Choisir config.json…",
     'cfg_change_file': "Choisir un autre fichier…",
@@ -388,7 +388,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'nl': {
     'cfg_import_title': "config.json importeren",
     'cfg_import_subtitle':
-        "Gebruik een accountbestand van usque of een andere Usque-app.",
+        "Gebruik een accountbestand van usque of een andere ZERO-app.",
     'cfg_relogin_title': "Opnieuw aanmelden",
     'cfg_choose_file': "config.json kiezen…",
     'cfg_change_file': "Ander bestand kiezen…",
@@ -435,7 +435,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'tr': {
     'cfg_import_title': "config.json içe aktar",
     'cfg_import_subtitle':
-        "usque veya başka bir Usque uygulamasının oluşturduğu hesap dosyasını kullanın.",
+        "usque veya başka bir ZERO uygulamasının oluşturduğu hesap dosyasını kullanın.",
     'cfg_relogin_title': "Yeniden oturum aç",
     'cfg_choose_file': "config.json seç…",
     'cfg_change_file': "Başka bir dosya seç…",
@@ -480,7 +480,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'ru': {
     'cfg_import_title': "Импорт config.json",
     'cfg_import_subtitle':
-        "Используйте файл аккаунта, созданный usque или другим приложением Usque.",
+        "Используйте файл аккаунта, созданный usque или другим приложением ZERO.",
     'cfg_relogin_title': "Войти снова",
     'cfg_choose_file': "Выбрать config.json…",
     'cfg_change_file': "Выбрать другой файл…",
@@ -526,7 +526,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'fa': {
     'cfg_import_title': "درون‌ریزی config.json",
     'cfg_import_subtitle':
-        "از فایل حسابی که usque یا برنامهٔ دیگری از Usque ساخته استفاده کنید.",
+        "از فایل حسابی که usque یا برنامهٔ دیگری از ZERO ساخته استفاده کنید.",
     'cfg_relogin_title': "ورود دوباره",
     'cfg_choose_file': "انتخاب config.json…",
     'cfg_change_file': "انتخاب فایل دیگر…",
@@ -571,7 +571,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   },
   'ar': {
     'cfg_import_title': "استيراد config.json",
-    'cfg_import_subtitle': "استخدم ملف حساب أنشأه usque أو تطبيق Usque آخر.",
+    'cfg_import_subtitle': "استخدم ملف حساب أنشأه usque أو تطبيق ZERO آخر.",
     'cfg_relogin_title': "تسجيل الدخول مجددًا",
     'cfg_choose_file': "اختيار config.json…",
     'cfg_change_file': "اختيار ملف آخر…",
@@ -616,7 +616,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'de': {
     'cfg_import_title': "config.json importieren",
     'cfg_import_subtitle':
-        "Eine Kontodatei verwenden, die usque oder eine andere Usque-App erstellt hat.",
+        "Eine Kontodatei verwenden, die usque oder eine andere ZERO-App erstellt hat.",
     'cfg_relogin_title': "Erneut anmelden",
     'cfg_choose_file': "config.json auswählen…",
     'cfg_change_file': "Andere Datei auswählen…",
@@ -664,7 +664,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'id': {
     'cfg_import_title': "Impor config.json",
     'cfg_import_subtitle':
-        "Gunakan berkas akun yang dibuat oleh usque atau aplikasi Usque lain.",
+        "Gunakan berkas akun yang dibuat oleh usque atau aplikasi ZERO lain.",
     'cfg_relogin_title': "Masuk lagi",
     'cfg_choose_file': "Pilih config.json…",
     'cfg_change_file': "Pilih berkas lain…",
@@ -710,7 +710,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'it': {
     'cfg_import_title': "Importa config.json",
     'cfg_import_subtitle':
-        "Usa un file account creato da usque o da un’altra app Usque.",
+        "Usa un file account creato da usque o da un’altra app ZERO.",
     'cfg_relogin_title': "Accedi di nuovo",
     'cfg_choose_file': "Scegli config.json…",
     'cfg_change_file': "Scegli un altro file…",
@@ -757,7 +757,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'pl': {
     'cfg_import_title': "Importuj config.json",
     'cfg_import_subtitle':
-        "Użyj pliku konta utworzonego przez usque lub inną aplikację Usque.",
+        "Użyj pliku konta utworzonego przez usque lub inną aplikację ZERO.",
     'cfg_relogin_title': "Zaloguj się ponownie",
     'cfg_choose_file': "Wybierz config.json…",
     'cfg_change_file': "Wybierz inny plik…",
@@ -802,7 +802,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   },
   'th': {
     'cfg_import_title': "นำเข้า config.json",
-    'cfg_import_subtitle': "ใช้ไฟล์บัญชีที่สร้างโดย usque หรือแอป Usque อื่น",
+    'cfg_import_subtitle': "ใช้ไฟล์บัญชีที่สร้างโดย usque หรือแอป ZERO อื่น",
     'cfg_relogin_title': "ลงชื่อเข้าใช้อีกครั้ง",
     'cfg_choose_file': "เลือก config.json…",
     'cfg_change_file': "เลือกไฟล์อื่น…",
@@ -846,7 +846,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'uk': {
     'cfg_import_title': "Імпорт config.json",
     'cfg_import_subtitle':
-        "Використайте файл облікового запису, створений usque або іншим застосунком Usque.",
+        "Використайте файл облікового запису, створений usque або іншим застосунком ZERO.",
     'cfg_relogin_title': "Увійти знову",
     'cfg_choose_file': "Вибрати config.json…",
     'cfg_change_file': "Вибрати інший файл…",
@@ -892,7 +892,7 @@ const kConfigTransferCatalogs = <String, Map<String, String>>{
   'vi': {
     'cfg_import_title': "Nhập config.json",
     'cfg_import_subtitle':
-        "Dùng tệp tài khoản do usque hoặc một ứng dụng Usque khác tạo.",
+        "Dùng tệp tài khoản do usque hoặc một ứng dụng ZERO khác tạo.",
     'cfg_relogin_title': "Đăng nhập lại",
     'cfg_choose_file': "Chọn config.json…",
     'cfg_change_file': "Chọn tệp khác…",

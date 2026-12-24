@@ -59,7 +59,7 @@ const kProtonDe = <String, String>{
       'Proton-Einrichtung fehlgeschlagen. Versuche es erneut, wenn du bereit bist.',
   'result_unconfirmed':
       'Das Ergebnis der Proton-Einrichtung ist unbestätigt. Aktualisiere den Status, um fortzufahren, oder brich die laufende Einrichtung vor einem Neustart ab.',
-  'unavailable': 'Proton VPN ist in dieser Version von Usque nicht verfügbar.',
+  'unavailable': 'Proton VPN ist in dieser Version von ZERO nicht verfügbar.',
   'bad_credentials':
       'Prüfe deinen Proton-Benutzernamen, dein Passwort oder den Code der Authentifizierungs-App.',
   'rate_limited':
