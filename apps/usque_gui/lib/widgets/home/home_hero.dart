@@ -17,6 +17,7 @@ import '../setup_handoff.dart';
 import '../zero/zero_emotion.dart';
 import 'home_details.dart';
 import 'home_endpoint_subscription.dart';
+import 'home_exit_geo.dart';
 import 'home_scenario.dart';
 
 typedef _HeroView = ({
@@ -144,7 +145,7 @@ class HomeConnectionHero extends StatelessWidget {
         busy: view.busy,
         actionLabel: action,
         semanticLabel: '${strings.get('connection_status')}: $status',
-        size: size * 0.84,
+        size: size * 0.88,
         onPressed: !canAct
             ? null
             : pendingStart || retryCleanup
@@ -164,7 +165,7 @@ class HomeConnectionHero extends StatelessWidget {
         UsqueTokens.of(context),
         theme.colorScheme,
       ),
-      centered: compact,
+      centered: false,
       style: compact
           ? theme.textTheme.headlineSmall
           : theme.textTheme.headlineMedium,
@@ -190,20 +191,36 @@ class HomeConnectionHero extends StatelessWidget {
       return LayoutBuilder(
         key: const ValueKey('mobile-connection-section'),
         builder: (context, constraints) {
-          final size = (constraints.maxWidth * 0.38).clamp(126.0, 160.0); // ~30% smaller; freed space shows config card
+          final size = (constraints.maxWidth * 0.44).clamp(150.0, 196.0); // large-screen scale-up, left button
+          // Top row: connect button LEFT, emotion area RIGHT, side by
+          // side in the upper area; exit country/region (ipinfo, Chinese)
+          // fills the free space below.
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              emotion,
-              const SizedBox(height: UsqueSpace.s),
-              Center(child: ring(size)),
-              const SizedBox(height: UsqueSpace.m),
-              headline,
-              // A failure is explained by the banner below, not a location.
-              if (!error) ...[
-                const SizedBox(height: UsqueSpace.xs - 2),
-                _CompactSessionLine(controller: controller),
-              ],
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  ring(size),
+                  const SizedBox(width: UsqueSpace.s),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        emotion,
+                        const SizedBox(height: UsqueSpace.s),
+                        headline,
+                        if (!error) ...[
+                          const SizedBox(height: UsqueSpace.xs - 2),
+                          _CompactSessionLine(controller: controller),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (!error) HomeExitGeoCard(controller: controller),
               const SizedBox(height: UsqueSpace.m),
               ?banner,
               if (retry != null) ...[
@@ -234,6 +251,7 @@ class HomeConnectionHero extends StatelessWidget {
         headline,
         const SizedBox(height: UsqueSpace.s),
         _DesktopSessionReadout(controller: controller),
+        HomeExitGeoCard(controller: controller),
         if (retry != null) ...[
           const SizedBox(height: UsqueSpace.m),
           Align(alignment: AlignmentDirectional.centerStart, child: retry),
@@ -254,7 +272,7 @@ class HomeConnectionHero extends StatelessWidget {
         builder: (context, constraints) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(child: ring(constraints.maxWidth.clamp(126.0, 182.0))),
+            Center(child: ring(constraints.maxWidth.clamp(150.0, 210.0))),
             const SizedBox(height: UsqueSpace.l),
             session,
           ],
@@ -644,13 +662,13 @@ class _CompactSessionLine extends StatelessWidget {
         return Text(
           strings.get('location_disconnected'),
           key: const ValueKey('home-exit-location'),
-          textAlign: TextAlign.center,
+          textAlign: TextAlign.start,
           style: theme.textTheme.bodyMedium?.copyWith(color: muted),
         );
       }
       return Wrap(
         key: const ValueKey('home-exit-location'),
-        alignment: WrapAlignment.center,
+        alignment: WrapAlignment.start,
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: UsqueSpace.xs,
         runSpacing: UsqueSpace.xxs,

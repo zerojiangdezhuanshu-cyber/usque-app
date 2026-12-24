@@ -17,6 +17,16 @@ abstract final class ZeroShape {
 }
 
 
+/// Responsive UI scale from screen width: large phones get a larger
+/// interface instead of a tiny centred column. 360dp -> 1.08, 430dp ->
+/// ~1.19, 480dp+ -> 1.38 (clamped).
+abstract final class ZeroScale {
+  static double of(BuildContext context) =>
+      (MediaQuery.sizeOf(context).width / 360).clamp(1.08, 1.38);
+  static double factorForWidth(double width) =>
+      (width / 360).clamp(1.08, 1.38);
+}
+
 /// Original ZERO mark: glass squircle with ゼ, white micro-glow.
 /// Replaces every upstream logo/icon in the UI.
 class ZeroMark extends StatelessWidget {
@@ -306,14 +316,14 @@ class ZeroCapsuleNav extends StatelessWidget {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 6, 20, 14),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         child: Container(
-          height: 64,
+          height: 76,
           decoration: BoxDecoration(
             color: dark
                 ? const Color(0xD9141418)
                 : const Color(0xE6FFFFFF),
-            borderRadius: BorderRadius.circular(32),
+            borderRadius: BorderRadius.circular(38),
             border: Border.all(
               color: dark
                   ? Colors.white.withValues(alpha: 0.12)
@@ -388,8 +398,8 @@ class _CapsuleItemState extends State<_CapsuleItem> {
           duration: const Duration(milliseconds: 320),
           curve: Curves.easeOutCubic,
           padding: EdgeInsets.symmetric(
-            horizontal: selected ? 16 : 12,
-            vertical: 9,
+            horizontal: selected ? 20 : 14,
+            vertical: 12,
           ),
           decoration: BoxDecoration(
             color: selected
@@ -404,7 +414,7 @@ class _CapsuleItemState extends State<_CapsuleItem> {
             children: [
               Icon(
                 icon,
-                size: 21,
+                size: 26,
                 color: selected
                     ? (Theme.of(context).brightness == Brightness.dark
                           ? Colors.black
@@ -427,7 +437,7 @@ class _CapsuleItemState extends State<_CapsuleItem> {
                                 Theme.of(context).brightness == Brightness.dark
                                 ? Colors.black
                                 : Colors.white,
-                            fontSize: 13,
+                            fontSize: 16,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -522,7 +532,7 @@ class ZeroInkColumn extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 18),
             child: Text(
-              'v1.7.0',
+              'v1.7.4',
               textAlign: TextAlign.center,
               style: theme.textTheme.labelSmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,

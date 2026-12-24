@@ -227,7 +227,7 @@ class HomeTrafficCard extends StatelessWidget {
     }
     return Panel(
       key: const ValueKey('home-traffic'),
-      padding: const EdgeInsets.all(UsqueSpace.m + 4),
+      padding: const EdgeInsets.all(UsqueSpace.l),
       // The chart is last: a stretched card hands it every spare pixel.
       child: FillColumn(
         children: [
@@ -271,7 +271,7 @@ class _RateReadout extends StatelessWidget {
       color: rate == null ? muted : null,
     );
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
       decoration: BoxDecoration(
         color: theme.brightness == Brightness.dark
             ? const Color(0x991C1C20)

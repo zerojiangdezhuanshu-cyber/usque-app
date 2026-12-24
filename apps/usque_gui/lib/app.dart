@@ -16,6 +16,7 @@ import 'state/app_controller.dart';
 import 'state/window_frame.dart';
 import 'widgets/controller_selector.dart';
 import 'widgets/setup_handoff.dart';
+import 'widgets/zero/zero_design.dart';
 import 'widgets/tv_input_scope.dart';
 import 'widgets/window_titlebar.dart';
 
@@ -192,9 +193,18 @@ class _UsqueBootstrapState extends State<UsqueBootstrap>
                       child: child ?? const SizedBox.shrink(),
                     )
                   : child ?? const SizedBox.shrink();
-              return TickerMode(
-                enabled: view.uiVisible,
-                child: widget.builder?.call(context, content) ?? content,
+              final media = MediaQuery.of(context);
+              final scale = ZeroScale.factorForWidth(media.size.width);
+              return MediaQuery(
+                data: media.copyWith(
+                  textScaler: TextScaler.linear(
+                    media.textScaler.scale(1) * scale,
+                  ),
+                ),
+                child: TickerMode(
+                  enabled: view.uiVisible,
+                  child: widget.builder?.call(context, content) ?? content,
+                ),
               );
             },
             home: !view.initialized

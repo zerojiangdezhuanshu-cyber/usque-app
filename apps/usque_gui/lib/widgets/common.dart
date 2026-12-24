@@ -45,12 +45,12 @@ class PageFrame extends StatelessWidget {
   final List<Widget> actions;
 
   static const double maxContentWidth = 1120;
-  static const double _bottomMargin = 34;
+  static const double _bottomMargin = 48;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final double gutter = MediaQuery.sizeOf(context).width < 600 ? 16 : 32;
+    final double gutter = MediaQuery.sizeOf(context).width < 600 ? 20 : 36;
     Widget content(double minHeight) => SliverToBoxAdapter(
       child: Align(
         alignment: Alignment.topCenter,
@@ -491,11 +491,11 @@ class ContentList extends StatelessWidget {
 /// one column on Settings, Proxy and their subpages. The horizontal inset also
 /// keeps row content clear of the ink and focus outline.
 abstract final class RowInsets {
-  static const double horizontal = 8;
+  static const double horizontal = 12;
 
   /// A row's text column relative to its inset: a 20 px icon plus the 12 px
   /// title gap. Content under a row's title (status, actions) starts here.
-  static const double textIndent = 32;
+  static const double textIndent = 40;
 
   /// Rows whose own height supplies the touch target, such as Material list
   /// tiles.
@@ -587,7 +587,7 @@ class ActionRow extends StatefulWidget {
   const ActionRow({
     required this.child,
     required this.onTap,
-    this.padding = const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+    this.padding = const EdgeInsets.symmetric(horizontal: 10, vertical: 20),
     this.minHeight = 56,
     super.key,
   });
@@ -710,7 +710,7 @@ class LinkRow extends StatelessWidget {
                     ),
                     borderRadius: BorderRadius.circular(11),
                   ),
-                  child: Icon(icon, size: 18, color: theme.colorScheme.primary),
+                  child: Icon(icon, size: 23, color: theme.colorScheme.primary),
                 ),
               ),
               const SizedBox(width: 12),
@@ -833,7 +833,7 @@ class RowTileTheme extends StatelessWidget {
     titleTextStyle: Theme.of(context).textTheme.titleMedium,
     minLeadingWidth: 20,
     horizontalTitleGap: 12,
-    child: IconTheme.merge(data: const IconThemeData(size: 20), child: child),
+    child: IconTheme.merge(data: const IconThemeData(size: 25), child: child),
   );
 }
 
@@ -892,7 +892,7 @@ class InlineStatus extends StatelessWidget {
 class Panel extends StatefulWidget {
   const Panel({
     required this.child,
-    this.padding = const EdgeInsets.all(20),
+    this.padding = const EdgeInsets.all(24),
     this.color,
     this.onTap,
     this.accent,
@@ -1052,7 +1052,7 @@ class SectionTitle extends StatelessWidget {
             ),
             borderRadius: BorderRadius.circular(UsqueRadii.chip),
           ),
-          child: Icon(icon, size: 17, color: theme.colorScheme.primary),
+          child: Icon(icon, size: 22, color: theme.colorScheme.primary),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -1217,7 +1217,7 @@ class WarningBanner extends StatelessWidget {
           borderRadius: BorderRadius.circular(UsqueRadii.control),
         ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 13, 10, 13),
+          padding: const EdgeInsets.fromLTRB(18, 17, 12, 17),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[

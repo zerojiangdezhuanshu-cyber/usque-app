@@ -114,7 +114,7 @@ class ZeroEmotionArea extends StatelessWidget {
                       style: TextStyle(
                         fontFamily: UsqueFonts.display,
                         fontFamilyFallback: _jpFallback,
-                        fontSize: compact ? 30 : 36,
+                        fontSize: compact ? 38 : 44,
                         fontWeight: FontWeight.w600,
                         letterSpacing: 6,
                         height: 1.15,
@@ -133,7 +133,7 @@ class ZeroEmotionArea extends StatelessWidget {
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontFamilyFallback: _jpFallback,
-                        fontSize: compact ? 16 : 18,
+                        fontSize: compact ? 21 : 23,
                         fontWeight: FontWeight.w500,
                         letterSpacing: 2.5,
                         height: 1.3,
@@ -446,7 +446,7 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
                                     textAlign: TextAlign.center,
                                     style: theme.textTheme.labelLarge
                                         ?.copyWith(
-                                          fontSize: 15,
+                                          fontSize: 18,
                                           color: enabled
                                               ? fg
                                               : theme.disabledColor,

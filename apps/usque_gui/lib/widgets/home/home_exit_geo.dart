@@ -1,0 +1,108 @@
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../core/usque_theme.dart';
+import '../../models/app_models.dart';
+import '../../services/exit_geo_ipinfo.dart';
+import '../../state/app_controller.dart';
+import '../common.dart';
+import '../controller_selector.dart';
+import '../country_flag.dart';
+
+/// Current exit country + region/city (Chinese country name) from
+/// ipinfo.io, in the free space under the top button/emotion row.
+/// Only fetched while truly connected (request exits via the tunnel);
+/// hidden while disconnected, loading, or on any failure.
+class HomeExitGeoCard extends StatefulWidget {
+  const HomeExitGeoCard({required this.controller, super.key});
+
+  final AppController controller;
+
+  @override
+  State<HomeExitGeoCard> createState() => _HomeExitGeoCardState();
+}
+
+class _HomeExitGeoCardState extends State<HomeExitGeoCard> {
+  String? _key;
+  ExitGeo? _geo;
+
+  void _maybeFetch(bool connected, String? exitIp) {
+    final key = connected ? 'on:${exitIp ?? 'self'}' : 'off';
+    if (key == _key) return;
+    _key = key;
+    if (!connected) {
+      _geo = null;
+      return;
+    }
+    ExitGeoIpinfo.fetch(exitIp: exitIp).then((geo) {
+      if (mounted && _key == key) setState(() => _geo = geo);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ControllerSelector<({bool connected, String? ip})>(
+        controller: widget.controller,
+        active: (app) => app.section == AppSection.home,
+        selector: (app) => (
+          connected: app.snapshot.isConnected,
+          ip: app.snapshot.exit.ipv4,
+        ),
+        builder: (context, view) {
+          _maybeFetch(view.connected, view.ip);
+          final geo = view.connected ? _geo : null;
+          if (geo == null || geo.isEmpty) return const SizedBox.shrink();
+          final theme = Theme.of(context);
+          final muted = theme.colorScheme.onSurfaceVariant;
+          return Padding(
+            padding: const EdgeInsets.only(top: UsqueSpace.m),
+            child: Panel(
+              key: const ValueKey('home-exit-geo'),
+              padding: const EdgeInsetsDirectional.fromSTEB(22, 18, 18, 18),
+              child: Row(
+                children: [
+                  Icon(LucideIcons.mapPin, size: 19, color: muted),
+                  const SizedBox(width: UsqueSpace.s),
+                  CountryFlag(countryCode: geo.countryCode),
+                  const SizedBox(width: UsqueSpace.s),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '当前出口地区',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: muted,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          geo.label,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            shadows: [
+                              Shadow(
+                                color: UsqueTokens.of(
+                                  context,
+                                ).glow.withValues(alpha: 0.35),
+                                blurRadius: 12,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (geo.ip != null)
+                    Text(
+                      geo.ip!,
+                      style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+}

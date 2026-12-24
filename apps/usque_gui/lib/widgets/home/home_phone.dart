@@ -201,7 +201,7 @@ class HomeChainSummary extends StatelessWidget {
                 child: Panel(
                   key: const ValueKey('home-vpn-gate-settings'),
                   onTap: onOpen,
-                  padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 12, 14),
+                  padding: const EdgeInsetsDirectional.fromSTEB(20, 18, 16, 18),
                   child: Row(
                     children: [
                       ChainSourceIcon(source: chain.source, size: 20),
@@ -469,7 +469,7 @@ class HomeCurrentNodeCard extends StatelessWidget {
             child: Panel(
               key: const ValueKey('home-current-node'),
               onTap: onOpen,
-              padding: const EdgeInsetsDirectional.fromSTEB(18, 14, 14, 14),
+              padding: const EdgeInsetsDirectional.fromSTEB(22, 18, 18, 18),
               child: Row(
                 children: [
                   Container(
@@ -654,7 +654,7 @@ class HomeConnectionConfigCard extends StatelessWidget {
     ];
     return Panel(
       key: const ValueKey('home-connection-config'),
-      padding: const EdgeInsetsDirectional.fromSTEB(20, 16, 20, 8),
+      padding: const EdgeInsetsDirectional.fromSTEB(24, 20, 24, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

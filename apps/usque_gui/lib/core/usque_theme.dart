@@ -359,7 +359,7 @@ class UsqueTheme {
     return TextStyle(
       fontFamily: UsqueFonts.mono,
       fontFamilyFallback: UsqueFonts.monoFallback,
-      fontSize: size ?? 13,
+      fontSize: size ?? 15,
       fontWeight: weight,
       height: 1.35,
       letterSpacing: 0,
@@ -378,7 +378,7 @@ class UsqueTheme {
     return TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: size ?? 13,
+      fontSize: size ?? 15,
       fontWeight: weight,
       height: 1.35,
       letterSpacing: 0,
@@ -398,7 +398,7 @@ class UsqueTheme {
     return TextStyle(
       fontFamily: UsqueFonts.display,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: size ?? 13.5,
+      fontSize: size ?? 15.5,
       fontWeight: weight,
       height: 1.3,
       letterSpacing: 0,
@@ -411,7 +411,7 @@ class UsqueTheme {
     displayLarge: TextStyle(
       fontFamily: UsqueFonts.display,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 44,
+      fontSize: 50,
       fontWeight: FontWeight.w600,
       letterSpacing: -1.6,
       height: 1.05,
@@ -419,7 +419,7 @@ class UsqueTheme {
     displayMedium: TextStyle(
       fontFamily: UsqueFonts.display,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 36,
+      fontSize: 41,
       fontWeight: FontWeight.w600,
       letterSpacing: -1.2,
       height: 1.08,
@@ -427,7 +427,7 @@ class UsqueTheme {
     displaySmall: TextStyle(
       fontFamily: UsqueFonts.display,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 29,
+      fontSize: 33,
       fontWeight: FontWeight.w600,
       letterSpacing: -0.9,
       height: 1.1,
@@ -435,7 +435,7 @@ class UsqueTheme {
     headlineLarge: TextStyle(
       fontFamily: UsqueFonts.display,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 26,
+      fontSize: 30,
       fontWeight: FontWeight.w600,
       letterSpacing: -0.7,
       height: 1.14,
@@ -443,7 +443,7 @@ class UsqueTheme {
     headlineMedium: TextStyle(
       fontFamily: UsqueFonts.display,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 23,
+      fontSize: 27,
       fontWeight: FontWeight.w600,
       letterSpacing: -0.5,
       height: 1.18,
@@ -451,7 +451,7 @@ class UsqueTheme {
     headlineSmall: TextStyle(
       fontFamily: UsqueFonts.display,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 19,
+      fontSize: 22,
       fontWeight: FontWeight.w600,
       letterSpacing: -0.3,
       height: 1.2,
@@ -459,7 +459,7 @@ class UsqueTheme {
     titleLarge: TextStyle(
       fontFamily: UsqueFonts.display,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 17,
+      fontSize: 20,
       fontWeight: FontWeight.w600,
       letterSpacing: -0.2,
       height: 1.25,
@@ -467,7 +467,7 @@ class UsqueTheme {
     titleMedium: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 14.5,
+      fontSize: 16.5,
       fontWeight: FontWeight.w700,
       letterSpacing: -0.05,
       height: 1.3,
@@ -475,7 +475,7 @@ class UsqueTheme {
     titleSmall: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 13,
+      fontSize: 15,
       fontWeight: FontWeight.w600,
       letterSpacing: 0,
       height: 1.3,
@@ -483,28 +483,28 @@ class UsqueTheme {
     bodyLarge: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 14.5,
+      fontSize: 16.5,
       fontWeight: FontWeight.w400,
       height: 1.5,
     ),
     bodyMedium: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 13,
+      fontSize: 15,
       fontWeight: FontWeight.w400,
       height: 1.45,
     ),
     bodySmall: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 12,
+      fontSize: 15.5,
       fontWeight: FontWeight.w400,
       height: 1.4,
     ),
     labelLarge: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 13.5,
+      fontSize: 15.5,
       fontWeight: FontWeight.w600,
       letterSpacing: 0.1,
       height: 1.2,
@@ -512,7 +512,7 @@ class UsqueTheme {
     labelMedium: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 12,
+      fontSize: 15.5,
       fontWeight: FontWeight.w600,
       letterSpacing: 0.2,
       height: 1.2,
@@ -520,7 +520,7 @@ class UsqueTheme {
     labelSmall: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 10.5,
+      fontSize: 12,
       fontWeight: FontWeight.w700,
       letterSpacing: 0.9,
       height: 1.2,
@@ -568,8 +568,8 @@ class UsqueTheme {
         helperStyle: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
         errorStyle: text.bodySmall?.copyWith(color: scheme.error),
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 14,
-          vertical: 14,
+          horizontal: 18,
+          vertical: 18,
         ),
         border: _fieldBorder(tokens.hairline),
         enabledBorder: _fieldBorder(tokens.hairline),
@@ -580,7 +580,7 @@ class UsqueTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(48, 48),
+          minimumSize: const Size(56, 56),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           textStyle: text.labelLarge,
           shape: RoundedRectangleBorder(
@@ -590,7 +590,7 @@ class UsqueTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(48, 48),
+          minimumSize: const Size(56, 56),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           textStyle: text.labelLarge,
           foregroundColor: scheme.onSurface,
@@ -602,7 +602,7 @@ class UsqueTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          minimumSize: const Size(48, 48),
+          minimumSize: const Size(56, 56),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           textStyle: text.labelLarge,
           shape: RoundedRectangleBorder(
@@ -636,10 +636,10 @@ class UsqueTheme {
         indicatorShape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(UsqueRadii.control),
         ),
-        selectedIconTheme: IconThemeData(color: scheme.primary, size: 21),
+        selectedIconTheme: IconThemeData(color: scheme.primary, size: 25),
         unselectedIconTheme: IconThemeData(
           color: scheme.onSurfaceVariant,
-          size: 21,
+          size: 25,
         ),
         selectedLabelTextStyle: text.labelLarge?.copyWith(
           color: scheme.onSurface,
@@ -651,7 +651,7 @@ class UsqueTheme {
         useIndicator: true,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: 66,
+        height: 78,
         backgroundColor: scheme.brightness == Brightness.dark
             ? const Color(0xCC0A0A0C)
             : scheme.surface,
@@ -672,7 +672,7 @@ class UsqueTheme {
         ),
         iconTheme: WidgetStateProperty.resolveWith(
           (states) => IconThemeData(
-            size: 21,
+            size: 25,
             color: states.contains(WidgetState.selected)
                 ? scheme.primary
                 : scheme.onSurfaceVariant,
