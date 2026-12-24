@@ -225,7 +225,7 @@ int compareVpnGateJapan(
     (null, null) => 0,
     (null, _) => 1,
     (_, null) => -1,
-    (final x, final y) => x.compareTo(y),
+    (final int x, final int y) => x.compareTo(y),
   };
   if (result != 0) return result;
   result = (b.speedBps ?? -1).compareTo(a.speedBps ?? -1);
