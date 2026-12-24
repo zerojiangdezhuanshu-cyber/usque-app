@@ -24,7 +24,7 @@ const Map<String, String> kRuCatalog = <String, String>{
   'diag_skip_traffic': 'Воспользуйтесь подключением, затем повторите проверку.',
   'diag_skip_deep': 'Выберите глубокий режим для этой проверки.',
   'app_loading': "Загрузка Usque",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'Сеанс L4 недоступен',
   'diag_fail_L4_PROTOCOL_ERROR': 'Ошибка протокола L4',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT отклонён',

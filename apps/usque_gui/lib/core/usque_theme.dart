@@ -57,8 +57,8 @@ class UsqueFonts {
 class UsqueRadii {
   const UsqueRadii._();
 
-  static const double card = 24;
-  static const double control = 16;
+  static const double card = 28;
+  static const double control = 18;
   static const double chip = 14;
   static const double pill = 999;
 }
@@ -128,6 +128,7 @@ class UsqueTokens extends ThemeExtension<UsqueTokens> {
     required this.outbound,
     required this.ringTrack,
     required this.tint,
+    required this.glow,
   });
 
   /// Page background behind every panel.
@@ -161,6 +162,9 @@ class UsqueTokens extends ThemeExtension<UsqueTokens> {
   /// Alpha used for soft status fills, so tints stay consistent app-wide.
   final double tint;
 
+  /// Soft white/grey micro-glow (never coloured).
+  final Color glow;
+
   static UsqueTokens of(BuildContext context) {
     final UsqueTokens? tokens = Theme.of(context).extension<UsqueTokens>();
     assert(
@@ -184,6 +188,7 @@ class UsqueTokens extends ThemeExtension<UsqueTokens> {
     Color? outbound,
     Color? ringTrack,
     double? tint,
+    Color? glow,
   }) {
     return UsqueTokens(
       canvas: canvas ?? this.canvas,
@@ -198,6 +203,7 @@ class UsqueTokens extends ThemeExtension<UsqueTokens> {
       outbound: outbound ?? this.outbound,
       ringTrack: ringTrack ?? this.ringTrack,
       tint: tint ?? this.tint,
+      glow: glow ?? this.glow,
     );
   }
 
@@ -217,6 +223,7 @@ class UsqueTokens extends ThemeExtension<UsqueTokens> {
       outbound: Color.lerp(outbound, other.outbound, t)!,
       ringTrack: Color.lerp(ringTrack, other.ringTrack, t)!,
       tint: t < 0.5 ? tint : other.tint,
+      glow: Color.lerp(glow, other.glow, t)!,
     );
   }
 
@@ -232,22 +239,24 @@ class UsqueTokens extends ThemeExtension<UsqueTokens> {
     inbound: UsqueColors.inbound,
     outbound: UsqueColors.outbound,
     ringTrack: Color(0xFFD9D9D9),
-    tint: 0.12,
+    tint: 0.10,
+    glow: Color(0xFF111114),
   );
 
   static const UsqueTokens _dark = UsqueTokens(
-    canvas: UsqueColors.canvasDark,
-    hairline: Color(0xFF2E2E2E),
-    hairlineStrong: Color(0xFF595959),
-    brand: UsqueColors.emberLight,
-    brandSoft: Color(0xFF1C1C1C),
-    success: UsqueColors.successLight,
-    caution: UsqueColors.cautionLight,
-    danger: UsqueColors.dangerLight,
-    inbound: UsqueColors.inboundLight,
-    outbound: UsqueColors.outboundLight,
-    ringTrack: Color(0xFF2E2E2E),
-    tint: 0.16,
+    canvas: Color(0xFF000000),
+    hairline: Color(0x1FFFFFFF),
+    hairlineStrong: Color(0x3DFFFFFF),
+    brand: Color(0xFFF5F5F7),
+    brandSoft: Color(0xFF1C1C20),
+    success: Color(0xFFF5F5F7),
+    caution: Color(0xFFC7C7CC),
+    danger: Color(0xFFFFFFFF),
+    inbound: Color(0xFFEDEDF0),
+    outbound: Color(0xFF9A9AA2),
+    ringTrack: Color(0xFF2A2A2E),
+    tint: 0.12,
+    glow: Color(0xFFFFFFFF),
   );
 }
 
@@ -298,34 +307,34 @@ class UsqueTheme {
 
   static const ColorScheme _darkScheme = ColorScheme(
     brightness: Brightness.dark,
-    primary: UsqueColors.emberLight,
+    primary: Color(0xFFF5F5F7),
     onPrimary: Color(0xFF000000),
-    primaryContainer: Color(0xFF2E2E2E),
-    onPrimaryContainer: Color(0xFFF5F5F5),
-    secondary: Color(0xFFBFBFBF),
-    onSecondary: Color(0xFF111111),
-    secondaryContainer: Color(0xFF1C1C1C),
-    onSecondaryContainer: Color(0xFFF5F5F5),
-    tertiary: UsqueColors.inboundLight,
-    onTertiary: Color(0xFF111111),
-    tertiaryContainer: Color(0xFF2E2E2E),
-    onTertiaryContainer: Color(0xFFF5F5F5),
-    error: UsqueColors.dangerLight,
+    primaryContainer: Color(0xFF2A2A2E),
+    onPrimaryContainer: Color(0xFFF5F5F7),
+    secondary: Color(0xFFC7C7CC),
+    onSecondary: Color(0xFF111114),
+    secondaryContainer: Color(0xFF1C1C20),
+    onSecondaryContainer: Color(0xFFF5F5F7),
+    tertiary: Color(0xFFAEAEB6),
+    onTertiary: Color(0xFF111114),
+    tertiaryContainer: Color(0xFF242428),
+    onTertiaryContainer: Color(0xFFF5F5F7),
+    error: Color(0xFFFFFFFF),
     onError: Color(0xFF000000),
-    errorContainer: Color(0xFF2E2E2E),
+    errorContainer: Color(0xFF2A2A2E),
     onErrorContainer: Color(0xFFFFFFFF),
-    surface: Color(0xFF111111),
-    onSurface: Color(0xFFF5F5F5),
-    onSurfaceVariant: Color(0xFF8C8C8C),
+    surface: Color(0xE6141418),
+    onSurface: Color(0xFFF5F5F7),
+    onSurfaceVariant: Color(0xFF9A9AA2),
     surfaceDim: Color(0xFF000000),
-    surfaceBright: Color(0xFF1C1C1C),
+    surfaceBright: Color(0xFF1C1C20),
     surfaceContainerLowest: Color(0xFF000000),
-    surfaceContainerLow: Color(0xFF111111),
-    surfaceContainer: Color(0xFF1C1C1C),
-    surfaceContainerHigh: Color(0xFF1C1C1C),
-    surfaceContainerHighest: Color(0xFF2E2E2E),
-    outline: Color(0xFF595959),
-    outlineVariant: Color(0xFF2E2E2E),
+    surfaceContainerLow: Color(0xCC101013),
+    surfaceContainer: Color(0xE6141418),
+    surfaceContainerHigh: Color(0xF01C1C20),
+    surfaceContainerHighest: Color(0xFF2A2A2E),
+    outline: Color(0xFF48484E),
+    outlineVariant: Color(0x1FFFFFFF),
     shadow: Color(0xFF000000),
     scrim: Color(0xFF000000),
     inverseSurface: Color(0xFFF5F5F5),
@@ -530,7 +539,7 @@ class UsqueTheme {
       brightness: scheme.brightness,
       scaffoldBackgroundColor: tokens.canvas,
       canvasColor: tokens.canvas,
-      splashFactory: InkSparkle.splashFactory,
+      splashFactory: NoSplash.splashFactory,
       visualDensity: VisualDensity.standard,
       textTheme: text,
       extensions: <ThemeExtension<dynamic>>[tokens],
@@ -643,7 +652,9 @@ class UsqueTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         height: 66,
-        backgroundColor: scheme.surface,
+        backgroundColor: scheme.brightness == Brightness.dark
+            ? const Color(0xCC0A0A0C)
+            : scheme.surface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         indicatorColor: scheme.primary.withValues(alpha: tokens.tint),
@@ -669,13 +680,11 @@ class UsqueTheme {
         ),
       ),
       switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith(
-          (states) =>
-              states.contains(WidgetState.selected) ? scheme.onPrimary : null,
-        ),
+        thumbColor: const WidgetStatePropertyAll<Color>(Color(0xFFFFFFFF)),
         trackColor: WidgetStateProperty.resolveWith(
-          (states) =>
-              states.contains(WidgetState.selected) ? scheme.primary : null,
+          (states) => states.contains(WidgetState.selected)
+              ? scheme.primary
+              : scheme.surfaceContainerHighest,
         ),
         trackOutlineColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)

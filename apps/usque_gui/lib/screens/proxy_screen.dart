@@ -305,7 +305,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
                   // The same groups, row insets and separators as Settings,
                   // so icons, text and switches keep one column across pages.
                   PanelStack(
-                    spacing: 32,
+                    spacing: 24,
                     children: [
                       ContentGroup(
                         title: strings.get('proxy_exit_group'),

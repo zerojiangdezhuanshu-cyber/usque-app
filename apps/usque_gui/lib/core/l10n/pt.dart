@@ -25,7 +25,7 @@ const Map<String, String> kPtCatalog = <String, String>{
   'diag_skip_traffic': 'Use a conexão e execute esta verificação novamente.',
   'diag_skip_deep': 'Selecione o modo profundo para executar esta verificação.',
   'app_loading': "Carregando o Usque",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'Sessão L4 indisponível',
   'diag_fail_L4_PROTOCOL_ERROR': 'Erro de protocolo L4',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT rejeitado',

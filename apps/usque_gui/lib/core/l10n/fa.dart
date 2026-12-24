@@ -25,7 +25,7 @@ const Map<String, String> kFaCatalog = <String, String>{
       'از اتصال استفاده کنید، سپس این بررسی را دوباره اجرا کنید.',
   'diag_skip_deep': 'برای اجرای این بررسی، حالت عمیق را انتخاب کنید.',
   'app_loading': "در حال بارگذاری Usque",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'نشست L4 در دسترس نیست',
   'diag_fail_L4_PROTOCOL_ERROR': 'خطای پروتکل L4',
   'diag_fail_L4_CONNECT_REJECTED': 'درخواست L4 CONNECT رد شد',

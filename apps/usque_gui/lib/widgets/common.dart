@@ -549,8 +549,11 @@ class ContentGroup extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 4),
-        ContentList(children: children),
+        const SizedBox(height: 8),
+        Panel(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: ContentList(children: children),
+        ),
       ],
     );
   }
@@ -599,6 +602,7 @@ class ActionRow extends StatefulWidget {
 
 class _ActionRowState extends State<ActionRow> {
   bool _focused = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -617,11 +621,17 @@ class _ActionRowState extends State<ActionRow> {
       ),
       child: InkWell(
         onTap: widget.onTap,
+        onHighlightChanged: (v) => setState(() => _pressed = v),
         onFocusChange: (focused) => setState(() => _focused = focused),
         borderRadius: BorderRadius.circular(UsqueRadii.chip),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: widget.minHeight),
-          child: Padding(padding: widget.padding, child: widget.child),
+        child: AnimatedScale(
+          scale: _pressed ? 0.985 : 1,
+          duration: UsqueMotion.of(context, UsqueMotion.fast),
+          curve: UsqueMotion.standard,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: widget.minHeight),
+            child: Padding(padding: widget.padding, child: widget.child),
+          ),
         ),
       ),
     ),
@@ -689,7 +699,20 @@ class LinkRow extends StatelessWidget {
                   MediaQuery.textScalerOf(context).scale(14) > 21);
           return Row(
             children: [
-              ExcludeSemantics(child: Icon(icon, size: 20, color: muted)),
+              ExcludeSemantics(
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary.withValues(
+                      alpha: UsqueTokens.of(context).tint,
+                    ),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(icon, size: 18, color: theme.colorScheme.primary),
+                ),
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -891,6 +914,7 @@ class Panel extends StatefulWidget {
 class _PanelState extends State<Panel> {
   bool _hovered = false;
   bool _focused = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -907,6 +931,7 @@ class _PanelState extends State<Panel> {
     if (interactive) {
       panelChild = InkWell(
         onTap: widget.onTap,
+        onHighlightChanged: (value) => setState(() => _pressed = value),
         onHover: (value) => setState(() => _hovered = value),
         onFocusChange: (value) => setState(() => _focused = value),
         borderRadius: ZeroShape.plate,
@@ -918,23 +943,42 @@ class _PanelState extends State<Panel> {
     // the container only carries the lift shadow. Interactive panels use an
     // InkWell so touch, pointer, keyboard, and D-pad input share one state
     // layer and focus model.
-    Widget content = AnimatedContainer(
+    final dark = theme.brightness == Brightness.dark;
+    Widget content = AnimatedScale(
+      scale: interactive && _pressed ? 0.985 : 1,
+      duration: UsqueMotion.of(context, UsqueMotion.fast),
+      curve: UsqueMotion.standard,
+      child: AnimatedContainer(
       duration: UsqueMotion.of(context, UsqueMotion.fast),
       curve: UsqueMotion.standard,
       decoration: BoxDecoration(
         borderRadius: ZeroShape.plate,
-        boxShadow: lifted
-            ? <BoxShadow>[
-                BoxShadow(
-                  color: theme.colorScheme.shadow.withValues(alpha: 0.06),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
-                ),
-              ]
-            : const <BoxShadow>[],
+        // Dark translucent glass with a faint white top sheen (dark theme);
+        // plain surface in light theme. White/grey glow only.
+        gradient: widget.color == null && dark
+            ? const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xE61E1E22), Color(0xCC101013)],
+              )
+            : null,
+        boxShadow: [
+          if (dark)
+            BoxShadow(
+              color: Colors.white.withValues(alpha: lifted ? 0.07 : 0.03),
+              blurRadius: lifted ? 28 : 18,
+            ),
+          if (lifted)
+            BoxShadow(
+              color: theme.colorScheme.shadow.withValues(alpha: 0.18),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+            ),
+        ],
       ),
       child: Material(
-        color: widget.color ?? theme.colorScheme.surface,
+        color: widget.color ??
+            (dark ? Colors.transparent : theme.colorScheme.surface),
         animationDuration: UsqueMotion.of(context, UsqueMotion.fast),
         shape: RoundedRectangleBorder(
           borderRadius: ZeroShape.plate,
@@ -942,6 +986,7 @@ class _PanelState extends State<Panel> {
         ),
         clipBehavior: Clip.antiAlias,
         child: panelChild,
+      ),
       ),
     );
 

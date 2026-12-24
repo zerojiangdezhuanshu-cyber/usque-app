@@ -25,7 +25,7 @@ const Map<String, String> kTrCatalog = <String, String>{
       'Bağlantıyı kullanın, ardından bu kontrolü yeniden çalıştırın.',
   'diag_skip_deep': 'Bu kontrolü çalıştırmak için derin modu seçin.',
   'app_loading': "Usque yükleniyor",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'L4 oturumu kullanılamıyor',
   'diag_fail_L4_PROTOCOL_ERROR': 'L4 protokol hatası',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT reddedildi',

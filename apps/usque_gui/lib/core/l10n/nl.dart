@@ -25,7 +25,7 @@ const Map<String, String> kNlCatalog = <String, String>{
       'Gebruik de verbinding en voer deze controle opnieuw uit.',
   'diag_skip_deep': 'Kies de uitgebreide modus om deze controle uit te voeren.',
   'app_loading': "Usque laden",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'L4-sessie niet beschikbaar',
   'diag_fail_L4_PROTOCOL_ERROR': 'L4-protocolfout',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT geweigerd',

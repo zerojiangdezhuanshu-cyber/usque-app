@@ -270,7 +270,16 @@ class _RateReadout extends StatelessWidget {
       size: size,
       color: rate == null ? muted : null,
     );
-    return Column(
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: theme.brightness == Brightness.dark
+            ? const Color(0x991C1C20)
+            : theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: UsqueTokens.of(context).hairline),
+      ),
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -297,6 +306,7 @@ class _RateReadout extends StatelessWidget {
                 Text(formatRate(value.round()), key: valueKey, style: style),
           ),
       ],
+      ),
     );
   }
 }

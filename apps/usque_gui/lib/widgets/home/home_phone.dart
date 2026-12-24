@@ -6,6 +6,7 @@ import '../../core/app_strings.dart';
 import '../../core/chain_home_status.dart';
 import '../../core/chain_scope_presentation.dart';
 import '../../core/chain_strings.dart';
+import '../../core/usque_motion.dart';
 import '../../core/usque_theme.dart';
 import '../../models/app_models.dart';
 import '../../state/app_controller.dart';
@@ -13,7 +14,6 @@ import '../chain_exit_summary.dart';
 import '../chain_source_icon.dart';
 import '../common.dart';
 import '../controller_selector.dart';
-import '../usque_logo.dart';
 import 'home_details.dart';
 import 'home_endpoint_subscription.dart';
 import 'home_scenario.dart';
@@ -31,16 +31,15 @@ class HomePhoneHeader extends StatelessWidget {
     return Row(
       children: [
         Semantics(
-          label: 'Usque',
+          label: 'ZERO',
           header: true,
           excludeSemantics: true,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const UsqueLogo(size: 40),
-              const SizedBox(width: UsqueSpace.s),
-              Text('Usque', style: theme.textTheme.titleLarge),
-            ],
+          child: Text(
+            'ZERO',
+            style: theme.textTheme.titleLarge?.copyWith(
+              letterSpacing: 4,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
         const SizedBox(width: UsqueSpace.m),
@@ -82,8 +81,12 @@ class _AccountChip extends StatelessWidget {
         excludeSemantics: true,
         child: Material(
           key: const ValueKey('home-account-chip'),
-          color: theme.colorScheme.surfaceContainerHigh,
-          shape: const StadiumBorder(),
+          color: theme.brightness == Brightness.dark
+              ? const Color(0xCC1C1C20)
+              : theme.colorScheme.surfaceContainerHigh,
+          shape: StadiumBorder(
+            side: BorderSide(color: UsqueTokens.of(context).hairline),
+          ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: controller.openAccounts,
@@ -414,4 +417,130 @@ class _OutputTag extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// Always-visible current node / exit card (phone home). Reads only the
+/// engine snapshot: connected shows the real exit location + transport,
+/// otherwise an honest waiting line. Tapping opens the chain/proxy page.
+class HomeCurrentNodeCard extends StatelessWidget {
+  const HomeCurrentNodeCard({
+    required this.controller,
+    required this.strings,
+    required this.onOpen,
+    super.key,
+  });
+
+  final AppController controller;
+  final AppStrings strings;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) =>
+      ControllerSelector<
+        ({bool connected, String location, String? code, String? transport})
+      >(
+        controller: controller,
+        active: (app) => app.section == AppSection.home,
+        selector: (app) {
+          final s = app.snapshot;
+          final loc = s.exit.location.trim();
+          return (
+            connected: s.isConnected,
+            location: loc.isNotEmpty
+                ? loc
+                : (s.exit.country?.trim().isNotEmpty == true
+                      ? s.exit.country!.trim()
+                      : strings.get('home_exit_unknown')),
+            code: s.exit.countryCode,
+            transport: s.transport,
+          );
+        },
+        builder: (context, view) {
+          final theme = Theme.of(context);
+          final muted = theme.colorScheme.onSurfaceVariant;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: UsqueSpace.m),
+            child: Panel(
+              key: const ValueKey('home-current-node'),
+              onTap: onOpen,
+              padding: const EdgeInsetsDirectional.fromSTEB(18, 14, 14, 14),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary.withValues(
+                        alpha: UsqueTokens.of(context).tint,
+                      ),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Icon(
+                      LucideIcons.globe,
+                      size: 19,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                  const SizedBox(width: UsqueSpace.s),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          strings.get('home_exit_region'),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: muted,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          view.connected
+                              ? view.location
+                              : strings.get('location_disconnected'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                        if (view.connected &&
+                            (view.transport?.isNotEmpty ?? false))
+                          Text(
+                            view.transport!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: muted,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  AnimatedContainer(
+                    duration: UsqueMotion.of(context, UsqueMotion.base),
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: view.connected
+                          ? theme.colorScheme.primary
+                          : muted.withValues(alpha: 0.45),
+                      boxShadow: view.connected
+                          ? [
+                              BoxShadow(
+                                color: UsqueTokens.of(
+                                  context,
+                                ).glow.withValues(alpha: 0.55),
+                                blurRadius: 10,
+                              ),
+                            ]
+                          : const [],
+                    ),
+                  ),
+                  const SizedBox(width: UsqueSpace.xs),
+                  Icon(LucideIcons.chevronRightDir, size: 18, color: muted),
+                ],
+              ),
+            ),
+          );
+        },
+      );
 }

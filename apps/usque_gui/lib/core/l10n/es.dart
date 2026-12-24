@@ -26,7 +26,7 @@ const Map<String, String> kEsCatalog = <String, String>{
   'diag_skip_deep':
       'Selecciona el modo profundo para ejecutar esta comprobación.',
   'app_loading': "Cargando Usque",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'Sesión L4 no disponible',
   'diag_fail_L4_PROTOCOL_ERROR': 'Error de protocolo L4',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT rechazado',

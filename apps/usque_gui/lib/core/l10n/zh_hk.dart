@@ -23,7 +23,7 @@ const Map<String, String> kZhHkCatalog = <String, String>{
   'diag_skip_traffic': '使用連線產生流量後，再執行此檢查。',
   'diag_skip_deep': '請選擇深度模式執行此檢查。',
   'app_loading': "正在載入 Usque",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'L4 工作階段無法使用',
   'diag_fail_L4_PROTOCOL_ERROR': 'L4 協定錯誤',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT 被拒絕',

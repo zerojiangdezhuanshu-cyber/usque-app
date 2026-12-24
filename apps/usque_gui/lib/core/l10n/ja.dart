@@ -24,7 +24,7 @@ const Map<String, String> kJaCatalog = <String, String>{
   'diag_skip_traffic': '通信を行ってから、このチェックを再実行してください。',
   'diag_skip_deep': 'このチェックを実行するには詳細モードを選択してください。',
   'app_loading': "Usque を読み込み中",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'L4 セッションを利用できません',
   'diag_fail_L4_PROTOCOL_ERROR': 'L4 プロトコルエラー',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT が拒否されました',

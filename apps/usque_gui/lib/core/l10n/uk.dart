@@ -24,7 +24,7 @@ const Map<String, String> kUkCatalog = <String, String>{
   'diag_skip_traffic': 'Скористайтеся підключенням, потім повторіть перевірку.',
   'diag_skip_deep': 'Виберіть поглиблений режим для цієї перевірки.',
   'app_loading': "Завантаження Usque",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'Сеанс L4 недоступний',
   'diag_fail_L4_PROTOCOL_ERROR': 'Помилка протоколу L4',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT відхилено',

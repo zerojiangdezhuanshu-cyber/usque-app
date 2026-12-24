@@ -26,7 +26,7 @@ const Map<String, String> kDeCatalog = <String, String>{
       'Nutze die Verbindung und wiederhole dann diese Prüfung.',
   'diag_skip_deep': 'Wähle den ausführlichen Modus für diese Prüfung.',
   'app_loading': "Usque wird geladen",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'L4-Sitzung nicht verfügbar',
   'diag_fail_L4_PROTOCOL_ERROR': 'L4-Protokollfehler',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT abgelehnt',

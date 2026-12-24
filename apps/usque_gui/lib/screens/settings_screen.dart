@@ -83,7 +83,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           BannerSlot(child: _networkSettingsProblem(controller)),
           RowTileTheme(
             child: PanelStack(
-              spacing: 32,
+              spacing: 24,
               children: <Widget>[
                 ContentGroup(
                   title: strings.get('connection_protection_group'),
@@ -359,7 +359,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       icon: LucideIcons.info,
                       title: MaterialLocalizations.of(
                         context,
-                      ).aboutListTileTitle('Usque'),
+                      ).aboutListTileTitle('ZERO'),
                       onTap: () =>
                           _open(context, AboutScreen(controller: controller)),
                     ),

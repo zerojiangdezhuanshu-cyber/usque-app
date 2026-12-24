@@ -7,7 +7,7 @@ import '../core/usque_motion.dart';
 import '../core/usque_theme.dart';
 import '../models/app_models.dart';
 import '../state/window_frame.dart';
-import 'usque_logo.dart';
+import 'zero/zero_design.dart';
 
 /// Height of the Flutter-drawn desktop caption, in logical pixels.
 /// Keep in sync with the native Windows and macOS caption hit regions.
@@ -64,7 +64,7 @@ class WindowTitleBar extends StatelessWidget {
                         ),
                         child: Row(
                           children: <Widget>[
-                            const UsqueLogo(size: 17),
+                            const ZeroMark(size: 17),
                             const SizedBox(width: 9),
                             Text(
                               strings.get('app_name'),

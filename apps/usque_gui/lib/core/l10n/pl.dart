@@ -24,7 +24,7 @@ const Map<String, String> kPlCatalog = <String, String>{
   'diag_skip_traffic': 'Skorzystaj z połączenia, a następnie ponów ten test.',
   'diag_skip_deep': 'Wybierz tryb dogłębny, aby uruchomić ten test.',
   'app_loading': "Ładowanie Usque",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'Sesja L4 jest niedostępna',
   'diag_fail_L4_PROTOCOL_ERROR': 'Błąd protokołu L4',
   'diag_fail_L4_CONNECT_REJECTED': 'Odrzucono L4 CONNECT',

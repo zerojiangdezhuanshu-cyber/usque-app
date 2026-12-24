@@ -24,7 +24,7 @@ const Map<String, String> kViCatalog = <String, String>{
   'diag_skip_traffic': 'Sử dụng kết nối rồi chạy lại kiểm tra này.',
   'diag_skip_deep': 'Chọn “Sâu” để chạy kiểm tra này.',
   'app_loading': "Đang tải Usque",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'Phiên L4 không khả dụng',
   'diag_fail_L4_PROTOCOL_ERROR': 'Lỗi giao thức L4',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT bị từ chối',

@@ -23,7 +23,7 @@ const Map<String, String> kZhCnCatalog = <String, String>{
   'diag_skip_traffic': '使用连接产生流量后，再运行此检查。',
   'diag_skip_deep': '请选择深度模式运行此检查。',
   'app_loading': "正在加载 Usque",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'L4 会话不可用',
   'diag_fail_L4_PROTOCOL_ERROR': 'L4 协议错误',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT 被拒绝',

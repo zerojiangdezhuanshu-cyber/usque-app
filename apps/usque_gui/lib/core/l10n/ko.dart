@@ -24,7 +24,7 @@ const Map<String, String> kKoCatalog = <String, String>{
   'diag_skip_traffic': '연결을 사용해 트래픽을 발생시킨 후 다시 검사하세요.',
   'diag_skip_deep': '이 검사를 실행하려면 심층 모드를 선택하세요.',
   'app_loading': "Usque 로딩 중",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'L4 세션을 사용할 수 없음',
   'diag_fail_L4_PROTOCOL_ERROR': 'L4 프로토콜 오류',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT 거부됨',

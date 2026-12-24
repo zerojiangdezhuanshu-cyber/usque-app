@@ -21,7 +21,7 @@ import '../widgets/macos_service_section.dart';
 import '../widgets/setup_handoff.dart';
 import '../widgets/stacking_action_bar.dart';
 import '../widgets/tv_text_input.dart';
-import '../widgets/usque_logo.dart';
+import '../widgets/zero/zero_design.dart';
 import '../widgets/zero_trust_enrollment_editor.dart';
 import 'shell_screen.dart';
 
@@ -962,7 +962,7 @@ class _BrandPane extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
                               Text(
-                                'Usque',
+                                'ZERO',
                                 style: theme.textTheme.displayMedium?.copyWith(
                                   color: theme.colorScheme.onSurface,
                                 ),
@@ -1068,7 +1068,7 @@ class _BrandPane extends StatelessWidget {
                   ),
                 );
               },
-              child: const UsqueLogo(size: _logoSize),
+              child: const ZeroMark(size: _logoSize),
             ),
           ),
         ],
@@ -1077,7 +1077,7 @@ class _BrandPane extends StatelessWidget {
   }
 }
 
-/// Concentric bezels, echoing the connection ring the user is about to meet.
+/// Soft glow echoing the ZERO connect control the user is about to meet.
 /// The inner arc grows with [progress] and closes as setup completes.
 class _BrandMotifPainter extends CustomPainter {
   const _BrandMotifPainter({
@@ -1249,7 +1249,7 @@ class _StepHeading extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         if (brand)
-          const UsqueLogo(size: 48)
+          const ZeroMark(size: 48)
         else
           // The tinted tile Home and Settings use for a lit feature.
           ExcludeSemantics(

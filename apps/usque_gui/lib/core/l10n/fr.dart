@@ -27,7 +27,7 @@ const Map<String, String> kFrCatalog = <String, String>{
   'diag_skip_deep':
       'Sélectionnez le mode approfondi pour effectuer cette vérification.',
   'app_loading': "Chargement d’Usque",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'Session L4 indisponible',
   'diag_fail_L4_PROTOCOL_ERROR': 'Erreur de protocole L4',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT refusé',

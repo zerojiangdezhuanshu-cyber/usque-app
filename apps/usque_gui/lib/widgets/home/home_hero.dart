@@ -9,12 +9,12 @@ import '../../core/usque_theme.dart';
 import '../../models/app_models.dart';
 import '../../state/app_controller.dart';
 import '../common.dart';
-import '../connection_ring.dart';
 import '../controller_selector.dart';
 import '../country_flag.dart';
 import '../live_duration.dart';
 import '../profile_identity_dialog.dart';
 import '../setup_handoff.dart';
+import '../zero/zero_emotion.dart';
 import 'home_details.dart';
 import 'home_endpoint_subscription.dart';
 import 'home_scenario.dart';
@@ -133,18 +133,18 @@ class HomeConnectionHero extends StatelessWidget {
     final canAct = view.canAct;
     // After first-run setup the ring settles into place inside the arriving
     // page, picking up the ring that setup just closed.
+    // New glass squircle control; emotion text + button state both read
+    // only the engine's real phase (view.phase), never the tap itself.
     Widget ring(double size) => SetupEntranceTransition(
       lift: 0,
-      scale: 0.92,
+      scale: 0.94,
       fade: false,
-      child: ConnectionRing(
+      child: ZeroConnectButton(
         phase: view.phase,
-        presentation: chainStatus.drivesHome ? presentation : null,
         busy: view.busy,
         actionLabel: action,
         semanticLabel: '${strings.get('connection_status')}: $status',
-        size: size,
-        compactControl: compact,
+        size: size * 0.84,
         onPressed: !canAct
             ? null
             : pendingStart || retryCleanup
@@ -154,6 +154,7 @@ class HomeConnectionHero extends StatelessWidget {
             : () => _connectOrRepairIdentity(context),
       ),
     );
+    final emotion = ZeroEmotionArea(phase: view.phase, compact: compact);
     final headline = _StatusHeadline(
       status: status,
       statusKey: ValueKey(
@@ -193,6 +194,8 @@ class HomeConnectionHero extends StatelessWidget {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              emotion,
+              const SizedBox(height: UsqueSpace.s),
               Center(child: ring(size)),
               const SizedBox(height: UsqueSpace.m),
               headline,
@@ -217,6 +220,11 @@ class HomeConnectionHero extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: emotion,
+        ),
+        const SizedBox(height: UsqueSpace.s),
         _AccountEyebrow(
           name: view.profileName,
           strings: strings,

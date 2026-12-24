@@ -4,28 +4,72 @@ import 'package:flutter/material.dart';
 
 import '../../core/usque_theme.dart';
 
-/// ゼロ original identity: an ensō ink circle (zero = the open ring),
-/// orbit ticks for status, asymmetric "ink plate" corners, and a floating
-/// capsule navigator. Designed for this app only — no platform tab-bar or
-/// upstream layout is reproduced.
+/// ZERO v1.7 identity: OLED black, dark translucent glass cards, low-
+/// saturation white accent and soft white/grey micro-glow only (no coloured
+/// glow, no neon). Unified corner radii everywhere.
 
-/// Asymmetric corner language used by every plate in the app.
+/// Unified corner language used by every plate in the app.
 abstract final class ZeroShape {
-  static const BorderRadius plate = BorderRadius.only(
-    topLeft: Radius.circular(30),
-    topRight: Radius.circular(10),
-    bottomRight: Radius.circular(30),
-    bottomLeft: Radius.circular(10),
-  );
-  static const BorderRadius plateSmall = BorderRadius.only(
-    topLeft: Radius.circular(20),
-    topRight: Radius.circular(7),
-    bottomRight: Radius.circular(20),
-    bottomLeft: Radius.circular(7),
+  static const BorderRadius plate = BorderRadius.all(Radius.circular(28));
+  static const BorderRadius plateSmall = BorderRadius.all(
+    Radius.circular(20),
   );
 }
 
-/// The ensō mark: one open brush ring with a centre point. [progress]
+
+/// Original ZERO mark: glass squircle with ゼ, white micro-glow.
+/// Replaces every upstream logo/icon in the UI.
+class ZeroMark extends StatelessWidget {
+  const ZeroMark({this.size = 40, super.key});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(size * 0.32),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: dark
+                ? const [Color(0xFF2A2A2E), Color(0xFF101013)]
+                : const [Color(0xFFFFFFFF), Color(0xFFE4E4E8)],
+          ),
+          border: Border.all(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.20)
+                : Colors.black.withValues(alpha: 0.10),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: (dark ? Colors.white : Colors.black).withValues(
+                alpha: dark ? 0.14 : 0.08,
+              ),
+              blurRadius: size * 0.45,
+            ),
+          ],
+        ),
+        child: Text(
+          'ゼ',
+          style: TextStyle(
+            fontSize: size * 0.48,
+            fontWeight: FontWeight.w700,
+            height: 1,
+            color: dark ? const Color(0xFFF5F5F7) : const Color(0xFF111114),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Legacy ensō mark (unused by the v1.7 UI; kept only as a painter).: one open brush ring with a centre point. [progress]
 /// (0..1) closes the ring; [spin] slowly rotates the opening.
 class EnsoMark extends StatelessWidget {
   const EnsoMark({
@@ -102,8 +146,8 @@ class _EnsoPainter extends CustomPainter {
       old.ink != ink || old.progress != progress || old.stroke != stroke;
 }
 
-/// Slowly rotating orbit backdrop: concentric broken arcs + tick dots.
-/// Pure decoration, pointer-transparent, cheap (one painter, 24s loop).
+/// Soft white/grey glow backdrop behind the home hero. Pure decoration,
+/// pointer-transparent, one cheap painter; still under reduced motion.
 class OrbitBackdrop extends StatefulWidget {
   const OrbitBackdrop({this.size = 340, super.key});
 
@@ -117,8 +161,8 @@ class _OrbitBackdropState extends State<OrbitBackdrop>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 36),
-  )..repeat();
+    duration: const Duration(seconds: 9),
+  )..repeat(reverse: true);
 
   @override
   void dispose() {
@@ -138,9 +182,9 @@ class _OrbitBackdropState extends State<OrbitBackdrop>
           animation: _controller,
           builder: (context, _) => CustomPaint(
             painter: _OrbitPainter(
-              ink: tokens.brand,
+              ink: tokens.glow,
               hairline: tokens.hairlineStrong,
-              turn: reduce ? 0 : _controller.value,
+              turn: reduce ? 0.5 : _controller.value,
             ),
           ),
         ),
@@ -158,52 +202,32 @@ class _OrbitPainter extends CustomPainter {
 
   final Color ink;
   final Color hairline;
+
+  /// 0..1 breathing phase (not a rotation any more).
   final double turn;
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
     final base = size.shortestSide / 2;
-    final line = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    // Three broken orbit rings rotating at different rates/directions.
-    final rings = <(double, double, double, Color)>[
-      (0.98, turn, 0.72, hairline),
-      (0.82, -turn * 0.6, 0.5, hairline),
-      (0.64, turn * 1.4, 0.34, ink.withValues(alpha: 0.35)),
-    ];
-    for (final (scale, phase, arc, color) in rings) {
-      line.color = color;
-      final rect = Rect.fromCircle(center: center, radius: base * scale);
-      canvas.drawArc(
-        rect,
-        phase * math.pi * 2,
-        math.pi * 2 * arc,
-        false,
-        line,
+    final breathe = 0.85 + 0.15 * turn;
+    // Two soft white/grey radial glows, offset for depth. No rings/ticks.
+    for (final (offset, scale, alpha) in <(Offset, double, double)>[
+      (Offset.zero, 1.0, 0.10),
+      (Offset(base * 0.35, -base * 0.3), 0.55, 0.07),
+    ]) {
+      final rect = Rect.fromCircle(
+        center: center + offset,
+        radius: base * scale * breathe,
       );
-    }
-    // Orbiting satellite dot on the outer ring.
-    final angle = turn * math.pi * 2 - math.pi / 2;
-    final dot = center + Offset(math.cos(angle), math.sin(angle)) * base * 0.98;
-    canvas.drawCircle(dot, 3.2, Paint()..color = ink);
-    canvas.drawCircle(
-      dot,
-      7,
-      Paint()
-        ..color = ink.withValues(alpha: 0.18)
-        ..style = PaintingStyle.stroke,
-    );
-    // Tick marks on the middle ring.
-    final tick = Paint()
-      ..color = hairline
-      ..strokeWidth = 1;
-    for (var i = 0; i < 24; i++) {
-      final a = i / 24 * math.pi * 2 - turn * math.pi * 0.6;
-      final inner = center + Offset(math.cos(a), math.sin(a)) * base * 0.78;
-      final outer = center + Offset(math.cos(a), math.sin(a)) * base * 0.82;
-      canvas.drawLine(inner, outer, tick);
+      canvas.drawCircle(
+        rect.center,
+        rect.width / 2,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [ink.withValues(alpha: alpha), ink.withValues(alpha: 0)],
+          ).createShader(rect),
+      );
     }
   }
 
@@ -212,7 +236,7 @@ class _OrbitPainter extends CustomPainter {
       old.turn != turn || old.ink != ink || old.hairline != hairline;
 }
 
-/// Page masthead: ensō mark, vertical ゼロ wordmark rule, then the title.
+/// Page masthead: quiet ZERO eyebrow, then the title. No logo mark.
 /// Replaces the plain upstream title row on every page.
 class ZeroMasthead extends StatelessWidget {
   const ZeroMasthead({required this.title, this.subtitle, super.key});
@@ -223,23 +247,15 @@ class ZeroMasthead extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final tokens = UsqueTokens.of(context);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Padding(
-          padding: EdgeInsets.only(top: 2),
-          child: EnsoMark(size: 38),
-        ),
-        const SizedBox(width: 14),
-        Container(width: 1, height: 44, color: tokens.hairlineStrong),
-        const SizedBox(width: 14),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'ゼロ · ZERO',
+                'ZERO · ゼロ',
                 style: theme.textTheme.labelSmall?.copyWith(
                   letterSpacing: 3.2,
                   color: theme.colorScheme.onSurfaceVariant,
@@ -294,14 +310,15 @@ class ZeroCapsuleNav extends StatelessWidget {
         child: Container(
           height: 64,
           decoration: BoxDecoration(
-            color: dark ? const Color(0xFF141414) : const Color(0xFF111111),
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(32),
-              topRight: Radius.circular(14),
-              bottomRight: Radius.circular(32),
-              bottomLeft: Radius.circular(14),
+            color: dark
+                ? const Color(0xD9141418)
+                : const Color(0xE6FFFFFF),
+            borderRadius: BorderRadius.circular(32),
+            border: Border.all(
+              color: dark
+                  ? Colors.white.withValues(alpha: 0.12)
+                  : Colors.black.withValues(alpha: 0.08),
             ),
-            border: Border.all(color: tokens.hairlineStrong),
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withValues(alpha: dark ? 0.5 : 0.22),
@@ -328,7 +345,7 @@ class ZeroCapsuleNav extends StatelessWidget {
   }
 }
 
-class _CapsuleItem extends StatelessWidget {
+class _CapsuleItem extends StatefulWidget {
   const _CapsuleItem({
     required this.icon,
     required this.label,
@@ -342,14 +359,31 @@ class _CapsuleItem extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_CapsuleItem> createState() => _CapsuleItemState();
+}
+
+class _CapsuleItemState extends State<_CapsuleItem> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
+    final icon = widget.icon;
+    final label = widget.label;
+    final selected = widget.selected;
     return Semantics(
       button: true,
       selected: selected,
       label: label,
       child: GestureDetector(
-        onTap: onTap,
+        onTap: widget.onTap,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
         behavior: HitTestBehavior.opaque,
+        child: AnimatedScale(
+          scale: _pressed ? 0.94 : 1,
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 320),
           curve: Curves.easeOutCubic,
@@ -358,13 +392,12 @@ class _CapsuleItem extends StatelessWidget {
             vertical: 9,
           ),
           decoration: BoxDecoration(
-            color: selected ? Colors.white : Colors.transparent,
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(20),
-              topRight: Radius.circular(8),
-              bottomRight: Radius.circular(20),
-              bottomLeft: Radius.circular(8),
-            ),
+            color: selected
+                ? (Theme.of(context).brightness == Brightness.dark
+                      ? Colors.white
+                      : Colors.black)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(24),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -373,8 +406,12 @@ class _CapsuleItem extends StatelessWidget {
                 icon,
                 size: 21,
                 color: selected
-                    ? Colors.black
-                    : Colors.white.withValues(alpha: 0.55),
+                    ? (Theme.of(context).brightness == Brightness.dark
+                          ? Colors.black
+                          : Colors.white)
+                    : (Theme.of(context).brightness == Brightness.dark
+                          ? Colors.white.withValues(alpha: 0.55)
+                          : Colors.black.withValues(alpha: 0.5)),
               ),
               AnimatedSize(
                 duration: const Duration(milliseconds: 320),
@@ -385,8 +422,11 @@ class _CapsuleItem extends StatelessWidget {
                         child: Text(
                           label,
                           maxLines: 1,
-                          style: const TextStyle(
-                            color: Colors.black,
+                          style: TextStyle(
+                            color:
+                                Theme.of(context).brightness == Brightness.dark
+                                ? Colors.black
+                                : Colors.white,
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
                           ),
@@ -397,12 +437,13 @@ class _CapsuleItem extends StatelessWidget {
             ],
           ),
         ),
+        ),
       ),
     );
   }
 }
 
-/// Desktop ink column: vertical ensō brand, destinations as orbit nodes on
+/// Desktop column: vertical ensō brand, destinations as orbit nodes on
 /// a spine line. Replaces the Material navigation rail.
 class ZeroInkColumn extends StatelessWidget {
   const ZeroInkColumn({
@@ -431,7 +472,7 @@ class ZeroInkColumn extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const SizedBox(height: 22),
-          Center(child: EnsoMark(size: extended ? 46 : 38)),
+          const SizedBox(height: 6),
           if (extended) ...[
             const SizedBox(height: 10),
             Text(
@@ -481,7 +522,7 @@ class ZeroInkColumn extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 18),
             child: Text(
-              'v0.6.1',
+              'v1.7.0',
               textAlign: TextAlign.center,
               style: theme.textTheme.labelSmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,

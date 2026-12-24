@@ -24,7 +24,7 @@ const Map<String, String> kArCatalog = <String, String>{
   'diag_skip_traffic': 'استخدم الاتصال، ثم أعد تشغيل هذا الفحص.',
   'diag_skip_deep': 'اختر الوضع المتعمق لتشغيل هذا الفحص.',
   'app_loading': "جارٍ تحميل Usque",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'جلسة L4 غير متاحة',
   'diag_fail_L4_PROTOCOL_ERROR': 'خطأ في بروتوكول L4',
   'diag_fail_L4_CONNECT_REJECTED': 'رُفض L4 CONNECT',

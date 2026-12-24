@@ -83,15 +83,19 @@ class HomeScreen extends StatelessWidget {
                 strings: strings,
                 onOpen: onOpenChainProxy ?? openChainProxy,
               ),
-              // ゼロ home composition: the connection dial floats over a
-              // slowly turning orbit, ensō opening at upper right.
+              HomeCurrentNodeCard(
+                controller: controller,
+                strings: strings,
+                onOpen: onOpenChainProxy ?? openChainProxy,
+              ),
+              // ZERO home: emotion area + glass connect control over a
+              // soft white glow (no orbit/ensō/original dial).
               Stack(
                 alignment: Alignment.center,
                 children: [
                   const Positioned(
-                    top: -70,
-                    right: -90,
-                    child: OrbitBackdrop(size: 320),
+                    top: -40,
+                    child: OrbitBackdrop(size: 360),
                   ),
                   HomeConnectionHero(
                     controller: controller,

@@ -24,7 +24,7 @@ const Map<String, String> kThCatalog = <String, String>{
   'diag_skip_traffic': 'ใช้งานการเชื่อมต่อแล้วเริ่มการตรวจสอบนี้อีกครั้ง',
   'diag_skip_deep': 'เลือกโหมดเชิงลึกเพื่อเริ่มการตรวจสอบนี้',
   'app_loading': "กำลังโหลด Usque",
-  'app_name': 'Usque',
+  'app_name': 'ZERO',
   'diag_fail_L4_SESSION_UNAVAILABLE': 'เซสชัน L4 ไม่พร้อมใช้งาน',
   'diag_fail_L4_PROTOCOL_ERROR': 'ข้อผิดพลาดโปรโตคอล L4',
   'diag_fail_L4_CONNECT_REJECTED': 'L4 CONNECT ถูกปฏิเสธ',
