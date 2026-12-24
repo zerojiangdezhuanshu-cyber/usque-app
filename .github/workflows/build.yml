@@ -432,7 +432,7 @@ jobs:
         run: Remove-Item apps/usque_gui/android/local.properties -Force -ErrorAction SilentlyContinue
 
   android:
-    name: Android ARMv8, x64, ARMv7, and universal compile
+    name: Android ARMv8 split and universal compile
     if: ${{ !inputs.macos_utun && !inputs.macos_tun_e2e && !inputs.macos_live_warp && !inputs.android_per_app_e2e && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
@@ -638,8 +638,8 @@ jobs:
           name: mono-android-apks
           # Only the universal APK (installs anywhere) and the arm64 split
           # (smallest for modern phones) are published; armeabi-v7a/x86_64
-          # splits are still built and verified above but not uploaded,
-          # keeping the artifact download lean with dual cores bundled.
+          # splits are not built; only the produced APKs are verified above,
+          # keeping the artifact download lean.
           path: |
             apps/usque_gui/build/app/outputs/flutter-apk/app-release.apk
             apps/usque_gui/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
