@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/app_models.dart';
 import '../models/endpoint_subscriptions.dart';
+import '../models/l4_transport.dart';
 import '../models/openvpn_buff.dart';
 import '../state/app_controller.dart';
 import '../widgets/common.dart';
@@ -835,11 +836,94 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
     );
   }
 
+  /// 当前传输草稿快照（预设匹配/冲突/摘要共用，纯函数在 l4_transport.dart）。
+  L4TransportDraft get _transportDraft {
+    final profile = widget.controller.activeProfile;
+    return L4TransportDraft(
+      transport: _transport,
+      dataPlane: _dataPlane,
+      congestionControl: _congestionControl,
+      mtu: int.tryParse(_mtu.text.trim()) ?? profile.mtu,
+      masqueConnections:
+          int.tryParse(_masqueConnections.text.trim()) ??
+          profile.masqueConnections,
+      disableQuic: _disableQuic,
+      // 已知需要 UDP 的链式出口：WireGuard 系。VPN Gate/OpenVPN 的具体
+      // 协议不在 profile 里，L4 说明文案已覆盖其 UDP 被阻断的提醒。
+      udpChain: profile.chainEnabled && profile.chainSource.isWireguard,
+    );
+  }
+
+  int? get _presetMaxMasque =>
+      _masqueConnectionsSupported ? _maxMasqueConnections : null;
+
+  /// 应用预设：只写既有状态字段 + _edited()，保存时经 saveNetwork 落引擎
+  /// （transport/data_plane/congestion_control/mtu/masque_connections/
+  /// disable_quic），不新增持久化字段。
+  void _applyTransportPreset(L4TransportPreset preset, bool l4Available) {
+    if (_saving) return;
+    if (preset.dataPlane == DataPlaneMode.l4Proxy && !l4Available) return;
+    final draft = _transportDraft.applyPreset(
+      preset,
+      maxMasqueConnections: _presetMaxMasque,
+    );
+    setState(() {
+      _transport = draft.transport;
+      _dataPlane = draft.dataPlane;
+      _congestionControl = draft.congestionControl;
+      _mtu.text = draft.mtu.toString();
+      _masqueConnections.text = draft.masqueConnections.toString();
+      _disableQuic = draft.disableQuic;
+    });
+    _edited();
+  }
+
   Widget _transportSection({required bool l4Available}) {
     final strings = widget.controller.strings;
+    final draft = _transportDraft;
+    final matched = l4MatchingPreset(
+      draft,
+      maxMasqueConnections: _presetMaxMasque,
+    );
+    final conflicts = l4TransportConflicts(draft);
     return FormGroup(
       title: strings.get('transport'),
       children: <Widget>[
+        // 正式预设层：日常稳定 / 日本50ms极速（默认推荐）/ 抗封锁 /
+        // L4直通 / 省电。点选即填入下方各字段，仍需点保存落引擎。
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: <Widget>[
+            for (final preset in l4TransportPresets)
+              Tooltip(
+                message: preset.description,
+                child: ChoiceChip(
+                  key: ValueKey('l4-preset-${preset.id.name}'),
+                  label: Text(
+                    preset.recommended
+                        ? '${preset.name} · 推荐'
+                        : preset.name,
+                  ),
+                  selected: matched?.id == preset.id,
+                  onSelected:
+                      _saving ||
+                          (preset.dataPlane == DataPlaneMode.l4Proxy &&
+                              !l4Available)
+                      ? null
+                      : (_) => _applyTransportPreset(preset, l4Available),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        HintText(
+          matched == null
+              ? '当前为自定义组合；默认推荐「${l4RecommendedPreset.name}」'
+                    '（日本低延迟节点）。点预设只填字段，点保存才落引擎。'
+              : '${matched.name}：${matched.description}',
+        ),
+        const SizedBox(height: 16),
         LayoutBuilder(
           builder: (context, constraints) => SegmentedButton<String>(
             direction:
@@ -875,6 +959,10 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
                         _transport = TransportPolicy.values.byName(
                           selection.first,
                         );
+                        // 禁用 QUIC 与 H3 冲突：切到 H3 自动关。
+                        if (_transport == TransportPolicy.http3) {
+                          _disableQuic = false;
+                        }
                       }
                       _saved = false;
                       _validationError = null;
@@ -882,6 +970,14 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
                     });
                   },
             showSelectedIcon: false,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Semantics(
+          liveRegion: true,
+          child: HintText(
+            l4TransportModeExplanation(draft),
+            key: const ValueKey('l4-transport-explanation'),
           ),
         ),
         if (_dataPlane == DataPlaneMode.l4Proxy) ...<Widget>[
@@ -905,6 +1001,43 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
           ),
           if (!l4Available) HintText(strings.get('l4_unsupported')),
         ],
+        if (conflicts.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          Column(
+            key: const ValueKey('l4-transport-conflicts'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              for (final conflict in conflicts)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Icon(
+                        LucideIcons.triangleAlert,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.tertiary,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(child: HintText(conflict.message)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 8),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            l4TransportEffectiveSummary(draft),
+            key: const ValueKey('l4-transport-summary'),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
         const SizedBox(height: 16),
         _transportTuning(),
         const SizedBox(height: 20),

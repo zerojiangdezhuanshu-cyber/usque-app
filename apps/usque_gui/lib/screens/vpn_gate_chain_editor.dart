@@ -110,6 +110,17 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
   String _country = 'ALL';
   bool _favoritesOnly = false;
   VpnGateSort _sort = VpnGateSort.status;
+
+  /// 日本TCP已验证 preset: page filter (the Engine has no protocol or
+  /// probe-status filter), so paging still walks the Japanese pool.
+  bool _japanTcpVerifiedOnly = false;
+  bool _japanBusy = false;
+  String? _japanNotice;
+
+  /// Rows actually shown: the loaded page, narrowed by the preset filter.
+  List<VpnGateServer> get _visibleServers => _japanTcpVerifiedOnly
+      ? _directory.servers.where(vpnGateIsVerifiedTcp).toList()
+      : _directory.servers;
   String? _nodeOperation, _nodeError;
   String _nodeEpoch = '';
   int _offset = 0, _query = 0;
@@ -186,6 +197,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
     _poll = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_foreground &&
           !_loading &&
+          !_japanBusy &&
           !_pollingRefresh &&
           _refreshRequest == null &&
           !_cancellingRefresh &&
@@ -716,6 +728,163 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
     );
   }
 
+  /// Japan-first quick preset: sets country/sort (and the page filter for
+  /// 日本TCP已验证) and reloads. Manual filter changes clear the preset.
+  void _applyPreset(VpnGateJapanPreset preset) {
+    if (_saving || _japanBusy || _nodeOperation != null) return;
+    setState(() {
+      _favoritesOnly = false;
+      _country = preset.country;
+      _sort = preset.sort;
+      _japanTcpVerifiedOnly = preset.tcpVerifiedOnly;
+      _offset = 0;
+      _japanNotice = preset.tcpVerifiedOnly
+          ? '日本TCP已验证为本页过滤（引擎无协议/探测筛选）：每页 50 个日本节点中只显示已验证 TCP，翻页继续看；「一键日本链式」会全量扫描。'
+          : null;
+    });
+    unawaited(_load());
+  }
+
+  /// Waits for an engine refresh to finish, starting one first when the
+  /// list is missing or over an hour old. Returns a note when the scan
+  /// has to fall back to the existing list, or null when it is fresh.
+  Future<String?> _refreshJapanIfNeeded() async {
+    final fetchedAt = _directory.sourceFetchedAt ?? _directory.fetchedAt;
+    final stale =
+        fetchedAt == null ||
+        widget.now().difference(fetchedAt) > const Duration(hours: 1) ||
+        _directory.total == 0;
+    if (!stale && !_ownsRefresh && !_directory.refreshing) return null;
+    if (stale && !_ownsRefresh && !_directory.refreshing) {
+      await _refresh();
+      if (!mounted || !_foreground) return '已取消，未做任何更改。';
+      if (_fetchError != null && !_ownsRefresh) {
+        return '刷新失败，已用现有列表扫描；';
+      }
+    }
+    for (var attempt = 0; attempt < 60; attempt++) {
+      if (!mounted || !_foreground) return '已取消，未做任何更改。';
+      try {
+        final value = await _controller.listVpnGate(
+          statusOnly: true,
+          limit: 1,
+        );
+        if (!value.refreshing) {
+          if (mounted) setState(() => _ownsRefresh = false);
+          return _fetchError == null ? null : '刷新失败，已用现有列表扫描；';
+        }
+      } on Object {
+        return '刷新状态读取失败，已用现有列表扫描；';
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    return '刷新未在 60 秒内完成，已用现有列表扫描；';
+  }
+
+  /// 一键日本链式: refresh if needed, scan the Japanese pool (up to 500
+  /// nodes), pick the best (verified first, TCP under L4, lowest ping,
+  /// speed tiebreak, residential-hint bonus), then select + enable +
+  /// apply through the existing [_save] flow. The chain itself goes via
+  /// the Japan WARP front (50 ms hunt in the WARP Buff); this only picks
+  /// the VPN Gate exit. No usable Japanese node is an honest error and
+  /// changes nothing — another country is never substituted.
+  Future<void> _oneTapJapan() async {
+    if (_japanBusy || _saving || _nodeOperation != null || _cancellingRefresh) {
+      return;
+    }
+    if (!_sceneDraft && _controller.snapshot.isTransitional) {
+      setState(() => _japanNotice = '连接状态变化中，稍后再试，未做任何更改。');
+      return;
+    }
+    setState(() {
+      _japanBusy = true;
+      _japanNotice =
+          '正在刷新并扫描日本节点…链式经日本 WARP 前置（WARP Buff 50ms 猎取日本 colo）。';
+    });
+    try {
+      final refreshNote = await _refreshJapanIfNeeded();
+      if (!mounted || !_foreground) return;
+      if (refreshNote != null && refreshNote.startsWith('已取消')) {
+        setState(() => _japanNotice = refreshNote);
+        return;
+      }
+      final l4 = _profile.dataPlane == DataPlaneMode.l4Proxy;
+      final scanned = <String, VpnGateServer>{};
+      var total = 0;
+      for (var offset = 0; offset < 500; offset += 50) {
+        final page = await _controller.listVpnGate(
+          countryCode: 'JP',
+          offset: offset,
+          sort: VpnGateSort.status,
+        );
+        if (!mounted || !_foreground) return;
+        total = page.total;
+        for (final server in page.servers) {
+          scanned['${server.id}\n${server.configSha256}'] = server;
+        }
+        if (page.servers.isEmpty || offset + page.servers.length >= total) {
+          break;
+        }
+      }
+      final best = pickBestVpnGateJapan(scanned.values, l4: l4);
+      if (best == null) {
+        setState(() {
+          _japanNotice =
+              '${refreshNote ?? ''}未找到可用的日本节点：已扫描 ${scanned.length}/$total 个'
+              '（池探测失败${l4 ? '、L4 下 UDP' : ''}不选），未做任何更改，也不会拿其他国家冒充。可刷新后重试。';
+        });
+        return;
+      }
+      setState(() {
+        _favoritesOnly = false;
+        _country = 'JP';
+        _sort = VpnGateSort.latency;
+        _japanTcpVerifiedOnly = false;
+        _offset = 0;
+      });
+      _selectServer(best);
+      await _load();
+      if (!mounted || !_foreground) return;
+      final probe = best.pool;
+      final probeText = switch (probe?.vpnStatus) {
+        VpnGateProbeStatus.verified =>
+          '池探测已验证（检测于 ${_time(probe?.checkedAt)}）',
+        VpnGateProbeStatus.failed => '池探测失败',
+        _ => '池探测未验证',
+      };
+      final summary =
+          'JP · ${best.ip} · ${best.protocol?.toUpperCase() ?? '协议未报告'} · '
+          '${best.pingMs == null ? 'ping 未报告' : '${best.pingMs} ms'} · '
+          '${vpnGateResidentialLabel(best)} · $probeText'
+          '（已扫描 ${scanned.length}/$total 个日本节点）';
+      if (!_sceneDraft && _draft == _baseline && _draft.enabled) {
+        setState(
+          () => _japanNotice =
+              '${refreshNote ?? ''}已是当前日本链式节点：$summary。前置为日本 WARP（Buff 50ms 猎取）。',
+        );
+        return;
+      }
+      await _save();
+      if (!mounted) return;
+      final applied =
+          _sceneDraft ? _accepted : _saveError == null && best.matches(_baseline);
+      setState(() {
+        _japanNotice = applied
+            ? '${refreshNote ?? ''}已一键应用日本链式：$summary。前置为日本 WARP（Buff 50ms 猎取）。'
+            : '一键日本链式未确认应用（已选 $summary），请看下方错误后重试。';
+      });
+    } on Object catch (error) {
+      if (mounted) {
+        setState(
+          () => _japanNotice =
+              '一键日本链式失败：${userFacingError(_controller.strings, error)} 未确认应用，请刷新后重试。',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _japanBusy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ControllerSelector<_GateView>(
     controller: _controller,
@@ -792,11 +961,20 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
             ? null
             : _save,
       );
-      final onRefresh = _nodeOperation != null || _cancellingRefresh
+      final onRefresh = _nodeOperation != null || _cancellingRefresh || _japanBusy
           ? null
           : refreshing
           ? _cancelRefresh
           : _refresh;
+      // Grouped page: headers interleaved with the same server rows (same
+      // radio keys), so selection and paging behave as before.
+      final visibleServers = _visibleServers;
+      final groupedItems = <(VpnGateGroupedServers?, VpnGateServer?)>[
+        for (final group in groupVpnGateServers(visibleServers)) ...[
+          (group, null),
+          for (final server in group.servers) (null, server),
+        ],
+      ];
       final now = widget.now();
       final fetchedAt = _directory.sourceFetchedAt;
       final age = fetchedAt == null ? null : now.difference(fetchedAt);
@@ -852,6 +1030,70 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
                       danger: true,
                     ),
                   ),
+                Wrap(
+                  key: const ValueKey('vpn-gate-japan-presets'),
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final preset in VpnGateJapanPreset.values)
+                      ChoiceChip(
+                        key: ValueKey('vpn-gate-preset-${preset.name}'),
+                        label: Text(preset.label),
+                        selected: preset.matches(
+                          favoritesOnly: _favoritesOnly,
+                          country: _country,
+                          sort: _sort,
+                          tcpVerifiedOnly: _japanTcpVerifiedOnly,
+                        ),
+                        onSelected:
+                            _saving || _japanBusy || _nodeOperation != null
+                            ? null
+                            : (_) => _applyPreset(preset),
+                      ),
+                    FilledButton.icon(
+                      key: const ValueKey('vpn-gate-one-tap-japan'),
+                      onPressed:
+                          !supported ||
+                              _saving ||
+                              _japanBusy ||
+                              _nodeOperation != null ||
+                              _cancellingRefresh
+                          ? null
+                          : () => unawaited(_oneTapJapan()),
+                      icon: _japanBusy
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(LucideIcons.zap, size: 16),
+                      label: Text(_japanBusy ? '扫描日本节点中…' : '一键日本链式'),
+                    ),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    '经日本 WARP 前置（Buff 50ms 猎取日本 colo）；池探测为远程镜像检测+检测时间，'
+                    '无 OpenVPN 端口不做本地假探测；住宅仅主机名启发式，绝不冒充已证实。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                if (_japanNotice != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: InlineStatus(
+                      key: const ValueKey('vpn-gate-japan-notice'),
+                      label: _japanNotice!,
+                      tone: _japanBusy
+                          ? StatusTone.neutral
+                          : StatusTone.brand,
+                    ),
+                  ),
+                const SizedBox(height: 8),
                 VpnGateFilters(
                   strings: strings,
                   favoritesOnly: _favoritesOnly,
@@ -859,42 +1101,50 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
                   country: _country,
                   countries: _directory.countries,
                   onScopeChanged: (favorites) {
+                    if (_japanBusy) return;
                     setState(() {
                       _favoritesOnly = favorites;
                       _country = 'ALL';
+                      _japanTcpVerifiedOnly = false;
                       _offset = 0;
                     });
                     unawaited(_load());
                   },
-                  onCountryChanged: _saving
+                  onCountryChanged: _saving || _japanBusy
                       ? null
                       : (country) {
                           setState(() {
                             _country = country;
+                            _japanTcpVerifiedOnly = false;
                             _offset = 0;
                           });
                           unawaited(_load());
                         },
                   sort: _sort,
-                  onSortChanged: _saving
+                  onSortChanged: _saving || _japanBusy
                       ? null
                       : (sort) {
                           setState(() {
                             _sort = sort;
+                            _japanTcpVerifiedOnly = false;
                             _offset = 0;
                           });
                           unawaited(_load());
                         },
                 ),
-                if (_loading || refreshing)
+                if (_loading || refreshing || _japanBusy)
                   const LinearProgressIndicator(minHeight: 2),
-                if (_directory.servers.isEmpty && !_loading)
+                if (visibleServers.isEmpty && !_loading)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 24),
                     child: Text(
-                      strings.get(
-                        _favoritesOnly ? 'gate_favorites_empty' : 'gate_empty',
-                      ),
+                      _japanTcpVerifiedOnly && _directory.servers.isNotEmpty
+                          ? '本页 50 个日本节点中无已验证 TCP，翻下一页继续，或点「一键日本链式」全量扫描。'
+                          : strings.get(
+                              _favoritesOnly
+                                  ? 'gate_favorites_empty'
+                                  : 'gate_empty',
+                            ),
                     ),
                   ),
               ],
@@ -902,16 +1152,22 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
           ),
         ),
         SliverList.builder(
-          itemCount: _directory.servers.length,
+          itemCount: groupedItems.length,
           findChildIndexCallback: (key) {
             if (key is! ValueKey<(String, String)>) return null;
-            final index = _directory.servers.indexWhere(
-              (server) => (server.id, server.configSha256) == key.value,
+            final index = groupedItems.indexWhere(
+              (item) =>
+                  item.$2 != null &&
+                  (item.$2!.id, item.$2!.configSha256) == key.value,
             );
             return index < 0 ? null : index;
           },
-          itemBuilder: (context, index) =>
-              _serverRow(_directory.servers[index], strings),
+          itemBuilder: (context, index) {
+            final (group, server) = groupedItems[index];
+            return group != null
+                ? _groupHeader(group, theme)
+                : _serverRow(server!, strings);
+          },
         ),
         SliverToBoxAdapter(
           child: PanelStack(
@@ -922,20 +1178,15 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    strings
-                        .get('gate_paging')
-                        .replaceAll(
-                          '{current}',
-                          '${_directory.total == 0 ? 0 : _offset + 1}–${_offset + _directory.servers.length}',
-                        )
-                        .replaceAll('{total}', '${_directory.total}'),
+                    '${strings.get('gate_paging').replaceAll('{current}', '${_directory.total == 0 ? 0 : _offset + 1}–${_offset + _directory.servers.length}').replaceAll('{total}', '${_directory.total}')}'
+                    '${_japanTcpVerifiedOnly ? ' · 本页已验证TCP ${visibleServers.length}/${_directory.servers.length}' : ''}',
                   ),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       IconButton(
                         tooltip: strings.get('gate_previous'),
-                        onPressed: _offset == 0 || _loading
+                        onPressed: _offset == 0 || _loading || _japanBusy
                             ? null
                             : () {
                                 setState(
@@ -953,7 +1204,8 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
                         onPressed:
                             _offset + _directory.servers.length >=
                                     _directory.total ||
-                                _loading
+                                _loading ||
+                                _japanBusy
                             ? null
                             : () {
                                 setState(() => _offset += 50);
@@ -1064,7 +1316,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
         child: RadioGroup<(String, String)>(
           groupValue: (_draft.serverId, _draft.configSha256),
           onChanged: (value) {
-            if (value == null || _saving || _nodeOperation != null) {
+            if (value == null || _saving || _japanBusy || _nodeOperation != null) {
               return;
             }
             final server = _directory.servers
@@ -1077,9 +1329,34 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
       );
     },
   );
+  /// Probe-status/protocol group header for the loaded page.
+  Widget _groupHeader(VpnGateGroupedServers group, ThemeData theme) {
+    final hints = group.residentialHints;
+    return Padding(
+      key: ValueKey('vpn-gate-group-${group.group.name}'),
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+      child: Row(
+        children: [
+          Flexible(
+            child: Text(
+              '${group.group.label} · ${group.servers.length}'
+              '${hints > 0 ? ' · 疑似住宅 $hints（未证实）' : ''}',
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(child: Divider(height: 1)),
+        ],
+      ),
+    );
+  }
+
   Widget _serverRow(VpnGateServer server, AppStrings strings) {
     final selected = server.matches(_draft);
-    final enabled = !_saving && _nodeOperation == null;
+    final enabled = !_saving && !_japanBusy && _nodeOperation == null;
     final supported =
         _controller.engineCapabilities?.vpnGatePoolFavorites ?? false;
     final favorite = server.favorite;
@@ -1105,10 +1382,12 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
       onSelect: !enabled ? null : () => _selectServer(server),
       onFavorite:
           !supported ||
+              _japanBusy ||
               (favorite == null && (_saving || _nodeOperation != null))
           ? null
           : () => _favorite(server),
-      onUpdateFavorite: !supported || _saving || _nodeOperation != null
+      onUpdateFavorite:
+          !supported || _saving || _japanBusy || _nodeOperation != null
           ? null
           : () => _favorite(server, update: true),
     );

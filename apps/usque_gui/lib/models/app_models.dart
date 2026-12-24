@@ -14,6 +14,7 @@ export 'l4_performance.dart';
 export 'proton_vpn_models.dart';
 export 'routing_settings.dart';
 export 'transport_performance.dart';
+export 'vpngate_japan.dart';
 export 'vpngate_models.dart';
 
 enum AppSection { home, profiles, proxy, settings }

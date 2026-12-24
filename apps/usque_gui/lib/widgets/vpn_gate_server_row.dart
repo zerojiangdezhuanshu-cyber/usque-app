@@ -89,6 +89,13 @@ class _VpnGateServerRowState extends State<VpnGateServerRow> {
   String _time(DateTime? value) =>
       value?.toLocal().toString().split('.').first ?? '—';
 
+  String _clock(DateTime? value) {
+    if (value == null) return '—';
+    final local = value.toLocal();
+    String two(int part) => part.toString().padLeft(2, '0');
+    return '${two(local.month)}-${two(local.day)} ${two(local.hour)}:${two(local.minute)}';
+  }
+
   String _age(DateTime? value) =>
       vpnGateObservationAge(value, widget.now, widget.strings);
 
@@ -175,8 +182,14 @@ class _VpnGateServerRowState extends State<VpnGateServerRow> {
         ],
       ],
     );
+    // The residential hint reads the hostname only: 疑似住宅 or 住宅未验证,
+    // never proven residential. Shown for Japanese nodes, where the ISP
+    // keywords apply.
+    final residential = server.countryCode?.toUpperCase() == 'JP'
+        ? '\n${vpnGateResidentialLabel(server)}'
+        : '';
     final facts =
-        '${server.hostname}\n${strings.get('gate_score')}: ${server.score ?? '—'} · ${server.pingMs == null ? '—' : '${server.pingMs} ms'} · ${server.speedBps == null ? '—' : '${(server.speedBps! / 1000000).toStringAsFixed(1)} Mbps'}';
+        '${server.hostname}\n${strings.get('gate_score')}: ${server.score ?? '—'} · ${server.pingMs == null ? '—' : '${server.pingMs} ms'} · ${server.speedBps == null ? '—' : '${(server.speedBps! / 1000000).toStringAsFixed(1)} Mbps'}$residential';
     final blockedReason = widget.l4Blocked
         ? Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -240,7 +253,11 @@ class _VpnGateServerRowState extends State<VpnGateServerRow> {
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  '${strings.get('gate_vpn_probe')}: $vpnStatus · ${_age(metadata.checkedAt)}',
+                  // Pool probe status with its checked time, relative and
+                  // clock; this is the remote mirror test, not a local
+                  // probe (the model carries no OpenVPN port to test).
+                  '${strings.get('gate_vpn_probe')}: $vpnStatus · ${_age(metadata.checkedAt)}'
+                  '${metadata.checkedAt == null ? '' : ' · ${_clock(metadata.checkedAt)}'}',
                   style: style,
                 ),
               ),
