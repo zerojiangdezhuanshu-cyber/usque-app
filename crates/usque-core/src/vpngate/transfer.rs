@@ -295,13 +295,13 @@ impl DirectoryDownloader {
         }
         result
     }
-    async fn resource<T: Send, F: Fn(&[u8]) -> Result<T, DirectoryError> + Sync>(
+    async fn resource<'a, T: Send + 'a, F: Fn(&[u8]) -> Result<T, DirectoryError> + Sync + 'a>(
         &self,
-        http: &dyn CatalogueHttp,
+        http: &'a dyn CatalogueHttp,
         pinned: Option<(&str, &str)>,
         route: (bool, &mut bool),
         cancel: &CancellationToken,
-        validate: &F,
+        validate: &'a F,
     ) -> Result<Option<(T, String)>, DirectoryError> {
         let (through_warp, _skip_raw) = route;
         let stage = if through_warp {
@@ -320,22 +320,9 @@ impl DirectoryDownloader {
         let (first_wave, second_wave) = urls.split_at(4.min(urls.len()));
         let race_cancel = cancel.child_token();
         let mut pending: FuturesUnordered<
-            futures::future::BoxFuture<'_, (String, Result<T, DirectoryError>)>,
+            futures::future::BoxFuture<'a, (String, Result<T, DirectoryError>)>,
         > = FuturesUnordered::new();
-        let mut launch = |pending: &mut FuturesUnordered<
-            futures::future::BoxFuture<'_, (String, Result<T, DirectoryError>)>,
-        >,
-                          wave: &[String]| {
-            for url in wave {
-                let race = race_cancel.clone();
-                let url = url.clone();
-                pending.push(Box::pin(async move {
-                    let result = fetch(http, &url, &race, validate).await;
-                    (url, result)
-                }));
-            }
-        };
-        launch(&mut pending, first_wave);
+        launch_wave(&mut pending, first_wave, http, validate, &race_cancel);
         let stagger = tokio::time::sleep(Duration::from_secs(3));
         tokio::pin!(stagger);
         let deadline = tokio::time::sleep(
@@ -353,7 +340,7 @@ impl DirectoryDownloader {
                 }
                 _ = &mut stagger, if !second_launched => {
                     second_launched = true;
-                    launch(&mut pending, second_wave);
+                    launch_wave(&mut pending, second_wave, http, validate, &race_cancel);
                 }
                 _ = &mut deadline => {
                     race_cancel.cancel();
@@ -367,7 +354,7 @@ impl DirectoryDownloader {
                         }
                         // First wave exhausted fast; do not wait out the stagger.
                         second_launched = true;
-                        launch(&mut pending, second_wave);
+                        launch_wave(&mut pending, second_wave, http, validate, &race_cancel);
                         continue;
                     };
                     match result {
@@ -387,6 +374,32 @@ impl DirectoryDownloader {
         }
     }
 }
+/// Push one fetch future per URL in `wave`. A free function (not a closure)
+/// so the futures borrow `http`/`validate` for `'a` directly instead of
+/// borrowing the closure environment, which cannot escape into `pending`
+/// (E0521).
+fn launch_wave<'a, T, F>(
+    pending: &mut FuturesUnordered<
+        futures::future::BoxFuture<'a, (String, Result<T, DirectoryError>)>,
+    >,
+    wave: &[String],
+    http: &'a dyn CatalogueHttp,
+    validate: &'a F,
+    race_cancel: &CancellationToken,
+) where
+    T: Send + 'a,
+    F: Fn(&[u8]) -> Result<T, DirectoryError> + Sync + 'a,
+{
+    for url in wave {
+        let race = race_cancel.clone();
+        let url = url.clone();
+        pending.push(Box::pin(async move {
+            let result = fetch(http, &url, &race, validate).await;
+            (url, result)
+        }));
+    }
+}
+
 async fn fetch<T, F: Fn(&[u8]) -> Result<T, DirectoryError>>(
     http: &dyn CatalogueHttp,
     url: &str,
