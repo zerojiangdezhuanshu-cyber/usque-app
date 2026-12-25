@@ -14,9 +14,10 @@ pub(crate) fn to_proto(algorithm: CongestionControlAlgorithm) -> i32 {
 
 pub(crate) fn from_proto(value: i32) -> Result<CongestionControlAlgorithm, ControlServiceError> {
     match v1::CongestionControlAlgorithm::try_from(value) {
-        Ok(v1::CongestionControlAlgorithm::Unspecified | v1::CongestionControlAlgorithm::Cubic) => {
-            Ok(CongestionControlAlgorithm::Cubic)
+        Ok(v1::CongestionControlAlgorithm::Unspecified) => {
+            Ok(CongestionControlAlgorithm::default())
         }
+        Ok(v1::CongestionControlAlgorithm::Cubic) => Ok(CongestionControlAlgorithm::Cubic),
         Ok(v1::CongestionControlAlgorithm::Reno) => Ok(CongestionControlAlgorithm::Reno),
         Ok(v1::CongestionControlAlgorithm::Bbr) => Ok(CongestionControlAlgorithm::Bbr),
         Ok(v1::CongestionControlAlgorithm::Bbr3) => Ok(CongestionControlAlgorithm::Bbr3),

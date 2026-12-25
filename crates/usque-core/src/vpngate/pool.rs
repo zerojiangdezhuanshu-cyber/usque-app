@@ -381,7 +381,7 @@ impl CatalogueStore {
         };
         let cache: PoolCache =
             serde_json::from_slice(&bytes).map_err(|_| DirectoryError::InvalidDirectory)?;
-        if cache.version != 2 || !approved_url(&cache.source_url) {
+        if cache.version != 2 || !(approved_url(&cache.source_url) || cache.source_url == BUNDLED_SOURCE) {
             return Err(DirectoryError::InvalidDirectory);
         }
         Ok(Some((
@@ -402,7 +402,7 @@ impl CatalogueStore {
         source: &str,
         skip_raw: bool,
     ) -> Result<(), DirectoryError> {
-        if !approved_url(source) {
+        if !(approved_url(source) || source == BUNDLED_SOURCE) {
             return Err(DirectoryError::InvalidDirectory);
         }
         if let Ok(Some((previous, ..))) = self.load_pool() {
@@ -420,5 +420,45 @@ impl CatalogueStore {
                 skip_raw,
             },
         )
+    }
+}
+
+/// Offline snapshot shipped with the app: JP/KR nodes present in the latest
+/// source plus TW/HK history, captured 2026-12-25. It only seeds an empty
+/// or corrupt cache so the list is never blank when every mirror is
+/// unreachable (mainland first run); `fetched_at` stays the honest capture
+/// time and any successful refresh replaces it. Node configurations are
+/// not bundled and still come from the multi-source race.
+#[derive(Deserialize)]
+struct BundledSnapshot {
+    index: PoolIndex,
+    servers_json: String,
+    countries_json: String,
+}
+pub(super) fn bundled_catalogue() -> Result<(PoolCatalogue, u64), DirectoryError> {
+    let snapshot: BundledSnapshot =
+        serde_json::from_str(include_str!("bundled_snapshot.json"))
+            .map_err(|_| DirectoryError::InvalidDirectory)?;
+    let fetched_at = u64::try_from(timestamp(&snapshot.index.source_fetched_at)?)
+        .map_err(|_| DirectoryError::InvalidDirectory)?;
+    let catalogue = PoolCatalogue::parse(
+        snapshot.index,
+        snapshot.servers_json.as_bytes(),
+        snapshot.countries_json.as_bytes(),
+    )?;
+    Ok((catalogue, fetched_at))
+}
+impl CatalogueStore {
+    /// Cached pool, seeding the bundled snapshot when the cache is absent
+    /// or unreadable. Returns `None` only if the snapshot itself is broken.
+    pub(super) fn pool_or_bundled(&self) -> Option<(PoolCatalogue, u64, String, bool)> {
+        if let Ok(Some(pool)) = self.load_pool() {
+            return Some(pool);
+        }
+        let (catalogue, fetched_at) = bundled_catalogue().ok()?;
+        // Persist so node preparation can resolve selections offline too;
+        // a read-only cache directory still gets the in-memory list.
+        let _ = self.save_pool(&catalogue, fetched_at, BUNDLED_SOURCE, false);
+        Some((catalogue, fetched_at, BUNDLED_SOURCE.to_owned(), false))
     }
 }

@@ -77,8 +77,9 @@ class WarpEndpointProbe {
   /// IPv6 TCP 延迟（ms），null=不可达/未测。
   final int? ipv6Ms;
 
-  int get lossPercent =>
-      attempts == 0 ? 100 : ((attempts - samplesMs.length) * 100 ~/ attempts);
+  int get lossPercent => attempts <= 0
+      ? 100
+      : ((attempts - samplesMs.length).clamp(0, attempts) * 100 ~/ attempts);
   int? get avgMs => samplesMs.isEmpty
       ? null
       : samplesMs.reduce((a, b) => a + b) ~/ samplesMs.length;
@@ -431,11 +432,13 @@ class WarpBuffSettings {
     if (raw is! Map) return const WarpBuffSettings();
     const d = WarpBuffSettings();
     bool b(String k, bool v) => raw[k] is bool ? raw[k] as bool : v;
-    int i(String k, int v) => raw[k] is num ? (raw[k] as num).toInt() : v;
+    int i(String k, int v) => raw[k] is num && (raw[k] as num).isFinite
+        ? (raw[k] as num).toInt()
+        : v;
     return WarpBuffSettings(
       preset: raw['preset'] is String ? raw['preset'] as String : d.preset,
       lowLatencyHunt: b('lowLatencyHunt', d.lowLatencyHunt),
-      targetMs: i('targetMs', d.targetMs),
+      targetMs: i('targetMs', d.targetMs).clamp(1, 10000),
       preferH3: b('preferH3', d.preferH3), preferH2: b('preferH2', d.preferH2),
       prefer443: b('prefer443', d.prefer443),
       ipv6Prefer: b('ipv6Prefer', d.ipv6Prefer),
@@ -445,8 +448,8 @@ class WarpBuffSettings {
       lossGuard: b('lossGuard', d.lossGuard), sticky: b('sticky', d.sticky),
       failover: b('failover', d.failover),
       cacheResults: b('cacheResults', d.cacheResults),
-      retestMinutes: i('retestMinutes', d.retestMinutes),
-      parallel: i('parallel', d.parallel),
+      retestMinutes: i('retestMinutes', d.retestMinutes).clamp(1, 1440),
+      parallel: i('parallel', d.parallel).clamp(1, 128),
       useMode: raw['useMode'] == 'standalone' ? 'standalone' : 'front',
       masqueConnections: i('masqueConnections', d.masqueConnections).clamp(1, 8),
       mtu: i('mtu', d.mtu).clamp(1280, 9000),
@@ -641,7 +644,15 @@ class WarpSpeedResult {
     final key = raw['key'];
     final down = raw['down'];
     final up = raw['up'];
-    if (key is! String || down is! num || up is! num) return null;
+    if (key is! String ||
+        down is! num ||
+        up is! num ||
+        !down.isFinite ||
+        !up.isFinite ||
+        down < 0 ||
+        up < 0) {
+      return null;
+    }
     return WarpSpeedResult(
       endpointKey: key,
       downMbps: down.toDouble(),

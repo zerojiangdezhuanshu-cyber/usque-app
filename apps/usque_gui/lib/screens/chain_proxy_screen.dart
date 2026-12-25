@@ -771,34 +771,40 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
       return;
     }
     final name = TextEditingController(text: profile.name);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => UsqueDialog(
-        icon: action == 'remove' ? LucideIcons.trash2 : LucideIcons.pencil,
-        danger: action == 'remove',
-        title: strings.chain(action == 'remove' ? 'delete' : 'rename'),
-        subtitle: profile.name,
-        content: action == 'remove'
-            ? Text(strings.chain('delete_confirm'))
-            : tvTextField(
-                controller: name,
-                maxLength: 64,
-                autofocus: true,
-                decoration: InputDecoration(labelText: strings.chain('name')),
-              ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(strings.chain('cancel')),
-          ),
-          FilledButton(
-            style: action == 'remove' ? dangerButtonStyle(context) : null,
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(strings.chain(action == 'remove' ? 'delete' : 'save')),
-          ),
-        ],
-      ),
-    );
+    final bool? confirmed;
+    try {
+      confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => UsqueDialog(
+          icon: action == 'remove' ? LucideIcons.trash2 : LucideIcons.pencil,
+          danger: action == 'remove',
+          title: strings.chain(action == 'remove' ? 'delete' : 'rename'),
+          subtitle: profile.name,
+          content: action == 'remove'
+              ? Text(strings.chain('delete_confirm'))
+              : tvTextField(
+                  controller: name,
+                  maxLength: 64,
+                  autofocus: true,
+                  decoration: InputDecoration(labelText: strings.chain('name')),
+                ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(strings.chain('cancel')),
+            ),
+            FilledButton(
+              style: action == 'remove' ? dangerButtonStyle(context) : null,
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(strings.chain(action == 'remove' ? 'delete' : 'save')),
+            ),
+          ],
+        ),
+      );
+    } catch (_) {
+      name.dispose();
+      rethrow;
+    }
     final value = name.text;
     name.dispose();
     if (confirmed != true || !mounted) return;

@@ -1459,12 +1459,30 @@ async fn connect_with_policy(
         match result {
             Ok((tunnel, _)) => members.push(tunnel),
             Err(error) => {
-                for member in members {
-                    crate::endpoint_race::RaceConnection::shutdown(member).await;
+                if telemetry.startup_is_cancelled()
+                    || matches!(error, TransportError::TunnelClosed)
+                {
+                    for member in members {
+                        crate::endpoint_race::RaceConnection::shutdown(member).await;
+                    }
+                    return Err(error);
                 }
-                return Err(error);
+                // Extra members only add throughput. With the default count
+                // raised to the maximum, one failed member must not discard
+                // the already-verified tunnel(s); degrade like the L4
+                // supervisor, which also starts on its first session.
+                tracing::warn!(
+                    %error,
+                    members = members.len(),
+                    requested = count,
+                    "parallel MASQUE member failed; continuing with fewer connections"
+                );
+                break;
             }
         }
+    }
+    if members.len() == 1 {
+        return Ok((members.pop().expect("one member"), family));
     }
     Ok((
         MasqueTunnel::Parallel(Box::new(crate::parallel_tunnel::ParallelTunnel::new(

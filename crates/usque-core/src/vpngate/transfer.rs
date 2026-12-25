@@ -194,6 +194,19 @@ impl DirectoryDownloader {
             complete = retry?;
         }
         if !complete {
+            // Every mirror failed. Keep any existing cache untouched; on a
+            // first run seed the bundled snapshot so the list is usable
+            // offline instead of blank. Progress keeps the mirror failures.
+            if self.store.load_pool().ok().flatten().is_none()
+                && self.store.load().ok().flatten().is_none()
+                && let Some((_, fetched_at, source, _)) = self.store.pool_or_bundled()
+            {
+                self.progress.send_modify(|p| {
+                    p.source_url = Some(source);
+                    p.fetched_at_unix_ms = Some(fetched_at);
+                });
+                return Ok(());
+            }
             return Err(DirectoryError::Unavailable);
         }
         let (index, url) = transfer.index.ok_or(DirectoryError::Unavailable)?;
@@ -290,57 +303,88 @@ impl DirectoryDownloader {
         cancel: &CancellationToken,
         validate: &F,
     ) -> Result<Option<(T, String)>, DirectoryError> {
-        let (through_warp, skip_raw) = route;
-        let raw = pinned.map(|(sha,path)| format!("https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/{sha}/{path}")).unwrap_or_else(|| RAW_URL.into());
-        let raw_stage = if through_warp {
-            DownloadStage::WarpRaw
-        } else {
-            DownloadStage::PrimaryRaw
-        };
-        if !*skip_raw {
-            self.set_stage(raw_stage);
-            match fetch(http, &raw, cancel, validate).await {
-                Ok(data) => return Ok(Some((data, raw))),
-                Err(DirectoryError::Cancelled) => return Err(DirectoryError::Cancelled),
-                Err(error) => {
-                    if error == DirectoryError::Timeout {
-                        *skip_raw = true;
-                    }
-                    self.failure(raw_stage, Some(raw), &error);
-                }
-            }
-        }
+        let (through_warp, _skip_raw) = route;
         let stage = if through_warp {
             DownloadStage::WarpCdn
         } else {
             DownloadStage::PrimaryCdn
         };
         self.set_stage(stage);
+        // Race every source that can serve this resource, mainland-friendly
+        // mirrors first. The second wave starts after a short stagger so a
+        // fast mirror wins without a dozen parallel downloads of the
+        // multi-MiB servers file congesting a slow link; if the first wave
+        // hangs (blocked hosts), the rest join instead of waiting for a
+        // serial raw-then-CDN timeout chain.
+        let urls = source_urls(pinned);
+        let (first_wave, second_wave) = urls.split_at(4.min(urls.len()));
         let race_cancel = cancel.child_token();
-        let mut pending = FuturesUnordered::new();
-        for host in CDN_HOSTS {
-            let race = race_cancel.clone();
-            let url = pinned
-                .map(|(sha, path)| {
-                    format!("https://{host}/gh/GeorgeXie2333/vpngate-list-mirror@{sha}/{path}")
-                })
-                .unwrap_or_else(|| format!("https://{host}{CDN_PATH}"));
-            pending.push(async move {
-                let result = fetch(http, &url, &race, validate).await;
-                (url, result)
-            });
-        }
-        while let Some((url, result)) = pending.next().await {
-            match result {
-                Ok(value) => {
+        let mut pending: FuturesUnordered<
+            futures::future::BoxFuture<'_, (String, Result<T, DirectoryError>)>,
+        > = FuturesUnordered::new();
+        let mut launch = |pending: &mut FuturesUnordered<
+            futures::future::BoxFuture<'_, (String, Result<T, DirectoryError>)>,
+        >,
+                          wave: &[String]| {
+            for url in wave {
+                let race = race_cancel.clone();
+                let url = url.clone();
+                pending.push(Box::pin(async move {
+                    let result = fetch(http, &url, &race, validate).await;
+                    (url, result)
+                }));
+            }
+        };
+        launch(&mut pending, first_wave);
+        let stagger = tokio::time::sleep(Duration::from_secs(3));
+        tokio::pin!(stagger);
+        let deadline = tokio::time::sleep(
+            urls.first().map(|u| fetch_timeout(u)).unwrap_or(RESPONSE_TIMEOUT)
+                + Duration::from_secs(5),
+        );
+        tokio::pin!(deadline);
+        let mut second_launched = second_wave.is_empty();
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
                     race_cancel.cancel();
-                    return Ok(Some((value, url)));
+                    return Err(DirectoryError::Cancelled);
                 }
-                Err(DirectoryError::Cancelled) => return Err(DirectoryError::Cancelled),
-                Err(error) => self.failure(stage, Some(url), &error),
+                _ = &mut stagger, if !second_launched => {
+                    second_launched = true;
+                    launch(&mut pending, second_wave);
+                }
+                _ = &mut deadline => {
+                    race_cancel.cancel();
+                    self.failure(stage, None, &DirectoryError::Timeout);
+                    return Ok(None);
+                }
+                next = pending.next() => {
+                    let Some((url, result)) = next else {
+                        if second_launched {
+                            return Ok(None);
+                        }
+                        // First wave exhausted fast; do not wait out the stagger.
+                        second_launched = true;
+                        launch(&mut pending, second_wave);
+                        continue;
+                    };
+                    match result {
+                        Ok(value) => {
+                            race_cancel.cancel();
+                            return Ok(Some((value, url)));
+                        }
+                        Err(DirectoryError::Cancelled) => {
+                            if cancel.is_cancelled() {
+                                return Err(DirectoryError::Cancelled);
+                            }
+                        }
+                        Err(error) => self.failure(stage, Some(url), &error),
+                    }
+                }
             }
         }
-        Ok(None)
     }
 }
 async fn fetch<T, F: Fn(&[u8]) -> Result<T, DirectoryError>>(
@@ -352,7 +396,7 @@ async fn fetch<T, F: Fn(&[u8]) -> Result<T, DirectoryError>>(
     let bytes = tokio::select! {
         biased;
         _ = cancel.cancelled() => return Err(DirectoryError::Cancelled),
-        result = tokio::time::timeout(RESPONSE_TIMEOUT, http.get(url, cancel)) => result.map_err(|_| DirectoryError::Timeout)??,
+        result = tokio::time::timeout(fetch_timeout(url), http.get(url, cancel)) => result.map_err(|_| DirectoryError::Timeout)??,
     };
     if bytes.len() > response_limit(url) {
         return Err(DirectoryError::SizeLimit);

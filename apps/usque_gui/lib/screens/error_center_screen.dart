@@ -121,7 +121,7 @@ class _ErrorCenterScreenState extends State<ErrorCenterScreen> {
         ],
       ),
     );
-    if (confirmed != true || _clearing) return;
+    if (confirmed != true || _clearing || !mounted) return;
     setState(() => _clearing = true);
     var removedKeys = 0;
     var removedFiles = 0;

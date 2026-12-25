@@ -882,7 +882,10 @@ impl Profile {
         self.frontends = FrontendSettings::default();
         self.canonicalize_mode();
         self.transport = TransportPolicy::Auto;
+        self.tls_fingerprint = TlsFingerprint::default();
         self.data_plane = DataPlaneMode::ConnectIp;
+        self.congestion_control = CongestionControlAlgorithm::default();
+        self.masque_connections = default_masque_connections();
         self.endpoint = EndpointSettings::default();
         self.subscription_endpoint = None;
         self.ip_policy = IpPolicy::Auto;
@@ -1930,10 +1933,19 @@ mod tests {
         for allow_lan in [true, false] {
             let mut profile = Profile {
                 allow_lan,
+                tls_fingerprint: TlsFingerprint::Default,
+                congestion_control: CongestionControlAlgorithm::Reno,
+                masque_connections: 1,
                 ..Profile::default()
             };
             profile.reset_network_defaults();
             assert!(profile.allow_lan);
+            assert_eq!(profile.tls_fingerprint, TlsFingerprint::default());
+            assert_eq!(
+                profile.congestion_control,
+                CongestionControlAlgorithm::default()
+            );
+            assert_eq!(profile.masque_connections, default_masque_connections());
         }
     }
 

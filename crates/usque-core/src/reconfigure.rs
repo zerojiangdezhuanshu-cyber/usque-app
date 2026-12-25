@@ -43,6 +43,11 @@ pub fn classify_reconfigure(previous: &Profile, next: &Profile) -> ReconfigureCl
     }
 
     let mut runtime_next = next.clone();
+    // Catalogue metadata and next-session preferences never reconfigure the
+    // running transport (mirrors scenarios::runtime_target).
+    runtime_next.name.clone_from(&previous.name);
+    runtime_next.auto_connect = previous.auto_connect;
+    runtime_next.mode = previous.mode;
     runtime_next.congestion_control = previous.congestion_control;
     runtime_next.disable_quic = previous.disable_quic;
     runtime_next.routing.ads_enabled = previous.routing.ads_enabled;
@@ -547,6 +552,23 @@ mod tests {
                 ReconfigureClass::ColdReconnect
             );
         }
+    }
+
+    #[test]
+    fn rename_and_auto_connect_are_persist_only() {
+        let previous = base();
+        let mut next = previous.clone();
+        next.name = "Renamed".into();
+        next.auto_connect = !previous.auto_connect;
+        assert_eq!(
+            classify_reconfigure(&previous, &next),
+            ReconfigureClass::PersistOnly
+        );
+        next.proxy.socks5_listeners[0].set_port(1081);
+        assert_eq!(
+            classify_reconfigure(&previous, &next),
+            ReconfigureClass::HotFrontends
+        );
     }
 
     #[test]

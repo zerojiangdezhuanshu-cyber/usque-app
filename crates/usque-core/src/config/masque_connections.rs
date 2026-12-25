@@ -78,9 +78,9 @@ fn editing_connection_count_requires_a_reconnect() {
 #[test]
 fn migration_defaults_old_schemas_and_preserves_explicit_schema_28_counts() {
     for (schema, count, expected) in [
-        (27, None, 1),
-        (27, Some(1), 1),
-        (28, None, 1),
+        (27, None, 8),
+        (27, Some(1), 8),
+        (28, None, 8),
         (28, Some(1), 1),
         (28, Some(8), 8),
     ] {

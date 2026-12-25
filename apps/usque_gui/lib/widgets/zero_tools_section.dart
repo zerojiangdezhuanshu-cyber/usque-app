@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -76,10 +77,16 @@ class ZeroToolsSection extends StatelessWidget {
       var restored = 0;
       for (final key in _backupKeys) {
         final value = decoded[key];
-        if (value is String) {
-          await prefs.setString(key, value);
-          restored++;
+        if (value is! String) continue;
+        // Every backed-up value is itself JSON; refuse to write junk
+        // that would only fail later when the Buff page loads it.
+        try {
+          jsonDecode(value);
+        } on Object {
+          continue;
         }
+        await prefs.setString(key, value);
+        restored++;
       }
       if (context.mounted) {
         _snack(context, '已恢复 $restored 项设置，重新打开 Buff 页生效');
@@ -106,25 +113,25 @@ class ZeroToolsSection extends StatelessWidget {
           icon: LucideIcons.clipboardCopy,
           title: '复制连接摘要',
           subtitle: '出口IP/地区/传输/会话流量，一键复制',
-          onTap: () => _copySummary(context),
+          onTap: () => unawaited(_copySummary(context).catchError((Object _) {})),
         ),
         LinkRow(
           icon: LucideIcons.archive,
           title: '备份设置到剪贴板',
           subtitle: 'Buff/WARP设置JSON，不含密钥与配置原文',
-          onTap: () => _backup(context),
+          onTap: () => unawaited(_backup(context).catchError((Object _) {})),
         ),
         LinkRow(
           icon: LucideIcons.archiveRestore,
           title: '从剪贴板恢复设置',
           subtitle: '粘贴备份JSON恢复Buff/WARP设置',
-          onTap: () => _restore(context),
+          onTap: () => unawaited(_restore(context).catchError((Object _) {})),
         ),
         LinkRow(
           icon: LucideIcons.eraser,
           title: '清除探测缓存',
           subtitle: '清WARP探测/测速缓存，重新猎取节点',
-          onTap: () => _clearCaches(context),
+          onTap: () => unawaited(_clearCaches(context).catchError((Object _) {})),
         ),
       ],
     ),

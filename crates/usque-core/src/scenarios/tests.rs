@@ -1020,7 +1020,7 @@ fn preview_preserves_same_account_session_only_globals() {
     );
     assert_eq!(
         same.congestion_control,
-        crate::CongestionControlAlgorithm::Cubic
+        crate::CongestionControlAlgorithm::Bbr3
     );
     let mut other = stored.clone();
     other.id = Uuid::new_v4();

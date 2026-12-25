@@ -122,9 +122,16 @@ OvpnAnalysis analyzeOvpn(String ovpn) {
     final line = raw.trim();
     // Inline cert/key blocks are long base64 lines; only tag lines and
     // directive lines need lowercasing.
-    if (inBlock && !line.startsWith('<')) continue;
     final lower = line.toLowerCase();
-    if (lower.startsWith('<') && !lower.startsWith('</')) inBlock = true;
+    // <connection> blocks contain real remote/proto directives; other
+    // inline blocks (cert/key/tls-*) are opaque payload.
+    if (lower.startsWith('<connection')) inBlock = false;
+    if (inBlock && !line.startsWith('<')) continue;
+    if (lower.startsWith('<') &&
+        !lower.startsWith('</') &&
+        !lower.startsWith('<connection')) {
+      inBlock = true;
+    }
     if (lower.startsWith('</')) inBlock = false;
     if (inBlock || line.isEmpty || line.startsWith('#') || line.startsWith(';')) {
       if (lower.startsWith('<tls-crypt')) tlsCrypt = true;
@@ -134,13 +141,22 @@ OvpnAnalysis analyzeOvpn(String ovpn) {
     final parts = lower.split(_whitespace);
     switch (parts.first) {
       case 'remote':
-        if (parts.length >= 3) {
-          final port = int.tryParse(parts[2]);
-          if (port != null) {
-            var proto = parts.length >= 4 ? parts[3] : '';
-            if (proto.startsWith('tcp')) proto = 'tcp';
-            if (proto.startsWith('udp')) proto = 'udp';
-            if (proto != 'tcp' && proto != 'udp') proto = '';
+        // remote host [port] [proto]: port defaults to 1194, and the
+        // second token may be the protocol instead of a port.
+        if (parts.length >= 2) {
+          var port = 1194;
+          var proto = '';
+          for (final token in parts.skip(2)) {
+            final parsed = int.tryParse(token);
+            if (parsed != null) {
+              port = parsed;
+            } else if (token.startsWith('tcp')) {
+              proto = 'tcp';
+            } else if (token.startsWith('udp')) {
+              proto = 'udp';
+            }
+          }
+          if (port >= 1 && port <= 65535) {
             remotes.add(OvpnRemote(parts[1], port, proto));
           }
         }
@@ -408,40 +424,46 @@ class OvpnBuffSettings {
     const d = OvpnBuffSettings();
     bool b(String k, bool v) => raw[k] is bool ? raw[k] as bool : v;
     String s(String k, String v) => raw[k] is String ? raw[k] as String : v;
-    int i(String k, int v) => raw[k] is num ? (raw[k] as num).toInt() : v;
+    int i(String k, int v, [int? lo, int? hi]) {
+      final value = raw[k] is num && (raw[k] as num).isFinite
+          ? (raw[k] as num).toInt()
+          : v;
+      return lo == null ? value : value.clamp(lo, hi!);
+    }
+
     return OvpnBuffSettings(
       preset: s('preset', d.preset), mode: s('mode', d.mode),
       preferProto: s('preferProto', d.preferProto),
       remoteRandom: b('remoteRandom', d.remoteRandom),
-      bufKb: i('bufKb', d.bufKb), mtu: i('mtu', d.mtu),
+      bufKb: i('bufKb', d.bufKb, 64, 8192), mtu: i('mtu', d.mtu, 0, 9000),
       mssfix: b('mssfix', d.mssfix), keepalive: s('keepalive', d.keepalive),
-      inactiveSec: i('inactiveSec', d.inactiveSec),
+      inactiveSec: i('inactiveSec', d.inactiveSec, 0, 86400),
       reconnect: s('reconnect', d.reconnect),
-      connectTimeout: i('connectTimeout', d.connectTimeout),
-      handWindow: i('handWindow', d.handWindow),
-      tranWindow: i('tranWindow', d.tranWindow),
-      serverPoll: i('serverPoll', d.serverPoll),
-      authRetry: b('authRetry', d.authRetry), reneg: i('reneg', d.reneg),
+      connectTimeout: i('connectTimeout', d.connectTimeout, 1, 300),
+      handWindow: i('handWindow', d.handWindow, 1, 3600),
+      tranWindow: i('tranWindow', d.tranWindow, 0, 86400),
+      serverPoll: i('serverPoll', d.serverPoll, 0, 3600),
+      authRetry: b('authRetry', d.authRetry), reneg: i('reneg', d.reneg, -1, 86400),
       persist: b('persist', d.persist), explicitExit: b('explicitExit', d.explicitExit),
       replay: b('replay', d.replay), tcpNoDelay: b('tcpNoDelay', d.tcpNoDelay),
       fastIo: b('fastIo', d.fastIo), float: b('float', d.float),
-      nobind: b('nobind', d.nobind), localPort: i('localPort', d.localPort),
+      nobind: b('nobind', d.nobind), localPort: i('localPort', d.localPort, 0, 65535),
       dco: s('dco', d.dco), cipherNegotiate: b('cipherNegotiate', d.cipherNegotiate),
       stripComp: b('stripComp', d.stripComp), dnsLeak: b('dnsLeak', d.dnsLeak),
       routeMode: s('routeMode', d.routeMode), ipv6Mode: s('ipv6Mode', d.ipv6Mode),
-      killSwitch: b('killSwitch', d.killSwitch), verb: i('verb', d.verb),
+      killSwitch: b('killSwitch', d.killSwitch), verb: i('verb', d.verb, 0, 11),
       probeFirst: b('probeFirst', d.probeFirst),
       dialStrategy: s('dialStrategy', d.dialStrategy),
       cipherPref: s('cipherPref', d.cipherPref),
       dnsFast: b('dnsFast', d.dnsFast), watchdog: b('watchdog', d.watchdog),
-      replayWindow: i('replayWindow', d.replayWindow),
-      routeMetric: i('routeMetric', d.routeMetric),
+      replayWindow: i('replayWindow', d.replayWindow, 1, 8192),
+      routeMetric: i('routeMetric', d.routeMetric, 0, 9999),
       dnsRace: b('dnsRace', d.dnsRace), warpRace: b('warpRace', d.warpRace),
       wakeLock: b('wakeLock', d.wakeLock),
       batteryPrompt: b('batteryPrompt', d.batteryPrompt),
       perAppReduce: b('perAppReduce', d.perAppReduce),
       sniffOff: b('sniffOff', d.sniffOff),
-      tcpQueueLimit: i('tcpQueueLimit', d.tcpQueueLimit),
+      tcpQueueLimit: i('tcpQueueLimit', d.tcpQueueLimit, 0, 65535),
       mtuDisc: s('mtuDisc', d.mtuDisc),
       muteReplayWarnings: b('muteReplayWarnings', d.muteReplayWarnings),
       allowCompressionNo: b('allowCompressionNo', d.allowCompressionNo),
@@ -449,9 +471,9 @@ class OvpnBuffSettings {
       tlsVersionMin: s('tlsVersionMin', d.tlsVersionMin),
       singleSession: b('singleSession', d.singleSession),
       remapUsr1: s('remapUsr1', d.remapUsr1),
-      routeDelay: i('routeDelay', d.routeDelay),
+      routeDelay: i('routeDelay', d.routeDelay, 0, 3600),
       ignoreUnknown: b('ignoreUnknown', d.ignoreUnknown),
-      mlock: b('mlock', d.mlock), nice: i('nice', d.nice),
+      mlock: b('mlock', d.mlock), nice: i('nice', d.nice, -20, 19),
       udpFastReconnect: b('udpFastReconnect', d.udpFastReconnect),
       tcpFastFailover: b('tcpFastFailover', d.tcpFastFailover),
     );
@@ -665,8 +687,15 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       if (managed.contains(head)) continue;
       if (b.stripComp && (head == 'comp-lzo' || head == 'compress')) continue;
       if (b.cipherPref != 'keep' && head == 'data-ciphers') continue;
-      if (b.dnsFast && head == 'dhcp-option' &&
+      if ((b.dnsFast || b.dnsRace) &&
+          head == 'dhcp-option' &&
           lower.contains('dns')) continue;
+      if (b.ipv6Mode == 'block' &&
+          head == 'pull-filter' &&
+          (lower.contains('ifconfig-ipv6') ||
+              lower.contains('route-ipv6'))) {
+        continue;
+      }
       if (b.cipherNegotiate && head == 'cipher') {
         // 保留为 fallback 并允许协商更强算法，不删原 cipher。
         kept.add(line);
@@ -687,19 +716,40 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       return rankByKey['${parts[1]}:${parts[2]}'] ?? rankedRemotes.length;
     }
 
-    final rankedLines = <(String, int)>[
-      for (final line in remoteLines) (line, rankOf(line)),
-    ]..sort((x, y) => x.$2.compareTo(y.$2));
+    final rankedLines = <(String, int, int)>[
+      for (var i = 0; i < remoteLines.length; i++)
+        (remoteLines[i], rankOf(remoteLines[i]), i),
+    ]..sort((x, y) {
+        final byRank = x.$2.compareTo(y.$2);
+        // Dart's sort is not stable; keep original order within a rank.
+        return byRank != 0 ? byRank : x.$3.compareTo(y.$3);
+      });
     remoteLines
       ..clear()
       ..addAll(rankedLines.map((entry) => entry.$1));
   }
   // 双公开时按偏好重排 remote（只重排，不增删不改端口/协议）。
   if (b.preferProto != 'auto' && a.publishedProtos.length > 1) {
-    final preferred = <(String, int)>[
-      for (final line in remoteLines)
-        (line, line.toLowerCase().contains(b.preferProto) ? 0 : 1),
-    ]..sort((x, y) => x.$2.compareTo(y.$2));
+    bool usesPreferred(String line) {
+      // Match the protocol token only: a hostname containing "tcp"
+      // must not count as a TCP remote.
+      final parts = line.toLowerCase().split(_whitespace);
+      final tokens = parts.skip(2);
+      if (tokens.any((token) => token.startsWith(b.preferProto))) {
+        return true;
+      }
+      final hasProto = tokens.any(
+          (token) => token.startsWith('tcp') || token.startsWith('udp'));
+      return !hasProto && a.globalProto == b.preferProto;
+    }
+
+    final preferred = <(String, int, int)>[
+      for (var i = 0; i < remoteLines.length; i++)
+        (remoteLines[i], usesPreferred(remoteLines[i]) ? 0 : 1, i),
+    ]..sort((x, y) {
+        final byProto = x.$2.compareTo(y.$2);
+        return byProto != 0 ? byProto : x.$3.compareTo(y.$3);
+      });
     remoteLines
       ..clear()
       ..addAll(preferred.map((entry) => entry.$1));

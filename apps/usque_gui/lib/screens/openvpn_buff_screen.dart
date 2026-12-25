@@ -110,6 +110,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
+    // Disposed while loading: touching _ovpn (disposed controller) throws,
+    // and starting the hunt timer would leak it past dispose().
+    if (!mounted) return;
     // 旧机场前置数据（mono_front_*）不再读取，留着无害；新键独立。
     final raw = prefs.getString(_kBuff);
     if (raw != null) {
@@ -204,7 +207,8 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         await _applyThroughputBuff();
       }
     } on Object {}
-    if (mounted) setState(() => _loaded = true);
+    if (!mounted) return;
+    setState(() => _loaded = true);
     _startContinuousHunt();
   }
 
@@ -230,6 +234,18 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     if (preset && next.preset == 'speed') {
       unawaited(_applyExtreme());
     }
+    if (!preset) {
+      // These switches used to only flip a stored flag: wire them to the
+      // real action so toggling them does something immediately.
+      if (next.warpRace != prev.warpRace) _setWarpAuto(next.warpRace);
+      if (next.wakeLock != prev.wakeLock ||
+          (next.batteryPrompt && !prev.batteryPrompt)) {
+        unawaited(_applyWakeLock());
+      }
+      if (next.perAppReduce && !prev.perAppReduce) {
+        _setNotice('分应用减负：到设置-分应用代理只放需要的 App 走隧道，减隧道负载。');
+      }
+    }
     final fresh = ovpnBuffConflicts(_buff, _analysis)
         .where((c) => !before.contains(c))
         .toList();
@@ -243,6 +259,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
             TextButton(
               onPressed: () {
                 Navigator.of(dialogContext).pop();
+                if (!mounted) return;
                 setState(() => _buff = prev);
                 unawaited(_save());
               },
@@ -266,6 +283,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       _setNotice('先粘贴或导入含 remote 的 .ovpn');
       return const <RemoteProbe>[];
     }
+    if (!mounted) return const <RemoteProbe>[];
     setState(() => _probing = true);
     try {
       final results = await Future.wait(
@@ -319,11 +337,21 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     ];
     RawDatagramSocket? sock;
     try {
-      sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      // Bind the same family as the resolved address: an IPv4 socket
+      // cannot send to an IPv6 remote (lookup may return IPv6 first).
+      sock = await RawDatagramSocket.bind(
+          addr.type == InternetAddressType.IPv6
+              ? InternetAddress.anyIPv6
+              : InternetAddress.anyIPv4,
+          0);
+      // RawDatagramSocket is single-subscription: a second firstWhere
+      // (attempt 2 after a timeout) throws "already listened to", so
+      // listen through one broadcast view for both attempts.
+      final events = sock.asBroadcastStream();
       final sw = Stopwatch()..start();
       for (var attempt = 0; attempt < 2; attempt++) {
         sock.send(packet, addr, r.port);
-        final reply = await sock
+        final reply = await events
             .firstWhere((e) => e == RawSocketEvent.read)
             .timeout(_udpProbeTimeout,
                 onTimeout: () => RawSocketEvent.closed);
@@ -432,7 +460,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   /// 默认只留日本 colo（NRT/KIX/NGO/FUK/OKA/HND），其余折叠单独显示，
   /// 绝不拿 ipinfo 美国注册地冒充。排名严格延迟+抖动+丢包。
   Future<List<WarpEndpointProbe>> _probeWarp({bool silent = false}) async {
-    if (_warpProbing) return _warpProbes;
+    if (_warpProbing || !mounted) return _warpProbes;
     if (!silent) setState(() => _warpProbing = true);
     _warpProbing = true;
     try {
@@ -583,6 +611,8 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     _huntBusy = true;
     try {
       final ranked = await _probeWarp(silent: true);
+      // Page closed during the scan: do not switch/reconnect behind it.
+      if (!mounted) return;
       final japan = rankWarpTarget(ranked, _warpCountry);
       if (japan.isEmpty || !_warpBuff.autoSwitchTarget) return;
       final profile = widget.controller.activeProfile;
@@ -602,6 +632,8 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
             '${widget.controller.snapshot.isConnected ? '并重连' : ''}');
         if (widget.controller.snapshot.isConnected) await _reconnect();
       }
+    } on Object {
+      // Background hunt failures must not surface as unhandled errors.
     } finally {
       _huntBusy = false;
     }
@@ -899,7 +931,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       if (_warpBuff.throughputAutoTune) {
         final want = warpAutoTuneConnections(
             current: _warpBuff.masqueConnections, totalMbps: result.totalMbps);
-        if (want != _warpBuff.masqueConnections) {
+        if (want != _warpBuff.masqueConnections && mounted) {
           _applyWarpBuff(_warpBuff.copyWith(masqueConnections: want));
           await _applyThroughputBuff();
         }
@@ -942,6 +974,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       ..connectionTimeout = const Duration(seconds: 10);
     var total = 0;
     final sw = Stopwatch()..start();
+    var sendMs = 0;
     final payload = List<int>.filled(262144, 0x61);
     try {
       await Future.wait(List<Future<void>>.generate(streams, (_) async {
@@ -955,13 +988,19 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
           total += payload.length;
           await req.flush();
         }
+        // Stop the clock when sending finishes: waiting for the server
+        // response (up to 30s) is not upload time and would crush the
+        // measured rate.
+        if (sw.elapsedMilliseconds > sendMs) {
+          sendMs = sw.elapsedMilliseconds;
+        }
         final resp = await req.close().timeout(const Duration(seconds: 30));
         await resp.drain<void>();
       }));
     } finally {
       client.close(force: true);
     }
-    final secs = sw.elapsedMilliseconds / 1000;
+    final secs = sendMs / 1000;
     if (total == 0 || secs <= 0) throw StateError('上传无数据');
     return total * 8 / secs / 1000000;
   }
@@ -1033,6 +1072,8 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
             await _reconnect();
           }
       }
+    } on Object {
+      // Timer-driven: never let a failed reconnect escape unhandled.
     } finally {
       _watchdogBusy = false;
     }
@@ -1049,29 +1090,34 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       unawaited(_applyWarpBest());
       // 每 5 分钟复测：当前端点劣化（差 40%+）自动切换。
       _warpWatch = Timer.periodic(_warpWatchInterval, (_) async {
-        final ranked = await _probeWarp();
-        if (ranked.isEmpty || ranked.first.avgMs == null) return;
-        final profile = widget.controller.activeProfile;
-        final current = ranked.where((p) =>
-            p.candidate.ipv4 == profile.endpointIpv4 &&
-            p.candidate.port == profile.endpointPort);
-        if (current.isEmpty) {
-          await _applyWarpBest(silent: true);
-          return;
-        }
-        // 粘性防抖：同一挑战者连续 2 次复测都大胜才换，避免反复重连。
-        final bestKey = ranked.first.candidate.key;
-        _warpBestStreak = bestKey == _warpStreakKey ? _warpBestStreak + 1 : 1;
-        _warpStreakKey = bestKey;
-        if (warpShouldSwitch(
-          current: current.first,
-          best: ranked.first,
-          ovpnMs: _ovpnBestMs,
-          china: _china,
-          consecutiveWins: _warpBestStreak,
-        )) {
-          _warpBestStreak = 0;
-          await _applyWarpBest(silent: true);
+        try {
+          final ranked = await _probeWarp();
+          if (!mounted) return;
+          if (ranked.isEmpty || ranked.first.avgMs == null) return;
+          final profile = widget.controller.activeProfile;
+          final current = ranked.where((p) =>
+              p.candidate.ipv4 == profile.endpointIpv4 &&
+              p.candidate.port == profile.endpointPort);
+          if (current.isEmpty) {
+            await _applyWarpBest(silent: true);
+            return;
+          }
+          // 粘性防抖：同一挑战者连续 2 次复测都大胜才换，避免反复重连。
+          final bestKey = ranked.first.candidate.key;
+          _warpBestStreak = bestKey == _warpStreakKey ? _warpBestStreak + 1 : 1;
+          _warpStreakKey = bestKey;
+          if (warpShouldSwitch(
+            current: current.first,
+            best: ranked.first,
+            ovpnMs: _ovpnBestMs,
+            china: _china,
+            consecutiveWins: _warpBestStreak,
+          )) {
+            _warpBestStreak = 0;
+            await _applyWarpBest(silent: true);
+          }
+        } on Object {
+          // Periodic retest failures are retried next interval.
         }
       });
     }
@@ -1104,21 +1150,26 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       );
     }
     _setWarpAuto(true);
-    if (Platform.isAndroid) {
-      const channel = MethodChannel('com.roi.mono/engine');
-      try {
-        await channel.invokeMethod<void>('setWakeLock', <String, Object?>{
-          'enabled': _buff.wakeLock,
-        });
-        if (_buff.batteryPrompt) {
-          await channel.invokeMethod<void>('requestBatteryExemption');
-        }
-      } on Object {
-        // 旧引擎/桌面无此通道：清单如实标注，不造假。
-      }
-    }
+    await _applyWakeLock();
     _setNotice('速度已生效：4M缓冲+DCO+最快加密+探测竞速+WARP H3/H2竞速'
         '+端点优选+DNS竞速+即时重连+WakeLock。费电发热，服务器带宽是上限。');
+  }
+
+  /// WakeLock / battery-exemption side effects (Android channel; a no-op
+  /// on desktop/old engines via the catch).
+  Future<void> _applyWakeLock() async {
+    if (!Platform.isAndroid) return;
+    const channel = MethodChannel('com.roi.mono/engine');
+    try {
+      await channel.invokeMethod<void>('setWakeLock', <String, Object?>{
+        'enabled': _buff.wakeLock,
+      });
+      if (_buff.batteryPrompt) {
+        await channel.invokeMethod<void>('requestBatteryExemption');
+      }
+    } on Object {
+      // 旧引擎/桌面无此通道：清单如实标注，不造假。
+    }
   }
 
   void _diagnose() {
@@ -1150,6 +1201,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         _setNotice('文件读取失败：${picked.errorCode ?? ''}');
         return;
       }
+      if (!mounted) return;
       setState(() => _ovpn.text = picked.configuration!);
       await _save();
       _setNotice('已导入 ${picked.name}');
@@ -2005,6 +2057,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                         const <(int, String)>[
                           (5, '5s极限'),
                           (10, '10s'),
+                          (15, '15s'),
                           (30, '30s'),
                           (60, '60s'),
                         ],
@@ -2143,7 +2196,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                           _buff.tcpFastFailover,
                           (v) => _apply(_buff.copyWith(tcpFastFailover: v))),
                       _chips<int>('tcp-queue-limit', 'TCP 输出队列上限，抗突发丢包；UDP 跳过。',
-                          const <(int, String)>[(0, '不写'), (64, '64'), (256, '256'), (1024, '1024')],
+                          const <(int, String)>[(0, '不写'), (64, '64'), (256, '256'), (512, '512'), (1024, '1024')],
                           _buff.tcpQueueLimit,
                           (v) => _apply(_buff.copyWith(tcpQueueLimit: v))),
                       _chips<String>('mtu-disc', 'PMTU 发现（Linux）；yes 探路径 MTU 防分片。',

@@ -490,7 +490,7 @@ fn migrate_app_config(config: &mut AppConfig) {
         config.schema_version = 13;
     }
     if config.schema_version < 14 {
-        // The field's serde default preserves CUBIC for pre-selection configs.
+        // The field's serde default (BBR3) applies to pre-selection configs.
         config.schema_version = 14;
     }
     if config.schema_version < 15 {

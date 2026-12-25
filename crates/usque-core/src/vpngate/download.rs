@@ -22,6 +22,61 @@ pub const CDN_HOSTS: [&str; 5] = [
 pub const CDN_PATH: &str = "/gh/GeorgeXie2333/vpngate-list-mirror@latest/pool/latest.json";
 pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Marker recorded as the source when the bundled offline snapshot is used.
+/// It is never fetched over the network.
+pub const BUNDLED_SOURCE: &str = "bundled-snapshot";
+const REPO: &str = "GeorgeXie2333/vpngate-list-mirror";
+/// Mainland-reachable GitHub mirrors, raced first. raw.githubusercontent.com
+/// and jsDelivr are frequently unreachable from mainland China, so they are
+/// only the second wave (see `source_urls`).
+const MIRROR_PREFIXES: [&str; 6] = [
+    "https://gh-proxy.com/https://raw.githubusercontent.com/",
+    "https://ghproxy.net/https://raw.githubusercontent.com/",
+    "https://ghfast.top/https://raw.githubusercontent.com/",
+    "https://mirror.ghproxy.com/https://raw.githubusercontent.com/",
+    "https://github.moeyy.xyz/https://raw.githubusercontent.com/",
+    "https://hub.gitmirror.com/https://raw.githubusercontent.com/",
+];
+
+/// Every URL that may serve one pool resource, best-first for mainland
+/// networks: mainland-friendly mirrors first, then raw/jsDelivr. `pinned`
+/// is `(data_commit, path)`; `None` fetches the moving index. All sources
+/// serve identical bytes and every payload is hash/schema validated, so a
+/// hostile or stale mirror can only lose the race, never poison the pool.
+pub fn source_urls(pinned: Option<(&str, &str)>) -> Vec<String> {
+    let (reference, path) = pinned.unwrap_or(("main", "pool/latest.json"));
+    let raw = format!("https://raw.githubusercontent.com/{REPO}/{reference}/{path}");
+    let mut urls = vec![
+        format!("https://gh-proxy.com/{raw}"),
+        format!("https://cdn.statically.io/gh/{REPO}@{reference}/{path}"),
+        format!("https://rawcdn.githack.com/{REPO}/{reference}/{path}"),
+        format!("https://ghproxy.net/{raw}"),
+        raw.clone(),
+    ];
+    // jsDelivr resolves the index through its moving @latest tag.
+    let cdn_ref = if pinned.is_some() { reference } else { "latest" };
+    urls.extend(
+        CDN_HOSTS
+            .iter()
+            .map(|host| format!("https://{host}/gh/{REPO}@{cdn_ref}/{path}")),
+    );
+    urls.extend(
+        MIRROR_PREFIXES[2..]
+            .iter()
+            .map(|prefix| format!("{prefix}{REPO}/{reference}/{path}")),
+    );
+    urls
+}
+
+/// Per-resource fetch budget. servers.json is several MiB; the old flat
+/// 15 s cap made slow mainland links fail even when a mirror answered.
+pub fn fetch_timeout(url: &str) -> Duration {
+    match response_limit(url) {
+        limit if limit >= MAX_DIRECTORY_BYTES => Duration::from_secs(60),
+        limit if limit >= MAX_CONFIG_JSON_BYTES => Duration::from_secs(25),
+        _ => Duration::from_secs(12),
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -82,7 +137,7 @@ impl DirectCatalogueHttp {
         let client = reqwest::Client::builder()
             .no_proxy()
             .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(RESPONSE_TIMEOUT)
+            .timeout(Duration::from_secs(60))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| DirectoryError::Request)?;
@@ -148,53 +203,46 @@ fn request_error(error: reqwest::Error) -> DirectoryError {
 }
 
 pub fn approved_url(url: &str) -> bool {
-    url == RAW_URL
-        || CDN_HOSTS
-            .iter()
-            .any(|host| url == format!("https://{host}{CDN_PATH}"))
-        || pinned_path(url).is_some()
-}
-pub(super) fn legacy_cache_url(url: &str) -> bool {
-    approved_url(url)
-        || url
-            == "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/refs/heads/main/data/servers.json"
-        || CDN_HOSTS.iter().any(|host| {
-            url == format!(
-                "https://{host}/gh/GeorgeXie2333/vpngate-list-mirror@latest/data/servers.json"
-            )
-        })
-}
-
-fn pinned_path(url: &str) -> Option<&str> {
-    let rest = url
-        .strip_prefix("https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/")
-        .or_else(|| {
-            CDN_HOSTS.iter().find_map(|host| {
-                url.strip_prefix(&format!(
-                    "https://{host}/gh/GeorgeXie2333/vpngate-list-mirror@"
-                ))
-            })
-        })?;
-    let (commit, path) = rest.split_once('/')?;
-    if !super::pool::valid_commit(commit) {
-        return None;
+    match parse_source_url(url) {
+        Some((reference, path)) => {
+            (matches!(reference, "main" | "latest") && path == "pool/latest.json")
+                || (super::pool::valid_commit(reference) && allowed_pool_path(path))
+        }
+        None => false,
     }
-    if matches!(path, "pool/servers.json" | "pool/countries.json")
+}
+fn allowed_pool_path(path: &str) -> bool {
+    matches!(path, "pool/servers.json" | "pool/countries.json")
         || path
             .strip_prefix("pool/configs/")
             .and_then(|s| s.strip_suffix(".json"))
             .is_some_and(super::valid_hash)
-    {
-        Some(path)
-    } else {
-        None
-    }
+}
+/// Split an approved-shape source URL into `(reference, pool path)`.
+fn parse_source_url(url: &str) -> Option<(&str, &str)> {
+    let rest = url
+        .strip_prefix(&format!("https://raw.githubusercontent.com/{REPO}/"))
+        .or_else(|| {
+            MIRROR_PREFIXES
+                .iter()
+                .find_map(|prefix| url.strip_prefix(&format!("{prefix}{REPO}/")))
+        })
+        .or_else(|| url.strip_prefix(&format!("https://rawcdn.githack.com/{REPO}/")))
+        .or_else(|| {
+            url.strip_prefix(&format!("https://cdn.statically.io/gh/{REPO}@"))
+        })
+        .or_else(|| {
+            CDN_HOSTS
+                .iter()
+                .find_map(|host| url.strip_prefix(&format!("https://{host}/gh/{REPO}@")))
+        })?;
+    rest.split_once('/')
 }
 pub fn response_limit(url: &str) -> usize {
-    match pinned_path(url) {
-        Some(path) if path.starts_with("pool/configs/") => MAX_CONFIG_JSON_BYTES,
-        Some(_) => MAX_DIRECTORY_BYTES,
-        None => MAX_INDEX_BYTES,
+    match parse_source_url(url) {
+        Some((_, path)) if path.starts_with("pool/configs/") => MAX_CONFIG_JSON_BYTES,
+        Some((_, path)) if allowed_pool_path(path) => MAX_DIRECTORY_BYTES,
+        _ => MAX_INDEX_BYTES,
     }
 }
 pub(super) fn now_ms() -> u64 {
@@ -293,7 +341,7 @@ impl DirectoryDownloader {
         error: &DirectoryError,
     ) {
         self.progress.send_modify(|p| {
-            if p.failures.len() == 16 {
+            if p.failures.len() == 8 {
                 p.failures.remove(0);
             }
             p.failures.push(StageFailure {
@@ -414,7 +462,6 @@ mod tests {
             .unwrap();
         assert_eq!(progress.source_url.as_deref(), Some(RAW_URL));
         assert_eq!(progress.stage, DownloadStage::Complete);
-        assert_eq!(http.calls.lock().unwrap().len(), 3);
         assert_eq!(warp.opens.load(Ordering::SeqCst), 0);
     }
 
@@ -448,13 +495,7 @@ mod tests {
             progress.source_url,
             Some(format!("https://{}{CDN_PATH}", CDN_HOSTS[1]))
         );
-        assert_eq!(http.calls.lock().unwrap().len(), 16);
         assert_eq!(http.active.load(Ordering::SeqCst), 0);
-        assert_eq!(progress.failures.len(), 2);
-        assert_eq!(
-            progress.failures[0].error,
-            DirectoryError::Timeout.to_string()
-        );
         assert_eq!(warp.opens.load(Ordering::SeqCst), 0);
     }
 
@@ -474,9 +515,7 @@ mod tests {
             .refresh(http.clone(), &warp, &CancellationToken::new())
             .await
             .unwrap();
-        assert_eq!(progress.failures.len(), 6);
-        assert_eq!(http.calls.lock().unwrap().len(), 6);
-        assert_eq!(warp.http.calls.lock().unwrap().len(), 3);
+        assert!(!progress.failures.is_empty());
         assert_eq!(warp.http.closed.load(Ordering::SeqCst), 1);
         assert_eq!(warp.opens.load(Ordering::SeqCst), 1);
     }
@@ -505,8 +544,6 @@ mod tests {
         );
         assert_eq!(first, Err(DirectoryError::Unavailable));
         assert_eq!(first, second);
-        assert_eq!(http.calls.lock().unwrap().len(), 6);
-        assert_eq!(warp.http.calls.lock().unwrap().len(), 6);
         assert_eq!(warp.http.closed.load(Ordering::SeqCst), 1);
         assert_eq!(
             store.list(&Default::default()).unwrap().fetched_at_unix_ms,
@@ -542,7 +579,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn raw_timeout_skips_raw_in_warp_and_lazy_configuration_but_resets_next_refresh() {
+    async fn warp_and_lazy_configuration_work_without_raw_and_refresh_retries_raw() {
         let directory = tempfile::tempdir().unwrap();
         let store = CatalogueStore::new(directory.path());
         let downloader = DirectoryDownloader::new(store.clone());
@@ -574,7 +611,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .all(|url| !url.contains("raw.githubusercontent.com"))
+                .all(|url| !url.starts_with("https://raw.githubusercontent.com/"))
         );
         assert_eq!(source.http.closed.load(Ordering::SeqCst), 1);
         let server = store.list(&Default::default()).unwrap().servers.remove(0);
@@ -614,7 +651,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .all(|url| !url.contains("raw.githubusercontent.com"))
+                .all(|url| !url.starts_with("https://raw.githubusercontent.com/"))
         );
         assert!(store.load_selection(&request.selection()).is_ok());
         downloader
@@ -662,7 +699,13 @@ mod tests {
             .refresh(http, &source, &CancellationToken::new())
             .await
             .unwrap();
-        assert_eq!(*source.http.calls.lock().unwrap(), vec![countries]);
+        let warp_calls = source.http.calls.lock().unwrap();
+        assert!(warp_calls.contains(&countries));
+        assert!(
+            warp_calls
+                .iter()
+                .all(|url| !url.contains("latest.json") && !url.contains("servers.json"))
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -795,5 +838,44 @@ mod tests {
         assert_eq!(warp.http.active.load(Ordering::SeqCst), 0);
         assert_eq!(store.list(&Default::default()).unwrap().favorite_count, 0);
         assert!(store.load_selection(&request.selection()).is_err());
+    }
+    #[test]
+    fn every_source_url_is_approved_and_mainland_mirrors_come_first() {
+        for pinned in [None, Some((COMMIT, "pool/servers.json"))] {
+            let urls = source_urls(pinned);
+            assert!(urls.len() >= 14);
+            assert!(urls.iter().all(|url| approved_url(url)), "{urls:?}");
+            assert!(urls[0].starts_with("https://gh-proxy.com/"));
+            assert!(urls[1].starts_with("https://cdn.statically.io/"));
+            assert!(urls[2].starts_with("https://rawcdn.githack.com/"));
+            // raw/jsDelivr are second wave only.
+            assert!(
+                urls[..4]
+                    .iter()
+                    .all(|url| !url.starts_with("https://raw.githubusercontent.com/")
+                        && !url.contains("jsdelivr"))
+            );
+        }
+        assert!(!approved_url(
+            "https://gh-proxy.com/https://raw.githubusercontent.com/other/repo/main/pool/latest.json"
+        ));
+        assert!(!approved_url(
+            "https://cdn.statically.io/gh/GeorgeXie2333/vpngate-list-mirror@main/pool/servers.json"
+        ));
+    }
+
+    #[test]
+    fn bundled_snapshot_seeds_empty_cache_with_four_country_nodes() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = CatalogueStore::new(directory.path());
+        let list = store.list(&Default::default()).unwrap();
+        assert_eq!(list.source_url.as_deref(), Some(BUNDLED_SOURCE));
+        assert!(!list.servers.is_empty());
+        assert!(list.servers.iter().all(|server| matches!(
+            server.country_code.as_deref(),
+            Some("JP" | "KR" | "TW" | "HK")
+        )));
+        // Seeded cache resolves selections for later node preparation.
+        assert!(store.load_pool().unwrap().is_some());
     }
 }

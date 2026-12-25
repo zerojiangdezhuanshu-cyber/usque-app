@@ -50,7 +50,14 @@ class ExitGeoIpinfo {
         final result = await _request(ip).timeout(
           const Duration(seconds: 5),
         );
-        _cache[key] = result;
+        // Only cache a real result for a known exit IP. Caching null
+        // (non-200 / empty body) would hide the row forever for that IP,
+        // and caching 'self' would keep showing the previous exit's
+        // region after a reconnect through a different exit.
+        if (result != null && key != 'self') {
+          if (_cache.length >= 64) _cache.clear();
+          _cache[key] = result;
+        }
         return result;
       } on Object {
         // Do not cache failures: a later reconnect may succeed.

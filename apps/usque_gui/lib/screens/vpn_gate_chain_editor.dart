@@ -1301,7 +1301,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
                       PageStorage(
                         bucket: _directoryTextStorage,
                         child: SelectableText(
-                          '${strings.get('gate_source')}: ${_directory.sourceUrl ?? '—'}',
+                          '${strings.get('gate_source')}: ${_directory.sourceUrl == 'bundled-snapshot' ? '内置快照（离线兜底）' : _directory.sourceUrl ?? '—'}',
                         ),
                       ),
                       Text(

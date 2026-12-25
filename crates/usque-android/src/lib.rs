@@ -5063,7 +5063,7 @@ mod tests {
             let legacy: AndroidProfile = serde_json::from_value(json.clone()).unwrap();
             assert_eq!(
                 legacy.congestion_control,
-                usque_core::CongestionControlAlgorithm::Cubic
+                usque_core::CongestionControlAlgorithm::Bbr3
             );
             json["congestion_control"] = serde_json::json!("unknown");
             assert!(serde_json::from_value::<AndroidProfile>(json).is_err());

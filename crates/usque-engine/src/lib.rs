@@ -6570,7 +6570,7 @@ mod masque_connections_tests {
     use super::*;
 
     #[test]
-    fn counts_round_trip_and_missing_optional_field_means_one() {
+    fn counts_round_trip_and_missing_optional_field_means_default() {
         for count in 1..=usque_core::MAX_MASQUE_CONNECTIONS {
             let profile = Profile {
                 masque_connections: count,
@@ -10943,7 +10943,7 @@ mod tests {
             profile_from_proto(legacy.clone())
                 .unwrap()
                 .congestion_control,
-            usque_core::CongestionControlAlgorithm::Cubic
+            usque_core::CongestionControlAlgorithm::Bbr3
         );
         legacy.congestion_control = 99;
         assert!(profile_from_proto(legacy).is_err());
@@ -11140,7 +11140,8 @@ mod tests {
             Arc::new(MemoryVault::default()),
         )
         .unwrap();
-        let profile = service.config_snapshot().await.active_profile().unwrap();
+        let mut profile = service.config_snapshot().await.active_profile().unwrap();
+        profile.congestion_control = Algorithm::Cubic;
         service
             .install_test_session(profile.clone(), false, 7)
             .await
@@ -11205,6 +11206,7 @@ mod tests {
         // at credential validation before any socket or platform operation.
         profile.frontends.tunnel = false;
         profile.canonicalize_mode();
+        profile.congestion_control = Algorithm::Cubic;
         service
             .install_test_session(profile.clone(), false, 3)
             .await

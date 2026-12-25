@@ -552,11 +552,17 @@ impl CatalogueStore {
             return Ok(ServerList::default());
         }
         let favorites = self.favorites()?;
-        let pool = self.load_pool();
-        // A broken/absent downloadable cache must not hide durable favorites.
+        // A broken/absent downloadable cache must not hide durable
+        // favorites or blank the list: fall back to the bundled snapshot.
+        // Legacy directory caches still win over the snapshot.
+        let pool = match self.load_pool() {
+            Ok(Some(pool)) => Some(pool),
+            _ if self.load().ok().flatten().is_none() => self.pool_or_bundled(),
+            _ => None,
+        };
         let mut list = if query.favorites_only {
             ServerList::default()
-        } else if let Some((catalogue, time, source, _)) = pool.as_ref().map_err(Clone::clone)? {
+        } else if let Some((catalogue, time, source, _)) = &pool {
             ServerList {
                 servers: catalogue
                     .nodes
@@ -582,8 +588,6 @@ impl CatalogueStore {
         };
         let current: BTreeMap<_, _> = pool
             .as_ref()
-            .ok()
-            .and_then(|p| p.as_ref())
             .map(|(p, ..)| p.nodes.iter().map(|n| (n.wire.id.as_str(), n)).collect())
             .unwrap_or_default();
         if query.favorites_only {
@@ -592,7 +596,7 @@ impl CatalogueStore {
                 .values()
                 .map(|f| f.node.summary())
                 .collect::<Result<_, _>>()?;
-            if let Ok(Some((p, time, source, _))) = &pool {
+            if let Some((p, time, source, _)) = &pool {
                 list.source_server_count = p.nodes.len();
                 list.fetched_at_unix_ms = Some(*time);
                 list.source_url = Some(source.clone());

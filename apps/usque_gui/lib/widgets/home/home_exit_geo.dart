@@ -30,10 +30,10 @@ class _HomeExitGeoCardState extends State<HomeExitGeoCard> {
     final key = connected ? 'on:${exitIp ?? 'self'}' : 'off';
     if (key == _key) return;
     _key = key;
-    if (!connected) {
-      _geo = null;
-      return;
-    }
+    // Exit changed: never keep showing the previous exit's region
+    // while the new lookup is in flight.
+    _geo = null;
+    if (!connected) return;
     ExitGeoIpinfo.fetch(exitIp: exitIp).then((geo) {
       if (mounted && _key == key) setState(() => _geo = geo);
     });
