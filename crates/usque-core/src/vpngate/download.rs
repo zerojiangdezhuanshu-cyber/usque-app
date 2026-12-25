@@ -211,6 +211,27 @@ pub fn approved_url(url: &str) -> bool {
         None => false,
     }
 }
+/// Source URLs recorded in older on-disk caches. Superset of
+/// `approved_url`: also accepts the bundled-snapshot marker and the
+/// pre-pool directory locations (moving `main`/`latest` references to
+/// servers/countries/latest JSON) on the same approved hosts/repo, so an
+/// upgrade never discards a still-valid cached catalogue. Never used to
+/// authorize a network fetch.
+pub fn legacy_cache_url(url: &str) -> bool {
+    if url == BUNDLED_SOURCE || approved_url(url) {
+        return true;
+    }
+    match parse_source_url(url) {
+        Some((reference, path)) => {
+            matches!(reference, "main" | "latest")
+                && matches!(
+                    path,
+                    "pool/latest.json" | "pool/servers.json" | "pool/countries.json"
+                )
+        }
+        None => false,
+    }
+}
 fn allowed_pool_path(path: &str) -> bool {
     matches!(path, "pool/servers.json" | "pool/countries.json")
         || path
@@ -862,6 +883,17 @@ mod tests {
         assert!(!approved_url(
             "https://cdn.statically.io/gh/GeorgeXie2333/vpngate-list-mirror@main/pool/servers.json"
         ));
+        // Legacy caches: bundled marker and pre-pool moving references are
+        // accepted for cache load only, never for fetching.
+        assert!(legacy_cache_url(BUNDLED_SOURCE));
+        assert!(legacy_cache_url(RAW_URL));
+        assert!(legacy_cache_url(
+            "https://cdn.statically.io/gh/GeorgeXie2333/vpngate-list-mirror@main/pool/servers.json"
+        ));
+        assert!(!legacy_cache_url(
+            "https://gh-proxy.com/https://raw.githubusercontent.com/other/repo/main/pool/servers.json"
+        ));
+        assert!(!legacy_cache_url("https://example.com/pool/servers.json"));
     }
 
     #[test]
