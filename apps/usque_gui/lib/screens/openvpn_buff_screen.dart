@@ -44,10 +44,13 @@ const String _kWarpV20 = 'zero_warp_v20_migrated';
 class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   final TextEditingController _ovpn = TextEditingController();
   OvpnBuffSettings _buff = const OvpnBuffSettings();
+  int _tab = 0; // 0=WARP调试 1=Open调试
   bool _loaded = false;
   bool _busy = false;
   bool _probing = false;
-  String? _notice;
+  /// Status line, isolated so timer-driven notices (watchdog, continuous
+  /// hunt) rebuild only the status section, not this whole long page.
+  final ValueNotifier<String?> _notice = ValueNotifier<String?>(null);
   List<RemoteProbe> _probes = const <RemoteProbe>[];
   final TextEditingController _log = TextEditingController();
   OvpnDiagnosis? _diagnosis;
@@ -75,8 +78,18 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   Timer? _huntTimer;
   bool _huntBusy = false;
 
-  OvpnAnalysis? get _analysis =>
-      _ovpn.text.trim().isEmpty ? null : analyzeOvpn(_ovpn.text);
+  // Memoised parse: build and every Buff toggle read [_analysis], and
+  // re-parsing the pasted .ovpn each time is wasted work.
+  String? _analysisText;
+  OvpnAnalysis? _analysisCache;
+  OvpnAnalysis? get _analysis {
+    final text = _ovpn.text;
+    if (_analysisText != text) {
+      _analysisText = text;
+      _analysisCache = text.trim().isEmpty ? null : analyzeOvpn(text);
+    }
+    return _analysisCache;
+  }
 
   @override
   void initState() {
@@ -89,6 +102,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     _warpWatch?.cancel();
     _watchdogTimer?.cancel();
     _huntTimer?.cancel();
+    _notice.dispose();
     _ovpn.dispose();
     _log.dispose();
     super.dispose();
@@ -201,7 +215,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   }
 
   void _setNotice(String msg) {
-    if (mounted) setState(() => _notice = msg);
+    if (mounted) _notice.value = msg;
   }
 
   /// 改 Buff：手动改变自定义；新出现冲突弹提醒（可撤销）。
@@ -1274,6 +1288,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
 
   Widget _group(String title, List<Widget> children) {
     return ExpansionTile(
+      // Sections are lazy slivers now: PageStorage keeps a group's
+      // expansion when it scrolls out of the cache and back.
+      key: PageStorageKey<String>('ovpn-buff-group-$title'),
       tilePadding: EdgeInsets.zero,
       childrenPadding: EdgeInsets.zero,
       title: Text(title),
@@ -1286,923 +1303,974 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     final theme = Theme.of(context);
     final analysis = _analysis;
     final conflicts = ovpnBuffConflicts(_buff, analysis);
-    return SubPage(
-      title: 'OpenVPN 优化 · ゼロ',
-      backLabel: widget.controller.strings.get('back'),
-      subtitle: 'WARP 日韩台港节点：前置链式 / 单独节点直连 · 真优化',
-      child: !_loaded
-          ? const Padding(
-              padding: EdgeInsets.all(32),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          : PanelStack(
-              children: <Widget>[
-                if (_notice != null)
-                  ContentGroup(
-                    title: '状态',
-                    children: <Widget>[
-                      ContentSection(
-                        padding: RowInsets.row,
-                        child: Text(_notice!),
+    // Sections feed a lazy SliverList below: this page is very long, so
+    // off-screen groups must not build/layout/paint on every rebuild
+    // (a shrink-wrapped PanelStack inside the page column built them all).
+    final sections = !_loaded
+        ? const <Widget>[]
+        : <Widget>[
+            ValueListenableBuilder<String?>(
+              valueListenable: _notice,
+              builder: (context, notice, _) => notice == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      // Owns the gap below it; the sliver separator after
+                      // this section is zero-height (see itemBuilder).
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: ContentGroup(
+                        title: '状态',
+                        children: <Widget>[
+                          ContentSection(
+                            padding: RowInsets.row,
+                            child: Text(notice),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ContentGroup(
-                  title: '走法',
-                  hint: '机场前置已删。TCP 配置 WARP 模式写 socks-proxy 1080；'
-                      'UDP 靠链式出口引擎承载。',
+                    ),
+            ),
+            ContentGroup(
+              title: '调试分类',
+              children: <Widget>[
+                ContentSection(
+                  padding: RowInsets.row,
                   children: <Widget>[
-                    ContentSection(
-                      padding: RowInsets.row,
-                      children: <Widget>[
-                        _chips<String>(
-                          '模式',
-                          'WARP→OpenVPN：先 WARP 再 OpenVPN 出口；直连：直接拨 OpenVPN。',
-                          const <(String, String)>[
-                            ('warp', 'WARP→OpenVPN'),
-                            ('direct', '直连 OpenVPN'),
-                          ],
-                          _buff.mode,
-                          (v) => _apply(_buff.copyWith(mode: v)),
-                        ),
+                    SegmentedButton<int>(
+                      segments: const <ButtonSegment<int>>[
+                        ButtonSegment<int>(value: 0, label: Text('WARP调试')),
+                        ButtonSegment<int>(value: 1, label: Text('Open调试')),
                       ],
+                      selected: <int>{_tab},
+                      onSelectionChanged: (v) =>
+                          setState(() => _tab = v.first),
                     ),
                   ],
                 ),
+              ],
+            ),
+            if (_tab == 1)
+            ContentGroup(
+              title: '走法',
+              hint: '机场前置已删。TCP 配置 WARP 模式写 socks-proxy 1080；'
+                  'UDP 靠链式出口引擎承载。',
+              children: <Widget>[
+                ContentSection(
+                  padding: RowInsets.row,
+                  children: <Widget>[
+                    _chips<String>(
+                      '模式',
+                      'WARP→OpenVPN：先 WARP 再 OpenVPN 出口；直连：直接拨 OpenVPN。',
+                      const <(String, String)>[
+                        ('warp', 'WARP→OpenVPN'),
+                        ('direct', '直连 OpenVPN'),
+                      ],
+                      _buff.mode,
+                      (v) => _apply(_buff.copyWith(mode: v)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
 
-                ContentGroup(
-                  title: 'WARP 端点专项（链式 OpenVPN 命脉）',
-                  hint: '硬条件：日韩台港节点+≤50ms+高吞吐+高稳定。真穷举 4600+ 组合低并发快筛（旧版 96 并发自造排队延迟），trace 验四国机房，国家分组延迟排行，手动选择；持续猎取猎到 ≤50ms 自动切换。anycast 落点由线路路由决定，猎不到如实显示最优，不假标。'
-                      '延迟/p95/抖动/丢包+QUIC 可达+IPv6，大陆加权评分（速度/稳定/抗封锁）。'
-                      '粘性防抖：挑战者须连续 2 次大胜才换，避免反复重连；当前死了立即故障转移。'
-                      '按 OpenVPN 服务器记忆最优端点。Plus 池仅 199 段，198 段 Plus 会被引擎拒绝。'
-                      '与引擎自动竞速互斥；WARP 已连接时探测走隧道视角，断开测更准。',
+            if (_tab == 0)
+            ContentGroup(
+              title: 'WARP 端点专项（链式 OpenVPN 命脉）',
+              hint: '硬条件：日韩台港节点+≤50ms+高吞吐+高稳定。真穷举 4600+ 组合低并发快筛（旧版 96 并发自造排队延迟），trace 验四国机房，国家分组延迟排行，手动选择；持续猎取猎到 ≤50ms 自动切换。anycast 落点由线路路由决定，猎不到如实显示最优，不假标。'
+                  '延迟/p95/抖动/丢包+QUIC 可达+IPv6，大陆加权评分（速度/稳定/抗封锁）。'
+                  '粘性防抖：挑战者须连续 2 次大胜才换，避免反复重连；当前死了立即故障转移。'
+                  '按 OpenVPN 服务器记忆最优端点。Plus 池仅 199 段，198 段 Plus 会被引擎拒绝。'
+                  '与引擎自动竞速互斥；WARP 已连接时探测走隧道视角，断开测更准。',
+              children: <Widget>[
+                ContentSection(
+                  padding: RowInsets.row,
                   children: <Widget>[
-                    ContentSection(
-                      padding: RowInsets.row,
-                      children: <Widget>[
-                        Text(
-                          '当前端点：${widget.controller.activeProfile.endpointSelection == EndpointSelection.automatic ? '引擎自动竞速' : '${widget.controller.activeProfile.endpointIpv4}:${widget.controller.activeProfile.endpointPort}（自定义）'}'
-                          '${widget.controller.snapshot.endpointSource != null ? ' · 来源 ${widget.controller.snapshot.endpointSource}' : ''}',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                        _chips<String>(
-                          '使用模式',
-                          '前置：WARP→OpenVPN 链式；单独节点：WARP 四国节点本身就是出口，不用链式也能连。',
-                          const <(String, String)>[
-                            ('front', '前置模式（链式）'),
-                            ('standalone', '单独节点模式'),
-                          ],
-                          _warpBuff.useMode,
-                          (v) => _applyWarpBuff(_warpBuff.copyWith(useMode: v)),
-                        ),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: <Widget>[
-                            FilledButton.icon(
-                              onPressed: (_standaloneBusy || _warpProbing)
-                                  ? null
-                                  : _connectStandalone,
-                              icon: const Icon(LucideIcons.zap, size: 16),
-                              label: Text(_standaloneBusy
-                                  ? '连接中…'
-                                  : '⚡ 一键四国节点直连（≤50ms优先）'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: _speedTesting ? null : _speedTest,
-                              icon: const Icon(LucideIcons.gauge, size: 16),
-                              label: Text(_speedTesting
-                                  ? (_speedLive ?? '测速中…')
-                                  : '测速上下行（隧道内实测）'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: () async {
-                                final ok = await _applyThroughputBuff();
-                                _setNotice(ok
-                                    ? '吞吐 Buff 已写入引擎：MASQUE ${_warpBuff.masqueConnections} 并行 · '
-                                        'MTU $_effectiveMtu · ${_congestionAlgo.label}'
-                                        '${widget.controller.snapshot.isConnected ? '，重连后生效' : '，连接即生效'}'
-                                    : '保存失败：${widget.controller.lastError ?? ''}');
-                              },
-                              icon: const Icon(LucideIcons.gauge, size: 16),
-                              label: const Text('应用吞吐 Buff'),
-                            ),
-                          ],
-                        ),
-                        _switch('自动分配+劣化切换',
-                            '开：立即选最优，每 5 分钟复测，粘性防抖（连续 2 次大胜才换），当前不可达立即转移；连接中切换需重连。',
-                            _warpAuto, _setWarpAuto),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: <Widget>[
-                            OutlinedButton.icon(
-                              onPressed: _warpProbing ? null : _probeWarp,
-                              icon: const Icon(LucideIcons.radar, size: 16),
-                              label: Text(_warpProbing ? '探测中…' : '探测 WARP 节点'),
-                            ),
-                            FilledButton.icon(
-                              onPressed: _warpProbing ? null : () => _applyWarpBest(),
-                              icon: const Icon(LucideIcons.zap, size: 16),
-                              label: const Text('分配最优'),
-                            ),
-                            OutlinedButton(
-                              onPressed: _warpBackToAuto,
-                              child: const Text('恢复引擎自动'),
-                            ),
-                          ],
-                        ),
-                        if (_warpProbes.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 8),
-                          Text(
-                            '故障转移名单（按序顶上）：'
-                            '${warpFailoverList(_warpProbes).map((p) => p.candidate.key).join(' → ')}',
-                            style: theme.textTheme.bodySmall,
-                          ),
-                          Text(
-                            '点节点手动选择。只认日韩台港机房（trace 实测 colo），按国家分组、延迟升序；'
-                            '达标 ≤50ms 置顶，未达标如实分开，其他机房折叠。',
-                            style: theme.textTheme.bodySmall,
-                          ),
-                          // 国家分组（日韩台港）+ 延迟升序，达标 ≤50ms 单独置顶区
-                          for (final (title, group) in <(String, List<WarpEndpointProbe>)>[
-                            ('⚡ 达标 ≤${_warpBuff.targetMs}ms（日韩台港）',
-                                warpQualified(_warpProbes, _warpCountry, targetMs: _warpBuff.targetMs)),
-                            for (final e in warpTargetCountryGroups(_warpProbes, _warpCountry).entries)
-                              if (_warpBuff.sameCountry.isEmpty || _warpBuff.sameCountry == e.key)
-                                ('${warpCountryFlag[e.key]} ${e.key}机房 · 延迟排行（未达标在下）',
-                                    e.value.where((p) => (p.minMs ?? 9999) > _warpBuff.targetMs).toList()),
-                            if (_warpShowOthers)
-                              ('其他机房/未确认（诚实折叠）',
-                                  _warpProbes.where((p) => !warpIsTargetColo(_warpCountry[p.candidate.key])).toList()),
-                          ]) ...<Widget>[
-                            if (group.isNotEmpty) ...<Widget>[
-                              Padding(
-                                padding: const EdgeInsets.only(top: 10, bottom: 4),
-                                child: Text('$title · ${group.length} 个',
-                                    style: theme.textTheme.titleSmall),
-                              ),
-                              for (final probe in (_warpShowAll ? group : group.take(12).toList()))
-                                ListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  leading: Icon(
-                                    (probe.minMs ?? 9999) <= _warpBuff.targetMs
-                                        ? LucideIcons.zap
-                                        : LucideIcons.circle,
-                                    size: 16,
-                                  ),
-                                  title: Text(
-                                    '${probe.candidate.h3 ? 'H3' : 'H2'} · ${warpColoLabel(_warpCountry[probe.candidate.key])} · ${probe.label}'
-                                    '${probe.candidate.ipv4 == widget.controller.activeProfile.endpointIpv4 && probe.candidate.port == widget.controller.activeProfile.endpointPort ? ' ●当前' : ''}'
-                                    '${(probe.minMs ?? 9999) <= _warpBuff.targetMs ? ' ⚡达标' : ''}',
-                                  ),
-                                  subtitle: Text(
-                                      '延迟 最低 ${probe.minMs ?? '-'}ms · 平均 ${probe.avgMs ?? '-'}ms · '
-                                      '抖动 ${probe.jitterMs}ms · 丢包 ${probe.lossPercent}%'
-                                      '${_warpSpeed[probe.candidate.key] != null ? ' · 实测 ${_warpSpeed[probe.candidate.key]!.label}' : ''}'),
-                                  trailing: const Icon(LucideIcons.chevronRight, size: 16),
-                                  onTap: () => _applyWarpCandidate(probe),
-                                ),
-                            ],
-                          ],
-                          if (_warpProbes.length > 24)
-                            TextButton(
-                              onPressed: () =>
-                                  setState(() => _warpShowAll = !_warpShowAll),
-                              child: Text(_warpShowAll
-                                  ? '收起'
-                                  : '显示全部 ${_warpProbes.length} 个节点'),
-                            ),
-                        ],
-                        TextButton(
-                          onPressed: () => setState(
-                              () => _warpShowOthers = !_warpShowOthers),
-                          child: Text(_warpShowOthers
-                              ? '隐藏其他机房/未确认节点'
-                              : '显示其他机房/未确认节点（${_warpProbes.where((p) => !warpIsTargetColo(_warpCountry[p.candidate.key])).length} 个）'),
-                        ),
-                        if (_warpMemory.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 8),
-                          Text(
-                            '按服务器记忆：${_warpMemory.entries.map((e) => '${e.key}→${e.value}').join('；')}',
-                            style: theme.textTheme.bodySmall,
-                          ),
-                        ],
-                        if (_warpHistory.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 4),
-                          Text(
-                            '切换历史：${_warpHistory.take(5).map((e) => '${e.endpointKey}(${e.reason})').join(' · ')}',
-                            style: theme.textTheme.bodySmall,
-                          ),
-                        ],
-                      ],
+                    Text(
+                      '当前端点：${widget.controller.activeProfile.endpointSelection == EndpointSelection.automatic ? '引擎自动竞速' : '${widget.controller.activeProfile.endpointIpv4}:${widget.controller.activeProfile.endpointPort}（自定义）'}'
+                      '${widget.controller.snapshot.endpointSource != null ? ' · 来源 ${widget.controller.snapshot.endpointSource}' : ''}',
+                      style: theme.textTheme.bodySmall,
                     ),
-                  ],
-                ),
-                ContentGroup(
-                  title: 'WARP 真优化（与 TCP/UDP 同时生效）',
-                  hint: 'WARP Buff 管端点筛选/偏好，TCP/UDP Buff 管 OpenVPN 参数，'
-                      '两套独立同时生效，互不覆盖。',
-                  children: <Widget>[
-                    ContentSection(
-                      padding: RowInsets.row,
-                      children: <Widget>[
-                        Wrap(
-                          spacing: 6, runSpacing: 6,
-                          children: <Widget>[
-                            for (final preset in warpBuffPresets)
-                              ChoiceChip(
-                                visualDensity: VisualDensity.compact,
-                                label: Text(preset.$2),
-                                selected: _warpBuff.preset == preset.$1,
-                                onSelected: (_) => _applyWarpBuff(
-                                    warpBuffPreset(preset.$1, _warpBuff),
-                                    preset: true),
-                              ),
-                          ],
-                        ),
-                        _switch('50ms 狩猎（穷举扩候选）',
-                            '真穷举：全段×7端口+IPv6 共 4600+ 组合，低并发快筛+trace 验四国机房+精测；达不到如实显示最优。',
-                            _warpBuff.lowLatencyHunt,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(lowLatencyHunt: v))),
-                        _chips<int>('目标延迟', '达标节点 ⚡ 高亮并大加分。',
-                            const <(int, String)>[(30, '30ms'), (50, '50ms'), (80, '80ms'), (120, '120ms')],
-                            _warpBuff.targetMs,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(targetMs: v))),
-                        _switch('偏好 H3/QUIC', 'QUIC 通的 H3 节点加分；与偏好 H2 互斥。',
-                            _warpBuff.preferH3,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(preferH3: v, preferH2: v ? false : _warpBuff.preferH2))),
-                        _switch('偏好 H2/TCP', '大陆抗封锁：H2 节点优先；与偏好 H3 互斥。',
-                            _warpBuff.preferH2,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(preferH2: v, preferH3: v ? false : _warpBuff.preferH3))),
-                        _switch('443 端口优先', '备用端口只作保命，443 优先。',
-                            _warpBuff.prefer443,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(prefer443: v))),
-                        _switch('IPv6 优先', 'IPv6 可达节点额外加分。',
-                            _warpBuff.ipv6Prefer,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(ipv6Prefer: v))),
-                        _chips<String>('机房筛选（trace 实测）',
-                            '只认日韩台港；选单国只看该国。',
-                            const <(String, String)>[('', '四国'), ('日本', '日本'), ('韩国', '韩国'), ('台湾', '台湾'), ('香港', '香港')],
-                            _warpBuff.sameCountry,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(sameCountry: v))),
-                        _switch('抖动守护', '抖动大的节点重罚，稳优先。',
-                            _warpBuff.jitterGuard,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(jitterGuard: v))),
-                        _switch('丢包守护', '丢包节点重罚。',
-                            _warpBuff.lossGuard,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(lossGuard: v))),
-                        _switch('粘性防抖', '不轻易换端点，避免链式反复重连。',
-                            _warpBuff.sticky,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(sticky: v))),
-                        _switch('故障转移', '当前端点死了按名单自动顶上。',
-                            _warpBuff.failover,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(failover: v))),
-                        _switch('缓存探测结果', '打开页面秒显上次结果，不用等探测。',
-                            _warpBuff.cacheResults,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(cacheResults: v))),
-                        _chips<int>('并行探测', '并发过高自造排队延迟虚高（旧版 96 并发测出 200+）；24 为实测平衡。',
-                            const <(int, String)>[(8, '8'), (16, '16'), (24, '24'), (32, '32')],
-                            _warpBuff.parallel,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(parallel: v))),
-                        _chips<int>('MASQUE 并行连接',
-                            '引擎真参数：并行连接越多吞吐越高（上限 8），也更耗电；日常 4，极速 6-8。点「应用吞吐 Buff」或一键连接生效。',
-                            const <(int, String)>[(1, '1'), (2, '2'), (4, '4'), (6, '6'), (8, '8')],
-                            _warpBuff.masqueConnections,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(masqueConnections: v))),
-                        _chips<int>('隧道 MTU',
-                            '越大协议开销越小；过大线路分片/黑洞。1400 吞吐档，1360 稳定档，1280 保命档。',
-                            const <(int, String)>[(1280, '1280'), (1360, '1360'), (1400, '1400'), (1420, '1420')],
-                            _warpBuff.mtu,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(mtu: v))),
-                        _chips<String>('拥塞控制',
-                            'QUIC/H3 拥塞算法：BBRv3 抢带宽强、丢包网吞吐高；Cubic 稳。H2 走 TCP 自身算法。',
-                            const <(String, String)>[('bbr3', 'BBRv3'), ('bbr', 'BBRv2'), ('cubic', 'Cubic'), ('reno', 'Reno')],
-                            _warpBuff.congestion,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(congestion: v))),
-                        _chips<int>('测速并行流',
-                            '测速时并行流数，越多越能跑满上下行（实测不估算）。',
-                            const <(int, String)>[(1, '1'), (2, '2'), (4, '4'), (8, '8')],
-                            _warpBuff.speedStreams,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(speedStreams: v))),
-                        _switch('看门狗（高稳定）',
-                            '15 秒健康检查：意外断开自动重连，当前节点连续劣化自动切下一个四国节点。本页开启期间工作。',
-                            _warpBuff.watchdog,
-                            (v) {
-                              _applyWarpBuff(_warpBuff.copyWith(watchdog: v));
-                              if (v) {
-                                _expectConnected =
-                                    widget.controller.snapshot.isConnected;
-                                _startWatchdog();
-                              } else {
-                                _watchdogTimer?.cancel();
-                              }
-                            }),
-                        _switch('自动故障转移（四国备用）',
-                            '当前节点不可达/丢包/抖动爆表时切排名下一个四国节点，不切其他机房。',
-                            _warpBuff.autoFailover,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(autoFailover: v))),
-                        _switch('自动重连',
-                            '连接意外中断/报错时看门狗自动重连。',
-                            _warpBuff.autoReconnect,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(autoReconnect: v))),
-                        _switch('后台持续猎四国 ≤50ms',
-                            '本页开启期间每 2 分钟后台穷举复扫，不打扰当前连接；猎到更优才动。',
-                            _warpBuff.continuousHunt,
-                            (v) {
-                              _applyWarpBuff(_warpBuff.copyWith(continuousHunt: v));
-                              _startContinuousHunt();
-                            }),
-                        _switch('猎到 ≤50ms 自动切换',
-                            '四国节点达标且优于当前时自动切换（连接中重连），不切其他机房。',
-                            _warpBuff.autoSwitchTarget,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(autoSwitchTarget: v))),
-                        _switch('MTU 自动选',
-                            '按实测丢包/抖动选 1420/1400/1360/1280（Dart 层测不了 PMTU，不假装实测）。',
-                            _warpBuff.mtuAuto,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(mtuAuto: v))),
-                        _switch('吞吐自动调',
-                            '测速 8 流跑满；总吞吐低自动升 MASQUE 并行至 8。',
-                            _warpBuff.throughputAutoTune,
-                            (v) => _applyWarpBuff(_warpBuff.copyWith(throughputAutoTune: v))),
-                        for (final c in warpBuffConflicts(_warpBuff))
-                          Text('⚠ $c', style: theme.textTheme.bodySmall),
+                    _chips<String>(
+                      '使用模式',
+                      '前置：WARP→OpenVPN 链式；单独节点：WARP 四国节点本身就是出口，不用链式也能连。',
+                      const <(String, String)>[
+                        ('front', '前置模式（链式）'),
+                        ('standalone', '单独节点模式'),
                       ],
+                      _warpBuff.useMode,
+                      (v) => _applyWarpBuff(_warpBuff.copyWith(useMode: v)),
                     ),
-                  ],
-                ),
-                ContentGroup(
-                  title: 'OpenVPN 配置',
-                  hint: '粘贴或导入 .ovpn；只用配置已公开的 remote/端口/协议，没公开的不猜。',
-                  children: <Widget>[
-                    ContentSection(
-                      padding: RowInsets.row,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: <Widget>[
-                        TextField(
-                          controller: _ovpn,
-                          maxLines: 6,
-                          minLines: 3,
-                          decoration: const InputDecoration(
-                            hintText: '粘贴 .ovpn 内容…',
-                            border: OutlineInputBorder(),
-                          ),
-                          onChanged: (_) {
-                            setState(() {});
-                            unawaited(_save());
+                        FilledButton.icon(
+                          onPressed: (_standaloneBusy || _warpProbing)
+                              ? null
+                              : _connectStandalone,
+                          icon: const Icon(LucideIcons.zap, size: 16),
+                          label: Text(_standaloneBusy
+                              ? '连接中…'
+                              : '⚡ 一键四国节点直连（≤50ms优先）'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: _speedTesting ? null : _speedTest,
+                          icon: const Icon(LucideIcons.gauge, size: 16),
+                          label: Text(_speedTesting
+                              ? (_speedLive ?? '测速中…')
+                              : '测速上下行（隧道内实测）'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final ok = await _applyThroughputBuff();
+                            _setNotice(ok
+                                ? '吞吐 Buff 已写入引擎：MASQUE ${_warpBuff.masqueConnections} 并行 · '
+                                    'MTU $_effectiveMtu · ${_congestionAlgo.label}'
+                                    '${widget.controller.snapshot.isConnected ? '，重连后生效' : '，连接即生效'}'
+                                : '保存失败：${widget.controller.lastError ?? ''}');
                           },
-                        ),
-                        const SizedBox(height: 8),
-                        if (analysis != null)
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: <Widget>[
-                              for (final r in analysis.remotes)
-                                Chip(
-                                  visualDensity: VisualDensity.compact,
-                                  label: Text(r.label),
-                                ),
-                              if (analysis.hasTlsCrypt)
-                                const Chip(
-                                  visualDensity: VisualDensity.compact,
-                                  label: Text('tls-crypt 保留'),
-                                ),
-                              if (analysis.hasTlsAuth)
-                                const Chip(
-                                  visualDensity: VisualDensity.compact,
-                                  label: Text('tls-auth 保留'),
-                                ),
-                              if (analysis.needsAuth)
-                                const Chip(
-                                  visualDensity: VisualDensity.compact,
-                                  label: Text('需账号密码'),
-                                ),
-                            ],
-                          ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: <Widget>[
-                            OutlinedButton.icon(
-                              onPressed: _busy ? null : _importFile,
-                              icon: const Icon(LucideIcons.fileUp, size: 16),
-                              label: const Text('导入 .ovpn 文件'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: _busy ? null : _copyGenerated,
-                              icon: const Icon(LucideIcons.copy, size: 16),
-                              label: const Text('复制优化配置'),
-                            ),
-                            FilledButton.icon(
-                              onPressed: _busy ? null : _dial,
-                              icon: const Icon(LucideIcons.play, size: 16),
-                              label: Text(_busy ? '拨号中…' : '一键拨号'),
-                            ),
-                          ],
+                          icon: const Icon(LucideIcons.gauge, size: 16),
+                          label: const Text('应用吞吐 Buff'),
                         ),
                       ],
                     ),
-                  ],
-                ),
-                ContentGroup(
-                  title: '连接前探测（治连接率低）',
-                  hint: 'TCP 连接计时 / UDP hard-reset 探测每个已公开 remote，'
-                      '按可达+延迟排序，拨号按名次快切。tls-crypt 无响应=不确定不误判。',
-                  children: <Widget>[
-                    ContentSection(
-                      padding: RowInsets.row,
+                    _switch('自动分配+劣化切换',
+                        '开：立即选最优，每 5 分钟复测，粘性防抖（连续 2 次大胜才换），当前不可达立即转移；连接中切换需重连。',
+                        _warpAuto, _setWarpAuto),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: <Widget>[
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: <Widget>[
-                            OutlinedButton.icon(
-                              onPressed: _probing ? null : _probe,
-                              icon: const Icon(LucideIcons.radar, size: 16),
-                              label: Text(_probing ? '探测中…' : '探测全部 remote'),
-                            ),
-                            if (_probes.isNotEmpty && analysis != null)
-                              OutlinedButton.icon(
-                                onPressed: () {
-                                  final (mtu, _) = suggestMtu(_probes, analysis);
-                                  _apply(_buff.copyWith(mtu: mtu, mssfix: true));
-                                  _setNotice('已按探测建议 tun-mtu=$mtu');
-                                },
-                                icon: const Icon(LucideIcons.gauge, size: 16),
-                                label: const Text('套用 MTU 建议'),
-                              ),
-                          ],
+                        OutlinedButton.icon(
+                          onPressed: _warpProbing ? null : _probeWarp,
+                          icon: const Icon(LucideIcons.radar, size: 16),
+                          label: Text(_warpProbing ? '探测中…' : '探测 WARP 节点'),
                         ),
-                        if (_probes.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 8),
-                          for (var i = 0; i < _probes.length; i++)
-                            Text(
-                              '${i + 1}. ${_probes[i].label} · '
-                              '${_probes[i].reachable == true ? '${_probes[i].latencyMs}ms' : _probes[i].reachable == null ? '不确定' : '不可达'}'
-                              '${_probes[i].dnsMs != null ? ' · DNS ${_probes[i].dnsMs}ms' : ''}'
-                              ' · ${_probes[i].detail}',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          if (analysis != null) ...<Widget>[
-                            const SizedBox(height: 6),
-                            Text(
-                              '建议：${probeRecommendation(_probes, analysis)}\n'
-                              'MTU：${suggestMtu(_probes, analysis).$2}',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.primary,
-                              ),
-                            ),
-                          ],
-                        ],
+                        FilledButton.icon(
+                          onPressed: _warpProbing ? null : () => _applyWarpBest(),
+                          icon: const Icon(LucideIcons.zap, size: 16),
+                          label: const Text('分配最优'),
+                        ),
+                        OutlinedButton(
+                          onPressed: _warpBackToAuto,
+                          child: const Text('恢复引擎自动'),
+                        ),
                       ],
                     ),
-                  ],
-                ),
-                ContentGroup(
-                  title: '失败诊断',
-                  hint: '粘贴 OpenVPN 日志最后 30 行，分类失败阶段并一键套修复。',
-                  children: <Widget>[
-                    ContentSection(
-                      padding: RowInsets.row,
-                      children: <Widget>[
-                        TextField(
-                          controller: _log,
-                          maxLines: 4,
-                          minLines: 2,
-                          decoration: const InputDecoration(
-                            hintText: '粘贴日志…',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          children: <Widget>[
-                            OutlinedButton.icon(
-                              onPressed: _diagnose,
-                              icon: const Icon(LucideIcons.stethoscope, size: 16),
-                              label: const Text('诊断'),
-                            ),
-                            if (_diagnosis != null)
-                              FilledButton.icon(
-                                onPressed: _applyDiagnosisFix,
-                                icon: const Icon(LucideIcons.wrench, size: 16),
-                                label: const Text('一键修复'),
-                              ),
-                          ],
-                        ),
-                        if (_diagnosis != null)
+                    if (_warpProbes.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Text(
+                        '故障转移名单（按序顶上）：'
+                        '${warpFailoverList(_warpProbes).map((p) => p.candidate.key).join(' → ')}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      Text(
+                        '点节点手动选择。只认日韩台港机房（trace 实测 colo），按国家分组、延迟升序；'
+                        '达标 ≤50ms 置顶，未达标如实分开，其他机房折叠。',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      // 国家分组（日韩台港）+ 延迟升序，达标 ≤50ms 单独置顶区
+                      for (final (title, group) in <(String, List<WarpEndpointProbe>)>[
+                        ('⚡ 达标 ≤${_warpBuff.targetMs}ms（日韩台港）',
+                            warpQualified(_warpProbes, _warpCountry, targetMs: _warpBuff.targetMs)),
+                        for (final e in warpTargetCountryGroups(_warpProbes, _warpCountry).entries)
+                          if (_warpBuff.sameCountry.isEmpty || _warpBuff.sameCountry == e.key)
+                            ('${warpCountryFlag[e.key]} ${e.key}机房 · 延迟排行（未达标在下）',
+                                e.value.where((p) => (p.minMs ?? 9999) > _warpBuff.targetMs).toList()),
+                        if (_warpShowOthers)
+                          ('其他机房/未确认（诚实折叠）',
+                              _warpProbes.where((p) => !warpIsTargetColo(_warpCountry[p.candidate.key])).toList()),
+                      ]) ...<Widget>[
+                        if (group.isNotEmpty) ...<Widget>[
                           Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: Text(
-                              '阶段：${_diagnosis!.stage}\n原因：${_diagnosis!.cause}\n处理：${_diagnosis!.advice}',
-                              style: theme.textTheme.bodySmall,
-                            ),
+                            padding: const EdgeInsets.only(top: 10, bottom: 4),
+                            child: Text('$title · ${group.length} 个',
+                                style: theme.textTheme.titleSmall),
                           ),
-                      ],
-                    ),
-                  ],
-                ),
-                ContentGroup(
-                  title: 'OpenVPN 真优化（TCP/UDP）',
-                  hint: '不是模式：优化默认全开并真写进生成配置；开关可关，冲突自动跳过。',
-                  children: <Widget>[
-                    ContentSection(
-                      padding: RowInsets.row,
-                      children: <Widget>[
-                          Wrap(
-                            spacing: 6, runSpacing: 6,
-                            children: <Widget>[
-                              for (final preset in ovpnBuffPresets)
-                                ChoiceChip(
-                                  visualDensity: VisualDensity.compact,
-                                  label: Text(preset.$2),
-                                  selected: _buff.preset == preset.$1,
-                                  onSelected: (_) => _apply(
-                                      ovpnBuffPreset(preset.$1, _buff),
-                                      preset: true),
-                                ),
-                            ],
-                          ),
-                          _chips<String>(
-                            '协议偏好',
-                            '仅配置同时公开 TCP+UDP 时重排 remote；没公开的不猜。',
-                            const <(String, String)>[
-                              ('auto', '自动'),
-                              ('tcp', '优先 TCP'),
-                              ('udp', '优先 UDP'),
-                            ],
-                            _buff.preferProto,
-                            (v) => _apply(_buff.copyWith(preferProto: v)),
-                          ),
-                          _switch('拨号前探测排序',
-                              '先探测 remote 可达/延迟，拨号按名次试；与 remote-random 冲突（排序优先）。',
-                              _buff.probeFirst,
-                              (v) => _apply(_buff.copyWith(probeFirst: v))),
-                          _chips<String>(
-                            '拨号策略',
-                            '探测排序=短超时快切下一个；顺序=按配置顺序；随机=remote-random。',
-                            const <(String, String)>[
-                              ('ranked', '探测排序'),
-                              ('sequential', '顺序'),
-                              ('random', '随机'),
-                            ],
-                            _buff.dialStrategy,
-                            (v) => _apply(_buff.copyWith(dialStrategy: v)),
-                          ),
-                          _chips<int>(
-                            '缓冲',
-                            'sndbuf/rcvbuf：大缓冲抗高带宽时延积丢包，过大占内存。',
-                            const <(int, String)>[
-                              (256, '256K'),
-                              (512, '512K'),
-                              (1024, '1M'),
-                              (2048, '2M'),
-                              (4096, '4M极限'),
-                            ],
-                            _buff.bufKb,
-                            (v) => _apply(_buff.copyWith(bufKb: v)),
-                          ),
-                          _chips<int>(
-                            'tun-mtu',
-                            '小 MTU+mssfix 防外层分片（UDP 被墙/丢包重灾区）；不写 fragment（与 DCO 冲突）。',
-                            const <(int, String)>[
-                              (0, '不写'),
-                              (1400, '1400'),
-                              (1360, '1360'),
-                              (1280, '1280'),
-                              (1200, '1200'),
-                            ],
-                            _buff.mtu,
-                            (v) => _apply(_buff.copyWith(mtu: v)),
-                          ),
-                          _switch('mssfix', '钳制 TCP MSS 避免分片黑洞。', _buff.mssfix,
-                              (v) => _apply(_buff.copyWith(mssfix: v))),
-                          _switch('tcp-nodelay', 'TCP 关 Nagle 降延迟；UDP 配置自动跳过。',
-                              _buff.tcpNoDelay,
-                              (v) => _apply(_buff.copyWith(tcpNoDelay: v))),
-                          _switch('fast-io 注释', '减少系统调用；Windows 不支持，只写注释。',
-                              _buff.fastIo,
-                              (v) => _apply(_buff.copyWith(fastIo: v))),
-                          _chips<String>(
-                            'DCO',
-                            '内核数据通道加速；关掉兼容旧配置但吞吐降。与 fragment/comp 冲突。',
-                            const <(String, String)>[
-                              ('auto', '自动开'),
-                              ('off', '关闭'),
-                            ],
-                            _buff.dco,
-                            (v) => _apply(_buff.copyWith(dco: v)),
-                          ),
-                        ]),
-                        _group('保活与重连', <Widget>[
-                          _chips<String>(
-                            '保活',
-                            'keepalive=ping+ping-restart：激进早发现断线，费电费流量。',
-                            const <(String, String)>[
-                              ('off', '省电'),
-                              ('normal', '正常'),
-                              ('aggressive', '激进'),
-                            ],
-                            _buff.keepalive,
-                            (v) => _apply(_buff.copyWith(keepalive: v)),
-                          ),
-                          _chips<String>(
-                            '重连',
-                            'connect-retry/resolv-retry 节奏与次数。',
-                            const <(String, String)>[
-                              ('off', '不重试'),
-                              ('normal', '正常'),
-                              ('aggressive', '激进'),
-                            ],
-                            _buff.reconnect,
-                            (v) => _apply(_buff.copyWith(reconnect: v)),
-                          ),
-                          _switch('remote 随机', '多 remote 随机顺序分散负载；单 remote 不生效。',
-                              _buff.remoteRandom,
-                              (v) => _apply(_buff.copyWith(remoteRandom: v))),
-                          _switch('看门狗 ping',
-                              'ping/ping-restart 早发现死隧道触发重连；覆盖省电保活。',
-                              _buff.watchdog,
-                              (v) => _apply(_buff.copyWith(watchdog: v))),
-                          _switch('explicit-exit-notify', 'UDP 断开时通知服务器即时释放；TCP 跳过。',
-                              _buff.explicitExit,
-                              (v) => _apply(_buff.copyWith(explicitExit: v))),
-                          _switch('replay-window', '抗重放窗口 256/60，UDP 防重放攻击。',
-                              _buff.replay,
-                              (v) => _apply(_buff.copyWith(replay: v))),
-                          _switch('persist', '重连保留 TUN 与密钥，少掉线少重协商。',
-                              _buff.persist,
-                              (v) => _apply(_buff.copyWith(persist: v))),
-                          _switch('auth-retry', '认证失败自动重试不弹窗卡死。',
-                              _buff.authRetry,
-                              (v) => _apply(_buff.copyWith(authRetry: v))),
-                          _chips<int>(
-                            'server-poll',
-                            '服务器无响应多久判死切换 remote；0 不写。',
-                            const <(int, String)>[
-                              (0, '不写'),
-                              (5, '5s'),
-                              (10, '10s'),
-                              (20, '20s'),
-                            ],
-                            _buff.serverPoll,
-                            (v) => _apply(_buff.copyWith(serverPoll: v)),
-                          ),
-                          _chips<int>(
-                            'connect-timeout',
-                            '单次连接超时。',
-                            const <(int, String)>[
-                              (5, '5s极限'),
-                              (10, '10s'),
-                              (30, '30s'),
-                              (60, '60s'),
-                            ],
-                            _buff.connectTimeout,
-                            (v) => _apply(_buff.copyWith(connectTimeout: v)),
-                          ),
-                          _chips<int>(
-                            'hand-window',
-                            '握手窗口；小于 connect-timeout 会提醒冲突。',
-                            const <(int, String)>[
-                              (30, '30s'),
-                              (60, '60s'),
-                              (120, '120s'),
-                            ],
-                            _buff.handWindow,
-                            (v) => _apply(_buff.copyWith(handWindow: v)),
-                          ),
-                          _chips<int>(
-                            'inactive',
-                            '空闲多久自动断开；与关保活同开易误断。0 不写。',
-                            const <(int, String)>[
-                              (0, '不写'),
-                              (300, '5分'),
-                              (600, '10分'),
-                            ],
-                            _buff.inactiveSec,
-                            (v) => _apply(_buff.copyWith(inactiveSec: v)),
-                          ),
-                        ]),
-                        _group('加密与兼容', <Widget>[
-                          _chips<int>(
-                            'reneg-sec',
-                            '密钥重协商间隔；0 不断更稳，3600 更安全。',
-                            const <(int, String)>[
-                              (-1, '默认'),
-                              (0, '不断'),
-                              (3600, '1小时'),
-                            ],
-                            _buff.reneg,
-                            (v) => _apply(_buff.copyWith(reneg: v)),
-                          ),
-                          _chips<int>(
-                            'tran-window',
-                            '旧密钥过渡窗口，配合 reneg 防重协商掉线。',
-                            const <(int, String)>[
-                              (120, '120s'),
-                              (3600, '3600s'),
-                            ],
-                            _buff.tranWindow,
-                            (v) => _apply(_buff.copyWith(tranWindow: v)),
-                          ),
-                          _switch('cipher 协商', '保留原 cipher 作 fallback 并允许协商更强算法；tls-crypt/tls-auth 永远原样保留。',
-                              _buff.cipherNegotiate,
-                              (v) => _apply(_buff.copyWith(cipherNegotiate: v))),
-                          _chips<String>(
-                            '加密偏好',
-                            'AES-GCM 有硬件加速最快；ChaCha20 适合无 AES 加速设备；服务器不支持自动回退。',
-                            const <(String, String)>[
-                              ('negotiate', '自动协商'),
-                              ('aesgcm', 'AES-GCM'),
-                              ('chacha', 'ChaCha20'),
-                              ('keep', '跟随配置'),
-                            ],
-                            _buff.cipherPref,
-                            (v) => _apply(_buff.copyWith(cipherPref: v)),
-                          ),
-                          _switch('去压缩', '移除 comp-lzo/compress（VORACLE+DCO 冲突）；服务器强制压缩时关掉。',
-                              _buff.stripComp,
-                              (v) => _apply(_buff.copyWith(stripComp: v))),
-                        ]),
-                        _group('路由与防泄漏', <Widget>[
-                          _switch('快速 DNS',
-                              'dhcp-option 1.1.1.1/8.8.8.8 覆盖服务器下发；内网域名异常时关。',
-                              _buff.dnsFast,
-                              (v) => _apply(_buff.copyWith(dnsFast: v))),
-                          _switch('DNS 防泄漏', '写 block-outside-dns 注释（Windows 取消注释生效）。',
-                              _buff.dnsLeak,
-                              (v) => _apply(_buff.copyWith(dnsLeak: v))),
-                          _chips<String>(
-                            '路由',
-                            'redirect-gateway 全流量走隧道；与 route-nopull 冲突自动跳过。',
-                            const <(String, String)>[
-                              ('keep', '跟随配置'),
-                              ('redirect', '全流量'),
-                            ],
-                            _buff.routeMode,
-                            (v) => _apply(_buff.copyWith(routeMode: v)),
-                          ),
-                          _chips<String>(
-                            'IPv6',
-                            '阻断=忽略服务器下发 IPv6 路由，防 v6 泄漏。',
-                            const <(String, String)>[
-                              ('keep', '跟随配置'),
-                              ('block', '阻断'),
-                            ],
-                            _buff.ipv6Mode,
-                            (v) => _apply(_buff.copyWith(ipv6Mode: v)),
-                          ),
-                          _switch('Kill Switch', '隧道断开阻断流量防泄漏，拨号时同步到配置。',
-                              _buff.killSwitch,
-                              (v) => _apply(_buff.copyWith(killSwitch: v))),
-                          _switch('nobind', '不绑定本地端口，避开端口占用；与固定端口冲突。',
-                              _buff.nobind,
-                              (v) => _apply(_buff.copyWith(nobind: v))),
-                          _switch('float', '允许服务器换源地址（NAT 漂移）；与固定端口不建议同开。',
-                              _buff.float,
-                              (v) => _apply(_buff.copyWith(float: v))),
-                          _chips<int>(
-                            '本地端口',
-                            '固定 lport；nobind 开时被忽略并提醒。',
-                            const <(int, String)>[
-                              (0, '不绑定'),
-                              (1194, '1194'),
-                              (53, '53'),
-                            ],
-                            _buff.localPort,
-                            (v) => _apply(_buff.copyWith(localPort: v)),
-                          ),
-                          _chips<int>(
-                            '日志 verb',
-                            '排障调高，日常 3 即可。',
-                            const <(int, String)>[
-                              (1, '1'),
-                              (3, '3'),
-                              (4, '4'),
-                            ],
-                            _buff.verb,
-                            (v) => _apply(_buff.copyWith(verb: v)),
-                          ),
-                        ]),
-                        _group('TCP/UDP 叠加 Buff（v1.8，可与 WARP Buff 同开）', <Widget>[
-                          _switch('UDP 快重连', 'server-poll 3 早判死快切；只对 UDP。',
-                              _buff.udpFastReconnect,
-                              (v) => _apply(_buff.copyWith(udpFastReconnect: v))),
-                          _switch('TCP 快故障转移', 'connect-timeout 收紧到 8s 快切下一个；只对 TCP。',
-                              _buff.tcpFastFailover,
-                              (v) => _apply(_buff.copyWith(tcpFastFailover: v))),
-                          _chips<int>('tcp-queue-limit', 'TCP 输出队列上限，抗突发丢包；UDP 跳过。',
-                              const <(int, String)>[(0, '不写'), (64, '64'), (256, '256'), (1024, '1024')],
-                              _buff.tcpQueueLimit,
-                              (v) => _apply(_buff.copyWith(tcpQueueLimit: v))),
-                          _chips<String>('mtu-disc', 'PMTU 发现（Linux）；yes 探路径 MTU 防分片。',
-                              const <(String, String)>[('keep', '跟随'), ('yes', 'yes'), ('maybe', 'maybe'), ('no', 'no')],
-                              _buff.mtuDisc,
-                              (v) => _apply(_buff.copyWith(mtuDisc: v))),
-                          _switch('mute-replay-warnings', 'UDP 重放警告静默，减日志 CPU。',
-                              _buff.muteReplayWarnings,
-                              (v) => _apply(_buff.copyWith(muteReplayWarnings: v))),
-                          _switch('allow-compression no', '禁压缩攻击面；与去压缩同开，服务器强制压缩时都关。',
-                              _buff.allowCompressionNo,
-                              (v) => _apply(_buff.copyWith(allowCompressionNo: v))),
-                          _chips<String>('tls-version-min', '最低 TLS 版本；1.3 老服务器可能握手失败。',
-                              const <(String, String)>[('keep', '跟随'), ('1.2', '1.2'), ('1.3', '1.3')],
-                              _buff.tlsVersionMin,
-                              (v) => _apply(_buff.copyWith(tlsVersionMin: v))),
-                          _switch('single-session', '单会话防多开互踢。',
-                              _buff.singleSession,
-                              (v) => _apply(_buff.copyWith(singleSession: v))),
-                          _switch('auth-nocache', '不缓存密码更安全；断线重连可能要重输。',
-                              _buff.authNocache,
-                              (v) => _apply(_buff.copyWith(authNocache: v))),
-                          _chips<String>('remap-usr1', '信号重映射，断线处理方式。',
-                              const <(String, String)>[('keep', '跟随'), ('SIGTERM', 'SIGTERM'), ('SIGHUP', 'SIGHUP')],
-                              _buff.remapUsr1,
-                              (v) => _apply(_buff.copyWith(remapUsr1: v))),
-                          _chips<int>('route-delay', '路由下发延迟秒，慢设备防路由失败。',
-                              const <(int, String)>[(0, '不写'), (2, '2s'), (5, '5s')],
-                              _buff.routeDelay,
-                              (v) => _apply(_buff.copyWith(routeDelay: v))),
-                          _switch('ignore-unknown-option', '忽略未知指令，兼容新版配置。',
-                              _buff.ignoreUnknown,
-                              (v) => _apply(_buff.copyWith(ignoreUnknown: v))),
-                          _switch('mlock', '锁内存防密钥进 swap；需权限，失败关掉。',
-                              _buff.mlock,
-                              (v) => _apply(_buff.copyWith(mlock: v))),
-                          _chips<int>('nice', '进程优先级；负值需权限，日常 0。',
-                              const <(int, String)>[(0, '0'), (-5, '-5极限'), (5, '5省电')],
-                              _buff.nice,
-                              (v) => _apply(_buff.copyWith(nice: v))),
-                        ]),
-                        _group('极限清单（客户端拉满）', <Widget>[
-                          for (final item in extremeChecklist(_buff))
+                          for (final probe in (_warpShowAll ? group : group.take(12).toList()))
                             ListTile(
                               dense: true,
                               contentPadding: EdgeInsets.zero,
                               leading: Icon(
-                                item.done
-                                    ? LucideIcons.circleCheck
+                                (probe.minMs ?? 9999) <= _warpBuff.targetMs
+                                    ? LucideIcons.zap
                                     : LucideIcons.circle,
                                 size: 16,
                               ),
-                              title: Text(item.name),
-                              subtitle: Text(item.detail),
-                            ),
-                          _switch('WARP 竞速+端点优选',
-                              'H3/H2 自动竞速+端点自动分配劣化切换；与大陆专项 HTTP/2 固定冲突，二选一。',
-                              _buff.warpRace,
-                              (v) => _apply(_buff.copyWith(warpRace: v))),
-                          _switch('DNS 竞速', '多解析器并行先回者胜；内网域名异常时关。',
-                              _buff.dnsRace,
-                              (v) => _apply(_buff.copyWith(dnsRace: v))),
-                          _switch('WakeLock', '防休眠杀隧道；持续费电发热，不用关掉。',
-                              _buff.wakeLock,
-                              (v) => _apply(_buff.copyWith(wakeLock: v))),
-                          _switch('电池豁免提示', '套极限预设时弹系统豁免申请，防杀前台服务。',
-                              _buff.batteryPrompt,
-                              (v) => _apply(_buff.copyWith(batteryPrompt: v))),
-                          _switch('分应用减负', '提醒去设置-分应用代理只放需要的 App，减隧道负载。',
-                              _buff.perAppReduce,
-                              (v) => _apply(_buff.copyWith(perAppReduce: v))),
-                          _switch('关嗅探/低日志', 'verb 1 减 CPU；排障时关掉调高日志。',
-                              _buff.sniffOff,
-                              (v) => _apply(_buff.copyWith(
-                                  sniffOff: v, verb: v ? 1 : 3))),
-                          _chips<int>(
-                            'replay-window',
-                            'UDP 抗重放窗口；1024 极限，256 默认。',
-                            const <(int, String)>[(256, '256'), (1024, '1024极限')],
-                            _buff.replayWindow,
-                            (v) => _apply(_buff.copyWith(replayWindow: v)),
-                          ),
-                          _chips<int>(
-                            'route-metric',
-                            '隧道路由优先级；1 最高，0 不写。',
-                            const <(int, String)>[(0, '不写'), (1, '1极限')],
-                            _buff.routeMetric,
-                            (v) => _apply(_buff.copyWith(routeMetric: v)),
-                          ),
-                        ]),
-                        if (conflicts.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Text(
-                              conflicts.map((c) => '⚠ $c').join('\n'),
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.error,
+                              title: Text(
+                                '${probe.candidate.h3 ? 'H3' : 'H2'} · ${warpColoLabel(_warpCountry[probe.candidate.key])} · ${probe.label}'
+                                '${probe.candidate.ipv4 == widget.controller.activeProfile.endpointIpv4 && probe.candidate.port == widget.controller.activeProfile.endpointPort ? ' ●当前' : ''}'
+                                '${(probe.minMs ?? 9999) <= _warpBuff.targetMs ? ' ⚡达标' : ''}',
                               ),
+                              subtitle: Text(
+                                  '延迟 最低 ${probe.minMs ?? '-'}ms · 平均 ${probe.avgMs ?? '-'}ms · '
+                                  '抖动 ${probe.jitterMs}ms · 丢包 ${probe.lossPercent}%'
+                                  '${_warpSpeed[probe.candidate.key] != null ? ' · 实测 ${_warpSpeed[probe.candidate.key]!.label}' : ''}'),
+                              trailing: const Icon(LucideIcons.chevronRight, size: 16),
+                              onTap: () => _applyWarpCandidate(probe),
                             ),
+                        ],
+                      ],
+                      if (_warpProbes.length > 24)
+                        TextButton(
+                          onPressed: () =>
+                              setState(() => _warpShowAll = !_warpShowAll),
+                          child: Text(_warpShowAll
+                              ? '收起'
+                              : '显示全部 ${_warpProbes.length} 个节点'),
+                        ),
+                    ],
+                    TextButton(
+                      onPressed: () => setState(
+                          () => _warpShowOthers = !_warpShowOthers),
+                      child: Text(_warpShowOthers
+                          ? '隐藏其他机房/未确认节点'
+                          : '显示其他机房/未确认节点（${_warpProbes.where((p) => !warpIsTargetColo(_warpCountry[p.candidate.key])).length} 个）'),
+                    ),
+                    if (_warpMemory.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Text(
+                        '按服务器记忆：${_warpMemory.entries.map((e) => '${e.key}→${e.value}').join('；')}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                    if (_warpHistory.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 4),
+                      Text(
+                        '切换历史：${_warpHistory.take(5).map((e) => '${e.endpointKey}(${e.reason})').join(' · ')}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+            if (_tab == 0)
+            ContentGroup(
+              title: 'WARP 真优化（与 TCP/UDP 同时生效）',
+              hint: 'WARP Buff 管端点筛选/偏好，TCP/UDP Buff 管 OpenVPN 参数，'
+                  '两套独立同时生效，互不覆盖。',
+              children: <Widget>[
+                ContentSection(
+                  padding: RowInsets.row,
+                  children: <Widget>[
+                    Wrap(
+                      spacing: 6, runSpacing: 6,
+                      children: <Widget>[
+                        for (final preset in warpBuffPresets)
+                          ChoiceChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(preset.$2),
+                            selected: _warpBuff.preset == preset.$1,
+                            onSelected: (_) => _applyWarpBuff(
+                                warpBuffPreset(preset.$1, _warpBuff),
+                                preset: true),
                           ),
+                      ],
+                    ),
+                    _switch('50ms 狩猎（穷举扩候选）',
+                        '真穷举：全段×7端口+IPv6 共 4600+ 组合，低并发快筛+trace 验四国机房+精测；达不到如实显示最优。',
+                        _warpBuff.lowLatencyHunt,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(lowLatencyHunt: v))),
+                    _chips<int>('目标延迟', '达标节点 ⚡ 高亮并大加分。',
+                        const <(int, String)>[(30, '30ms'), (50, '50ms'), (80, '80ms'), (120, '120ms')],
+                        _warpBuff.targetMs,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(targetMs: v))),
+                    _switch('偏好 H3/QUIC', 'QUIC 通的 H3 节点加分；与偏好 H2 互斥。',
+                        _warpBuff.preferH3,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(preferH3: v, preferH2: v ? false : _warpBuff.preferH2))),
+                    _switch('偏好 H2/TCP', '大陆抗封锁：H2 节点优先；与偏好 H3 互斥。',
+                        _warpBuff.preferH2,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(preferH2: v, preferH3: v ? false : _warpBuff.preferH3))),
+                    _switch('443 端口优先', '备用端口只作保命，443 优先。',
+                        _warpBuff.prefer443,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(prefer443: v))),
+                    _switch('IPv6 优先', 'IPv6 可达节点额外加分。',
+                        _warpBuff.ipv6Prefer,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(ipv6Prefer: v))),
+                    _chips<String>('机房筛选（trace 实测）',
+                        '只认日韩台港；选单国只看该国。',
+                        const <(String, String)>[('', '四国'), ('日本', '日本'), ('韩国', '韩国'), ('台湾', '台湾'), ('香港', '香港')],
+                        _warpBuff.sameCountry,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(sameCountry: v))),
+                    _switch('抖动守护', '抖动大的节点重罚，稳优先。',
+                        _warpBuff.jitterGuard,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(jitterGuard: v))),
+                    _switch('丢包守护', '丢包节点重罚。',
+                        _warpBuff.lossGuard,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(lossGuard: v))),
+                    _switch('粘性防抖', '不轻易换端点，避免链式反复重连。',
+                        _warpBuff.sticky,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(sticky: v))),
+                    _switch('故障转移', '当前端点死了按名单自动顶上。',
+                        _warpBuff.failover,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(failover: v))),
+                    _switch('缓存探测结果', '打开页面秒显上次结果，不用等探测。',
+                        _warpBuff.cacheResults,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(cacheResults: v))),
+                    _chips<int>('并行探测', '并发过高自造排队延迟虚高（旧版 96 并发测出 200+）；24 为实测平衡。',
+                        const <(int, String)>[(8, '8'), (16, '16'), (24, '24'), (32, '32')],
+                        _warpBuff.parallel,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(parallel: v))),
+                    _chips<int>('MASQUE 并行连接',
+                        '引擎真参数：并行连接越多吞吐越高（上限 8），也更耗电；日常 4，极速 6-8。点「应用吞吐 Buff」或一键连接生效。',
+                        const <(int, String)>[(1, '1'), (2, '2'), (4, '4'), (6, '6'), (8, '8')],
+                        _warpBuff.masqueConnections,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(masqueConnections: v))),
+                    _chips<int>('隧道 MTU',
+                        '越大协议开销越小；过大线路分片/黑洞。1400 吞吐档，1360 稳定档，1280 保命档。',
+                        const <(int, String)>[(1280, '1280'), (1360, '1360'), (1400, '1400'), (1420, '1420')],
+                        _warpBuff.mtu,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(mtu: v))),
+                    _chips<String>('拥塞控制',
+                        'QUIC/H3 拥塞算法：BBRv3 抢带宽强、丢包网吞吐高；Cubic 稳。H2 走 TCP 自身算法。',
+                        const <(String, String)>[('bbr3', 'BBRv3'), ('bbr', 'BBRv2'), ('cubic', 'Cubic'), ('reno', 'Reno')],
+                        _warpBuff.congestion,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(congestion: v))),
+                    _chips<int>('测速并行流',
+                        '测速时并行流数，越多越能跑满上下行（实测不估算）。',
+                        const <(int, String)>[(1, '1'), (2, '2'), (4, '4'), (8, '8')],
+                        _warpBuff.speedStreams,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(speedStreams: v))),
+                    _switch('看门狗（高稳定）',
+                        '15 秒健康检查：意外断开自动重连，当前节点连续劣化自动切下一个四国节点。本页开启期间工作。',
+                        _warpBuff.watchdog,
+                        (v) {
+                          _applyWarpBuff(_warpBuff.copyWith(watchdog: v));
+                          if (v) {
+                            _expectConnected =
+                                widget.controller.snapshot.isConnected;
+                            _startWatchdog();
+                          } else {
+                            _watchdogTimer?.cancel();
+                          }
+                        }),
+                    _switch('自动故障转移（四国备用）',
+                        '当前节点不可达/丢包/抖动爆表时切排名下一个四国节点，不切其他机房。',
+                        _warpBuff.autoFailover,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(autoFailover: v))),
+                    _switch('自动重连',
+                        '连接意外中断/报错时看门狗自动重连。',
+                        _warpBuff.autoReconnect,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(autoReconnect: v))),
+                    _switch('后台持续猎四国 ≤50ms',
+                        '本页开启期间每 2 分钟后台穷举复扫，不打扰当前连接；猎到更优才动。',
+                        _warpBuff.continuousHunt,
+                        (v) {
+                          _applyWarpBuff(_warpBuff.copyWith(continuousHunt: v));
+                          _startContinuousHunt();
+                        }),
+                    _switch('猎到 ≤50ms 自动切换',
+                        '四国节点达标且优于当前时自动切换（连接中重连），不切其他机房。',
+                        _warpBuff.autoSwitchTarget,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(autoSwitchTarget: v))),
+                    _switch('MTU 自动选',
+                        '按实测丢包/抖动选 1420/1400/1360/1280（Dart 层测不了 PMTU，不假装实测）。',
+                        _warpBuff.mtuAuto,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(mtuAuto: v))),
+                    _switch('吞吐自动调',
+                        '测速 8 流跑满；总吞吐低自动升 MASQUE 并行至 8。',
+                        _warpBuff.throughputAutoTune,
+                        (v) => _applyWarpBuff(_warpBuff.copyWith(throughputAutoTune: v))),
+                    for (final c in warpBuffConflicts(_warpBuff))
+                      Text('⚠ $c', style: theme.textTheme.bodySmall),
+                  ],
+                ),
+              ],
+            ),
+            if (_tab == 1)
+            ContentGroup(
+              title: 'OpenVPN 配置',
+              hint: '粘贴或导入 .ovpn；只用配置已公开的 remote/端口/协议，没公开的不猜。',
+              children: <Widget>[
+                ContentSection(
+                  padding: RowInsets.row,
+                  children: <Widget>[
+                    TextField(
+                      controller: _ovpn,
+                      maxLines: 6,
+                      minLines: 3,
+                      decoration: const InputDecoration(
+                        hintText: '粘贴 .ovpn 内容…',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (_) {
+                        setState(() {});
+                        unawaited(_save());
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    if (analysis != null)
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: <Widget>[
+                          for (final r in analysis.remotes)
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(r.label),
+                            ),
+                          if (analysis.hasTlsCrypt)
+                            const Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text('tls-crypt 保留'),
+                            ),
+                          if (analysis.hasTlsAuth)
+                            const Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text('tls-auth 保留'),
+                            ),
+                          if (analysis.needsAuth)
+                            const Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text('需账号密码'),
+                            ),
+                        ],
+                      ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        OutlinedButton.icon(
+                          onPressed: _busy ? null : _importFile,
+                          icon: const Icon(LucideIcons.fileUp, size: 16),
+                          label: const Text('导入 .ovpn 文件'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: _busy ? null : _copyGenerated,
+                          icon: const Icon(LucideIcons.copy, size: 16),
+                          label: const Text('复制优化配置'),
+                        ),
+                        FilledButton.icon(
+                          onPressed: _busy ? null : _dial,
+                          icon: const Icon(LucideIcons.play, size: 16),
+                          label: Text(_busy ? '拨号中…' : '一键拨号'),
+                        ),
                       ],
                     ),
                   ],
                 ),
               ],
             ),
+            if (_tab == 1)
+            ContentGroup(
+              title: '连接前探测（治连接率低）',
+              hint: 'TCP 连接计时 / UDP hard-reset 探测每个已公开 remote，'
+                  '按可达+延迟排序，拨号按名次快切。tls-crypt 无响应=不确定不误判。',
+              children: <Widget>[
+                ContentSection(
+                  padding: RowInsets.row,
+                  children: <Widget>[
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        OutlinedButton.icon(
+                          onPressed: _probing ? null : _probe,
+                          icon: const Icon(LucideIcons.radar, size: 16),
+                          label: Text(_probing ? '探测中…' : '探测全部 remote'),
+                        ),
+                        if (_probes.isNotEmpty && analysis != null)
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              final (mtu, _) = suggestMtu(_probes, analysis);
+                              _apply(_buff.copyWith(mtu: mtu, mssfix: true));
+                              _setNotice('已按探测建议 tun-mtu=$mtu');
+                            },
+                            icon: const Icon(LucideIcons.gauge, size: 16),
+                            label: const Text('套用 MTU 建议'),
+                          ),
+                      ],
+                    ),
+                    if (_probes.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 8),
+                      for (var i = 0; i < _probes.length; i++)
+                        Text(
+                          '${i + 1}. ${_probes[i].label} · '
+                          '${_probes[i].reachable == true ? '${_probes[i].latencyMs}ms' : _probes[i].reachable == null ? '不确定' : '不可达'}'
+                          '${_probes[i].dnsMs != null ? ' · DNS ${_probes[i].dnsMs}ms' : ''}'
+                          ' · ${_probes[i].detail}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      if (analysis != null) ...<Widget>[
+                        const SizedBox(height: 6),
+                        Text(
+                          '建议：${probeRecommendation(_probes, analysis)}\n'
+                          'MTU：${suggestMtu(_probes, analysis).$2}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+              ],
+            ),
+            if (_tab == 1)
+            ContentGroup(
+              title: '失败诊断',
+              hint: '粘贴 OpenVPN 日志最后 30 行，分类失败阶段并一键套修复。',
+              children: <Widget>[
+                ContentSection(
+                  padding: RowInsets.row,
+                  children: <Widget>[
+                    TextField(
+                      controller: _log,
+                      maxLines: 4,
+                      minLines: 2,
+                      decoration: const InputDecoration(
+                        hintText: '粘贴日志…',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: <Widget>[
+                        OutlinedButton.icon(
+                          onPressed: _diagnose,
+                          icon: const Icon(LucideIcons.stethoscope, size: 16),
+                          label: const Text('诊断'),
+                        ),
+                        if (_diagnosis != null)
+                          FilledButton.icon(
+                            onPressed: _applyDiagnosisFix,
+                            icon: const Icon(LucideIcons.wrench, size: 16),
+                            label: const Text('一键修复'),
+                          ),
+                      ],
+                    ),
+                    if (_diagnosis != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          '阶段：${_diagnosis!.stage}\n原因：${_diagnosis!.cause}\n处理：${_diagnosis!.advice}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+            if (_tab == 1)
+            ContentGroup(
+              title: 'OpenVPN 真优化（TCP/UDP）',
+              hint: '不是模式：优化默认全开并真写进生成配置；开关可关，冲突自动跳过。',
+              children: <Widget>[
+                ContentSection(
+                  padding: RowInsets.row,
+                  children: <Widget>[
+                      Wrap(
+                        spacing: 6, runSpacing: 6,
+                        children: <Widget>[
+                          for (final preset in ovpnBuffPresets)
+                            ChoiceChip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(preset.$2),
+                              selected: _buff.preset == preset.$1,
+                              onSelected: (_) => _apply(
+                                  ovpnBuffPreset(preset.$1, _buff),
+                                  preset: true),
+                            ),
+                        ],
+                      ),
+                      _chips<String>(
+                        '协议偏好',
+                        '仅配置同时公开 TCP+UDP 时重排 remote；没公开的不猜。',
+                        const <(String, String)>[
+                          ('auto', '自动'),
+                          ('tcp', '优先 TCP'),
+                          ('udp', '优先 UDP'),
+                        ],
+                        _buff.preferProto,
+                        (v) => _apply(_buff.copyWith(preferProto: v)),
+                      ),
+                      _switch('拨号前探测排序',
+                          '先探测 remote 可达/延迟，拨号按名次试；与 remote-random 冲突（排序优先）。',
+                          _buff.probeFirst,
+                          (v) => _apply(_buff.copyWith(probeFirst: v))),
+                      _chips<String>(
+                        '拨号策略',
+                        '探测排序=短超时快切下一个；顺序=按配置顺序；随机=remote-random。',
+                        const <(String, String)>[
+                          ('ranked', '探测排序'),
+                          ('sequential', '顺序'),
+                          ('random', '随机'),
+                        ],
+                        _buff.dialStrategy,
+                        (v) => _apply(_buff.copyWith(dialStrategy: v)),
+                      ),
+                      _chips<int>(
+                        '缓冲',
+                        'sndbuf/rcvbuf：大缓冲抗高带宽时延积丢包，过大占内存。',
+                        const <(int, String)>[
+                          (256, '256K'),
+                          (512, '512K'),
+                          (1024, '1M'),
+                          (2048, '2M'),
+                          (4096, '4M极限'),
+                        ],
+                        _buff.bufKb,
+                        (v) => _apply(_buff.copyWith(bufKb: v)),
+                      ),
+                      _chips<int>(
+                        'tun-mtu',
+                        '小 MTU+mssfix 防外层分片（UDP 被墙/丢包重灾区）；不写 fragment（与 DCO 冲突）。',
+                        const <(int, String)>[
+                          (0, '不写'),
+                          (1400, '1400'),
+                          (1360, '1360'),
+                          (1280, '1280'),
+                          (1200, '1200'),
+                        ],
+                        _buff.mtu,
+                        (v) => _apply(_buff.copyWith(mtu: v)),
+                      ),
+                      _switch('mssfix', '钳制 TCP MSS 避免分片黑洞。', _buff.mssfix,
+                          (v) => _apply(_buff.copyWith(mssfix: v))),
+                      _switch('tcp-nodelay', 'TCP 关 Nagle 降延迟；UDP 配置自动跳过。',
+                          _buff.tcpNoDelay,
+                          (v) => _apply(_buff.copyWith(tcpNoDelay: v))),
+                      _switch('fast-io 注释', '减少系统调用；Windows 不支持，只写注释。',
+                          _buff.fastIo,
+                          (v) => _apply(_buff.copyWith(fastIo: v))),
+                      _chips<String>(
+                        'DCO',
+                        '内核数据通道加速；关掉兼容旧配置但吞吐降。与 fragment/comp 冲突。',
+                        const <(String, String)>[
+                          ('auto', '自动开'),
+                          ('off', '关闭'),
+                        ],
+                        _buff.dco,
+                        (v) => _apply(_buff.copyWith(dco: v)),
+                      ),
+                    ]),
+                    _group('保活与重连', <Widget>[
+                      _chips<String>(
+                        '保活',
+                        'keepalive=ping+ping-restart：激进早发现断线，费电费流量。',
+                        const <(String, String)>[
+                          ('off', '省电'),
+                          ('normal', '正常'),
+                          ('aggressive', '激进'),
+                        ],
+                        _buff.keepalive,
+                        (v) => _apply(_buff.copyWith(keepalive: v)),
+                      ),
+                      _chips<String>(
+                        '重连',
+                        'connect-retry/resolv-retry 节奏与次数。',
+                        const <(String, String)>[
+                          ('off', '不重试'),
+                          ('normal', '正常'),
+                          ('aggressive', '激进'),
+                        ],
+                        _buff.reconnect,
+                        (v) => _apply(_buff.copyWith(reconnect: v)),
+                      ),
+                      _switch('remote 随机', '多 remote 随机顺序分散负载；单 remote 不生效。',
+                          _buff.remoteRandom,
+                          (v) => _apply(_buff.copyWith(remoteRandom: v))),
+                      _switch('看门狗 ping',
+                          'ping/ping-restart 早发现死隧道触发重连；覆盖省电保活。',
+                          _buff.watchdog,
+                          (v) => _apply(_buff.copyWith(watchdog: v))),
+                      _switch('explicit-exit-notify', 'UDP 断开时通知服务器即时释放；TCP 跳过。',
+                          _buff.explicitExit,
+                          (v) => _apply(_buff.copyWith(explicitExit: v))),
+                      _switch('replay-window', '抗重放窗口 256/60，UDP 防重放攻击。',
+                          _buff.replay,
+                          (v) => _apply(_buff.copyWith(replay: v))),
+                      _switch('persist', '重连保留 TUN 与密钥，少掉线少重协商。',
+                          _buff.persist,
+                          (v) => _apply(_buff.copyWith(persist: v))),
+                      _switch('auth-retry', '认证失败自动重试不弹窗卡死。',
+                          _buff.authRetry,
+                          (v) => _apply(_buff.copyWith(authRetry: v))),
+                      _chips<int>(
+                        'server-poll',
+                        '服务器无响应多久判死切换 remote；0 不写。',
+                        const <(int, String)>[
+                          (0, '不写'),
+                          (5, '5s'),
+                          (10, '10s'),
+                          (20, '20s'),
+                        ],
+                        _buff.serverPoll,
+                        (v) => _apply(_buff.copyWith(serverPoll: v)),
+                      ),
+                      _chips<int>(
+                        'connect-timeout',
+                        '单次连接超时。',
+                        const <(int, String)>[
+                          (5, '5s极限'),
+                          (10, '10s'),
+                          (30, '30s'),
+                          (60, '60s'),
+                        ],
+                        _buff.connectTimeout,
+                        (v) => _apply(_buff.copyWith(connectTimeout: v)),
+                      ),
+                      _chips<int>(
+                        'hand-window',
+                        '握手窗口；小于 connect-timeout 会提醒冲突。',
+                        const <(int, String)>[
+                          (30, '30s'),
+                          (60, '60s'),
+                          (120, '120s'),
+                        ],
+                        _buff.handWindow,
+                        (v) => _apply(_buff.copyWith(handWindow: v)),
+                      ),
+                      _chips<int>(
+                        'inactive',
+                        '空闲多久自动断开；与关保活同开易误断。0 不写。',
+                        const <(int, String)>[
+                          (0, '不写'),
+                          (300, '5分'),
+                          (600, '10分'),
+                        ],
+                        _buff.inactiveSec,
+                        (v) => _apply(_buff.copyWith(inactiveSec: v)),
+                      ),
+                    ]),
+                    _group('加密与兼容', <Widget>[
+                      _chips<int>(
+                        'reneg-sec',
+                        '密钥重协商间隔；0 不断更稳，3600 更安全。',
+                        const <(int, String)>[
+                          (-1, '默认'),
+                          (0, '不断'),
+                          (3600, '1小时'),
+                        ],
+                        _buff.reneg,
+                        (v) => _apply(_buff.copyWith(reneg: v)),
+                      ),
+                      _chips<int>(
+                        'tran-window',
+                        '旧密钥过渡窗口，配合 reneg 防重协商掉线。',
+                        const <(int, String)>[
+                          (120, '120s'),
+                          (3600, '3600s'),
+                        ],
+                        _buff.tranWindow,
+                        (v) => _apply(_buff.copyWith(tranWindow: v)),
+                      ),
+                      _switch('cipher 协商', '保留原 cipher 作 fallback 并允许协商更强算法；tls-crypt/tls-auth 永远原样保留。',
+                          _buff.cipherNegotiate,
+                          (v) => _apply(_buff.copyWith(cipherNegotiate: v))),
+                      _chips<String>(
+                        '加密偏好',
+                        'AES-GCM 有硬件加速最快；ChaCha20 适合无 AES 加速设备；服务器不支持自动回退。',
+                        const <(String, String)>[
+                          ('negotiate', '自动协商'),
+                          ('aesgcm', 'AES-GCM'),
+                          ('chacha', 'ChaCha20'),
+                          ('keep', '跟随配置'),
+                        ],
+                        _buff.cipherPref,
+                        (v) => _apply(_buff.copyWith(cipherPref: v)),
+                      ),
+                      _switch('去压缩', '移除 comp-lzo/compress（VORACLE+DCO 冲突）；服务器强制压缩时关掉。',
+                          _buff.stripComp,
+                          (v) => _apply(_buff.copyWith(stripComp: v))),
+                    ]),
+                    _group('路由与防泄漏', <Widget>[
+                      _switch('快速 DNS',
+                          'dhcp-option 1.1.1.1/8.8.8.8 覆盖服务器下发；内网域名异常时关。',
+                          _buff.dnsFast,
+                          (v) => _apply(_buff.copyWith(dnsFast: v))),
+                      _switch('DNS 防泄漏', '写 block-outside-dns 注释（Windows 取消注释生效）。',
+                          _buff.dnsLeak,
+                          (v) => _apply(_buff.copyWith(dnsLeak: v))),
+                      _chips<String>(
+                        '路由',
+                        'redirect-gateway 全流量走隧道；与 route-nopull 冲突自动跳过。',
+                        const <(String, String)>[
+                          ('keep', '跟随配置'),
+                          ('redirect', '全流量'),
+                        ],
+                        _buff.routeMode,
+                        (v) => _apply(_buff.copyWith(routeMode: v)),
+                      ),
+                      _chips<String>(
+                        'IPv6',
+                        '阻断=忽略服务器下发 IPv6 路由，防 v6 泄漏。',
+                        const <(String, String)>[
+                          ('keep', '跟随配置'),
+                          ('block', '阻断'),
+                        ],
+                        _buff.ipv6Mode,
+                        (v) => _apply(_buff.copyWith(ipv6Mode: v)),
+                      ),
+                      _switch('Kill Switch', '隧道断开阻断流量防泄漏，拨号时同步到配置。',
+                          _buff.killSwitch,
+                          (v) => _apply(_buff.copyWith(killSwitch: v))),
+                      _switch('nobind', '不绑定本地端口，避开端口占用；与固定端口冲突。',
+                          _buff.nobind,
+                          (v) => _apply(_buff.copyWith(nobind: v))),
+                      _switch('float', '允许服务器换源地址（NAT 漂移）；与固定端口不建议同开。',
+                          _buff.float,
+                          (v) => _apply(_buff.copyWith(float: v))),
+                      _chips<int>(
+                        '本地端口',
+                        '固定 lport；nobind 开时被忽略并提醒。',
+                        const <(int, String)>[
+                          (0, '不绑定'),
+                          (1194, '1194'),
+                          (53, '53'),
+                        ],
+                        _buff.localPort,
+                        (v) => _apply(_buff.copyWith(localPort: v)),
+                      ),
+                      _chips<int>(
+                        '日志 verb',
+                        '排障调高，日常 3 即可。',
+                        const <(int, String)>[
+                          (1, '1'),
+                          (3, '3'),
+                          (4, '4'),
+                        ],
+                        _buff.verb,
+                        (v) => _apply(_buff.copyWith(verb: v)),
+                      ),
+                    ]),
+                    _group('TCP/UDP 叠加 Buff（v1.8，可与 WARP Buff 同开）', <Widget>[
+                      _switch('UDP 快重连', 'server-poll 3 早判死快切；只对 UDP。',
+                          _buff.udpFastReconnect,
+                          (v) => _apply(_buff.copyWith(udpFastReconnect: v))),
+                      _switch('TCP 快故障转移', 'connect-timeout 收紧到 8s 快切下一个；只对 TCP。',
+                          _buff.tcpFastFailover,
+                          (v) => _apply(_buff.copyWith(tcpFastFailover: v))),
+                      _chips<int>('tcp-queue-limit', 'TCP 输出队列上限，抗突发丢包；UDP 跳过。',
+                          const <(int, String)>[(0, '不写'), (64, '64'), (256, '256'), (1024, '1024')],
+                          _buff.tcpQueueLimit,
+                          (v) => _apply(_buff.copyWith(tcpQueueLimit: v))),
+                      _chips<String>('mtu-disc', 'PMTU 发现（Linux）；yes 探路径 MTU 防分片。',
+                          const <(String, String)>[('keep', '跟随'), ('yes', 'yes'), ('maybe', 'maybe'), ('no', 'no')],
+                          _buff.mtuDisc,
+                          (v) => _apply(_buff.copyWith(mtuDisc: v))),
+                      _switch('mute-replay-warnings', 'UDP 重放警告静默，减日志 CPU。',
+                          _buff.muteReplayWarnings,
+                          (v) => _apply(_buff.copyWith(muteReplayWarnings: v))),
+                      _switch('allow-compression no', '禁压缩攻击面；与去压缩同开，服务器强制压缩时都关。',
+                          _buff.allowCompressionNo,
+                          (v) => _apply(_buff.copyWith(allowCompressionNo: v))),
+                      _chips<String>('tls-version-min', '最低 TLS 版本；1.3 老服务器可能握手失败。',
+                          const <(String, String)>[('keep', '跟随'), ('1.2', '1.2'), ('1.3', '1.3')],
+                          _buff.tlsVersionMin,
+                          (v) => _apply(_buff.copyWith(tlsVersionMin: v))),
+                      _switch('single-session', '单会话防多开互踢。',
+                          _buff.singleSession,
+                          (v) => _apply(_buff.copyWith(singleSession: v))),
+                      _switch('auth-nocache', '不缓存密码更安全；断线重连可能要重输。',
+                          _buff.authNocache,
+                          (v) => _apply(_buff.copyWith(authNocache: v))),
+                      _chips<String>('remap-usr1', '信号重映射，断线处理方式。',
+                          const <(String, String)>[('keep', '跟随'), ('SIGTERM', 'SIGTERM'), ('SIGHUP', 'SIGHUP')],
+                          _buff.remapUsr1,
+                          (v) => _apply(_buff.copyWith(remapUsr1: v))),
+                      _chips<int>('route-delay', '路由下发延迟秒，慢设备防路由失败。',
+                          const <(int, String)>[(0, '不写'), (2, '2s'), (5, '5s')],
+                          _buff.routeDelay,
+                          (v) => _apply(_buff.copyWith(routeDelay: v))),
+                      _switch('ignore-unknown-option', '忽略未知指令，兼容新版配置。',
+                          _buff.ignoreUnknown,
+                          (v) => _apply(_buff.copyWith(ignoreUnknown: v))),
+                      _switch('mlock', '锁内存防密钥进 swap；需权限，失败关掉。',
+                          _buff.mlock,
+                          (v) => _apply(_buff.copyWith(mlock: v))),
+                      _chips<int>('nice', '进程优先级；负值需权限，日常 0。',
+                          const <(int, String)>[(0, '0'), (-5, '-5极限'), (5, '5省电')],
+                          _buff.nice,
+                          (v) => _apply(_buff.copyWith(nice: v))),
+                    ]),
+                    _group('极限清单（客户端拉满）', <Widget>[
+                      for (final item in extremeChecklist(_buff))
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            item.done
+                                ? LucideIcons.circleCheck
+                                : LucideIcons.circle,
+                            size: 16,
+                          ),
+                          title: Text(item.name),
+                          subtitle: Text(item.detail),
+                        ),
+                      _switch('WARP 竞速+端点优选',
+                          'H3/H2 自动竞速+端点自动分配劣化切换；与大陆专项 HTTP/2 固定冲突，二选一。',
+                          _buff.warpRace,
+                          (v) => _apply(_buff.copyWith(warpRace: v))),
+                      _switch('DNS 竞速', '多解析器并行先回者胜；内网域名异常时关。',
+                          _buff.dnsRace,
+                          (v) => _apply(_buff.copyWith(dnsRace: v))),
+                      _switch('WakeLock', '防休眠杀隧道；持续费电发热，不用关掉。',
+                          _buff.wakeLock,
+                          (v) => _apply(_buff.copyWith(wakeLock: v))),
+                      _switch('电池豁免提示', '套极限预设时弹系统豁免申请，防杀前台服务。',
+                          _buff.batteryPrompt,
+                          (v) => _apply(_buff.copyWith(batteryPrompt: v))),
+                      _switch('分应用减负', '提醒去设置-分应用代理只放需要的 App，减隧道负载。',
+                          _buff.perAppReduce,
+                          (v) => _apply(_buff.copyWith(perAppReduce: v))),
+                      _switch('关嗅探/低日志', 'verb 1 减 CPU；排障时关掉调高日志。',
+                          _buff.sniffOff,
+                          (v) => _apply(_buff.copyWith(
+                              sniffOff: v, verb: v ? 1 : 3))),
+                      _chips<int>(
+                        'replay-window',
+                        'UDP 抗重放窗口；1024 极限，256 默认。',
+                        const <(int, String)>[(256, '256'), (1024, '1024极限')],
+                        _buff.replayWindow,
+                        (v) => _apply(_buff.copyWith(replayWindow: v)),
+                      ),
+                      _chips<int>(
+                        'route-metric',
+                        '隧道路由优先级；1 最高，0 不写。',
+                        const <(int, String)>[(0, '不写'), (1, '1极限')],
+                        _buff.routeMetric,
+                        (v) => _apply(_buff.copyWith(routeMetric: v)),
+                      ),
+                    ]),
+                    if (conflicts.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          conflicts.map((c) => '⚠ $c').join('\n'),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.error,
+                          ),
+                        ),
+                      ),
+              ],
+            ),
+        ];
+    return SubPage(
+      title: 'OpenVPN 优化 · ゼロ',
+      backLabel: widget.controller.strings.get('back'),
+      subtitle: 'WARP 日韩台港节点：前置链式 / 单独节点直连 · 真优化',
+      slivers: !_loaded
+          ? const <Widget>[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+              ),
+            ]
+          : <Widget>[
+              SliverList.builder(
+                // Sections interleaved with the 16dp gap PanelStack used;
+                // the first gap lives inside the notice section, so a
+                // missing notice leaves no stray space at the top.
+                itemCount: sections.length * 2 - 1,
+                itemBuilder: (context, index) => index.isOdd
+                    ? SizedBox(height: index == 1 ? 0 : 16)
+                    : sections[index ~/ 2],
+              ),
+            ],
     );
   }
 }

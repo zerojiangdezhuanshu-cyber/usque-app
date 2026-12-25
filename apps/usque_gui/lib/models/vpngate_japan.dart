@@ -22,6 +22,10 @@ enum VpnGateJapanPreset {
     tcpVerifiedOnly: true,
   ),
 
+  koreaBest(label: '🇰🇷韩国最优', country: 'KR', sort: VpnGateSort.latency),
+  taiwanBest(label: '🇹🇼台湾最优', country: 'TW', sort: VpnGateSort.latency),
+  hongKongBest(label: '🇭🇰香港最优', country: 'HK', sort: VpnGateSort.latency),
+
   /// 全部: every country, tested order.
   all(label: '全部', country: 'ALL', sort: VpnGateSort.status);
 
@@ -135,23 +139,50 @@ const _ispTokenAliases = <String, String>{'auone': 'au', 'eonet': 'eo'};
 /// The ISP keyword found in [server]'s hostname, or null. Short keywords
 /// (`au`, `eo`, `ocn`, `ntt`) must be a hostname token (optionally followed
 /// by digits, e.g. `ocn123`); longer ones may appear inside a token.
+final RegExp _hostnameTokenSplit = RegExp(r'[^a-z0-9]+');
+
+/// Bounded memo by hostname. The hint is consulted inside sort
+/// comparators, so an uncached call recompiled regexes and re-split the
+/// hostname O(n log n) times per ranking.
+final Map<String, String?> _residentialHintCache = {};
+
 String? vpnGateResidentialHint(VpnGateServer server) {
   final hostname = server.hostname.toLowerCase();
   if (hostname.isEmpty) return null;
+  if (_residentialHintCache.containsKey(hostname)) {
+    return _residentialHintCache[hostname];
+  }
+  final hint = _residentialHint(hostname);
+  if (_residentialHintCache.length >= 4096) _residentialHintCache.clear();
+  _residentialHintCache[hostname] = hint;
+  return hint;
+}
+
+String? _residentialHint(String hostname) {
   final tokens = hostname
-      .split(RegExp(r'[^a-z0-9]+'))
+      .split(_hostnameTokenSplit)
       .where((token) => token.isNotEmpty)
-      .toList();
+      .toList(growable: false);
   for (final keyword in vpnGateJapanIspKeywords) {
     if (keyword.contains('-')) {
       if (hostname.contains(keyword)) return keyword;
       continue;
     }
     if (keyword.length <= 3) {
-      final tokenPattern = RegExp('^$keyword[0-9]*\$');
-      if (tokens.any(tokenPattern.hasMatch)) return keyword;
-      if (tokens.any((token) => _ispTokenAliases[token] == keyword)) {
-        return keyword;
+      // Token equal to the keyword, optionally followed by digits only
+      // (the former `^keyword[0-9]*$` pattern, without recompiling it).
+      for (final token in tokens) {
+        if (_ispTokenAliases[token] == keyword) return keyword;
+        if (!token.startsWith(keyword)) continue;
+        var digitsOnly = true;
+        for (var i = keyword.length; i < token.length; i++) {
+          final unit = token.codeUnitAt(i);
+          if (unit < 0x30 || unit > 0x39) {
+            digitsOnly = false;
+            break;
+          }
+        }
+        if (digitsOnly) return keyword;
       }
       continue;
     }
@@ -254,4 +285,145 @@ VpnGateServer? pickBestVpnGateJapan(
     }
   }
   return best;
+}
+
+/// Four-country exit scope the user asked for, in preference order.
+const vpnGateFourCountries = <String, String>{
+  'JP': '🇯🇵 日本',
+  'KR': '🇰🇷 韩国',
+  'TW': '🇹🇼 台湾',
+  'HK': '🇭🇰 香港',
+};
+
+const _fourCountryRank = <String, int>{'JP': 0, 'KR': 1, 'TW': 2, 'HK': 3};
+
+bool vpnGateFourCountry(VpnGateServer s) =>
+    vpnGateFourCountries.containsKey(s.countryCode?.toUpperCase());
+
+/// Dedupe same ip+protocol (same host published twice), keeping the
+/// better-ranked entry. Different protocol on same IP is kept: it is a
+/// genuinely different way in.
+List<VpnGateServer> dedupeVpnGate(Iterable<VpnGateServer> servers,
+    {required bool l4}) {
+  final byKey = <String, VpnGateServer>{};
+  for (final s in servers) {
+    final key = '${s.ip}|${s.protocol ?? '?'}';
+    final old = byKey[key];
+    if (old == null || compareVpnGateJapan(s, old, l4: l4) < 0) byKey[key] = s;
+  }
+  return byKey.values.toList();
+}
+
+/// Stability 0..1 from pool history: success ratio shrunk toward 0.5 when
+/// few attempts, so 1/1 never beats 19/20. Unknown history = 0.5.
+double vpnGateStability(VpnGateServer s) {
+  var attempts = 0, successes = 0;
+  for (final r in [s.pool?.scheduled, s.pool?.sweep]) {
+    attempts += r?.attempts ?? 0;
+    successes += r?.successes ?? 0;
+  }
+  if (attempts == 0) {
+    return switch (s.pool?.vpnStatus) {
+      VpnGateProbeStatus.verified => 0.75,
+      VpnGateProbeStatus.failed => 0.1,
+      _ => 0.5,
+    };
+  }
+  return (successes + 2) / (attempts + 4);
+}
+
+/// Composite rank with a locally measured host RTT (ms, null = unmeasured
+/// or timed out). Measured RTT dominates reported ping; stability breaks
+/// near-ties (within 15 ms); speed is the final tiebreak. Timed-out hosts
+/// sink below every measured one but stay selectable (443 may be filtered
+/// while OpenVPN still works — never declare dead from one probe).
+int compareVpnGateComposite(
+  VpnGateServer a,
+  VpnGateServer b, {
+  required bool l4,
+  Map<String, int?> measuredRttMs = const {},
+}) {
+  var r = _probeRank(a).compareTo(_probeRank(b));
+  if (r != 0) return r;
+  if (l4) {
+    int tr(VpnGateServer s) =>
+        switch (s.protocol) { 'tcp' => 0, 'udp' => 2, _ => 1 };
+    r = tr(a).compareTo(tr(b));
+    if (r != 0) return r;
+  }
+  int? lat(VpnGateServer s) =>
+      measuredRttMs.containsKey(s.id) ? measuredRttMs[s.id] : _effectivePingMs(s);
+  final la = lat(a), lb = lat(b);
+  if (la != null && lb != null && (la - lb).abs() > 15) return la.compareTo(lb);
+  if ((la == null) != (lb == null)) return la == null ? 1 : -1;
+  r = vpnGateStability(b).compareTo(vpnGateStability(a));
+  if (r != 0) return r;
+  if (la != null && lb != null) {
+    r = la.compareTo(lb);
+    if (r != 0) return r;
+  }
+  r = (b.speedBps ?? -1).compareTo(a.speedBps ?? -1);
+  if (r != 0) return r;
+  return a.id.compareTo(b.id);
+}
+
+/// Ranked failover chain: best first, excluding [excludeIds] (dead/current).
+List<VpnGateServer> vpnGateFailoverChain(
+  Iterable<VpnGateServer> servers, {
+  required bool l4,
+  Map<String, int?> measuredRttMs = const {},
+  Set<String> excludeIds = const {},
+  int limit = 5,
+}) {
+  final eligible = dedupeVpnGate(servers, l4: l4)
+      .where((s) =>
+          vpnGateFourCountry(s) &&
+          s.id.isNotEmpty &&
+          s.configSha256.isNotEmpty &&
+          s.unsupportedReason == null &&
+          s.pool?.vpnStatus != VpnGateProbeStatus.failed &&
+          !(l4 && s.requiresUdp) &&
+          !excludeIds.contains(s.id))
+      .toList()
+    ..sort((a, b) =>
+        compareVpnGateComposite(a, b, l4: l4, measuredRttMs: measuredRttMs));
+  return eligible.take(limit).toList();
+}
+
+/// Country groups (JP/KR/TW/HK first, then others by count), each group
+/// latency-ranked by composite score.
+class VpnGateCountryGroup {
+  const VpnGateCountryGroup(this.code, this.label, this.servers);
+  final String code, label;
+  final List<VpnGateServer> servers;
+  int? get bestPingMs => servers
+      .map((s) => s.pingMs)
+      .whereType<int>()
+      .fold<int?>(null, (m, v) => m == null || v < m ? v : m);
+}
+
+List<VpnGateCountryGroup> groupVpnGateByCountry(
+    List<VpnGateServer> servers) {
+  final byCode = <String, List<VpnGateServer>>{};
+  for (final s in servers) {
+    byCode.putIfAbsent(s.countryCode?.toUpperCase() ?? '??', () => []).add(s);
+  }
+  final codes = byCode.keys.toList()
+    ..sort((a, b) {
+      final r = (_fourCountryRank[a] ?? 99).compareTo(
+        _fourCountryRank[b] ?? 99,
+      );
+      return r != 0 ? r : byCode[b]!.length.compareTo(byCode[a]!.length);
+    });
+  return [
+    for (final code in codes)
+      VpnGateCountryGroup(
+        code,
+        vpnGateFourCountries[code] ??
+            byCode[code]!.first.countryName ??
+            code,
+        List.unmodifiable([...byCode[code]!]
+          ..sort((a, b) => compareVpnGateComposite(a, b, l4: false))),
+      ),
+  ];
 }

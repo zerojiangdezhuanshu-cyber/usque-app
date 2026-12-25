@@ -202,6 +202,7 @@ class ScenariosController extends ChangeNotifier {
   /// Service acquisition failed before a preview or mutation was submitted.
   void previewUnavailable() {
     if (_disposed) return;
+    if (queryUnconfirmed && errorCode == 'SCENARIO_QUERY_FAILED') return;
     queryUnconfirmed = true;
     // A passive list succeeding does not retry the failed preview.
     errorCode = 'SCENARIO_QUERY_FAILED';
@@ -280,9 +281,17 @@ class ScenariosController extends ChangeNotifier {
       await _reconcileActivation(generation);
       if (_disposed || generation != _generation) return;
       if (sequence < _acceptedSequence) return;
+      // _accept already notified; only a further field change below
+      // warrants a second delivery for the same refresh.
+      final notifiedQueryUnconfirmed = queryUnconfirmed;
+      final notifiedErrorCode = errorCode;
       queryUnconfirmed = false;
       if (!unconfirmed && errorCode == _queryErrorCode) errorCode = null;
       _queryErrorCode = null;
+      if (queryUnconfirmed != notifiedQueryUnconfirmed ||
+          errorCode != notifiedErrorCode) {
+        notifyListeners();
+      }
     } on Object catch (error) {
       if (_disposed || generation != _generation) return;
       if (sequence < _acceptedSequence) return;
@@ -291,8 +300,8 @@ class ScenariosController extends ChangeNotifier {
           ? error.code
           : 'SCENARIO_QUERY_FAILED';
       errorCode = _queryErrorCode;
+      if (!_disposed) notifyListeners();
     }
-    if (!_disposed) notifyListeners();
     if (_visible &&
         catalog?.applyStatus == 'applying' &&
         _pollAttempts++ < 30) {

@@ -44,6 +44,8 @@ class _BatchImportDialog extends StatefulWidget {
 
 class _BatchImportDialogState extends State<_BatchImportDialog> {
   late final _items = widget.files.map(_BatchItem.new).toList();
+  // Expansion survives tiles scrolling out of the lazy list's cache.
+  final Set<int> _expanded = <int>{};
   bool _checking = true, _saving = false, _interrupted = false;
   int _checked = 0;
   String _text(String key) => widget.controller.strings.chain(key);
@@ -252,51 +254,69 @@ class _BatchImportDialogState extends State<_BatchImportDialog> {
                 ),
               ),
             const SizedBox(height: 12),
-            for (final (index, item) in _items.indexed)
-              ExpansionTile(
-                key: ValueKey('chain-batch-item-$index'),
-                tilePadding: EdgeInsets.zero,
-                title: Text(
-                  item.file.name.isEmpty
-                      ? '${widget.controller.strings.chainSourceLabel(widget.source)} ${index + 1}'
-                      : item.file.name,
-                ),
-                subtitle: Text(
-                  item.error ??
-                      _text(
-                        item.saved
-                            ? 'batch_saved'
-                            : !item.checked
-                            ? 'checking'
-                            : item.ready
-                            ? 'batch_ready'
-                            : 'batch_pending',
-                      ),
-                ),
-                childrenPadding: const EdgeInsets.only(bottom: 16),
-                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (item.preview case final preview?) ...[
-                    _field(item, item.name, 'name'),
-                    const SizedBox(height: 16),
-                    _ProfileDetails(
-                      profile: preview,
-                      controller: widget.controller,
-                    ),
-                    if (preview.requiresAuth) ...[
-                      _field(item, item.username, 'username'),
-                      _field(item, item.password, 'password', secret: true),
-                    ],
-                    if (preview.requiresKeyPassword)
-                      _field(
-                        item,
-                        item.keyPassword,
-                        'key_password',
-                        secret: true,
-                      ),
-                  ],
-                ],
+            // Bounded lazy list: importing many files must not build every
+            // tile (and its form fields) in one frame. Counts/actions above
+            // and below stay fixed while the items scroll.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.45,
               ),
+              child: ListView.builder(
+                cacheExtent: 600,
+                itemCount: _items.length,
+                itemBuilder: (context, index) {
+                  final item = _items[index];
+                  return ExpansionTile(
+                    key: ValueKey('chain-batch-item-$index'),
+                    initiallyExpanded: _expanded.contains(index),
+                    onExpansionChanged: (expanded) => expanded
+                        ? _expanded.add(index)
+                        : _expanded.remove(index),
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(
+                      item.file.name.isEmpty
+                          ? '${widget.controller.strings.chainSourceLabel(widget.source)} ${index + 1}'
+                          : item.file.name,
+                    ),
+                    subtitle: Text(
+                      item.error ??
+                          _text(
+                            item.saved
+                                ? 'batch_saved'
+                                : !item.checked
+                                ? 'checking'
+                                : item.ready
+                                ? 'batch_ready'
+                                : 'batch_pending',
+                          ),
+                    ),
+                    childrenPadding: const EdgeInsets.only(bottom: 16),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (item.preview case final preview?) ...[
+                        _field(item, item.name, 'name'),
+                        const SizedBox(height: 16),
+                        _ProfileDetails(
+                          profile: preview,
+                          controller: widget.controller,
+                        ),
+                        if (preview.requiresAuth) ...[
+                          _field(item, item.username, 'username'),
+                          _field(item, item.password, 'password', secret: true),
+                        ],
+                        if (preview.requiresKeyPassword)
+                          _field(
+                            item,
+                            item.keyPassword,
+                            'key_password',
+                            secret: true,
+                          ),
+                      ],
+                    ],
+                  );
+                },
+              ),
+            ),
           ],
         ),
         actions: [

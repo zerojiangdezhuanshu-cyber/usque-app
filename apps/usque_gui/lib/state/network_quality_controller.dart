@@ -81,10 +81,40 @@ class NetworkQualityController extends ChangeNotifier {
         sampled.difference(now) > staleAfter;
   }
 
+  List<NetworkQualityPoint>? _historyCache;
+  int _historyCacheRevision = -1;
+
+  /// Cached by history revision: every mutation of the quality/counter
+  /// maps (including clear and trim-after-append) bumps the revision, so
+  /// repeat reads in one build neither re-sort nor re-map 300 slots.
   List<NetworkQualityPoint> get history {
     if (_origin == null) return const [];
-    final slots = <int>{..._quality.keys, ..._counters.keys}.toList()..sort();
-    return List.unmodifiable(
+    final cached = _historyCache;
+    if (cached != null && _historyCacheRevision == _historyRevision) {
+      return cached;
+    }
+    // Both maps are SplayTreeMaps: merge their sorted keys in one pass
+    // instead of building a set and sorting it.
+    final slots = <int>[];
+    final qualityKeys = _quality.keys.iterator;
+    final counterKeys = _counters.keys.iterator;
+    var qualityKey = qualityKeys.moveNext() ? qualityKeys.current : null;
+    var counterKey = counterKeys.moveNext() ? counterKeys.current : null;
+    while (qualityKey != null || counterKey != null) {
+      if (counterKey == null ||
+          (qualityKey != null && qualityKey < counterKey)) {
+        slots.add(qualityKey!);
+        qualityKey = qualityKeys.moveNext() ? qualityKeys.current : null;
+      } else if (qualityKey == null || counterKey < qualityKey) {
+        slots.add(counterKey);
+        counterKey = counterKeys.moveNext() ? counterKeys.current : null;
+      } else {
+        slots.add(qualityKey);
+        qualityKey = qualityKeys.moveNext() ? qualityKeys.current : null;
+        counterKey = counterKeys.moveNext() ? counterKeys.current : null;
+      }
+    }
+    final result = List<NetworkQualityPoint>.unmodifiable(
       slots.map((slot) {
         final metrics = _quality[slot];
         return NetworkQualityPoint(
@@ -96,6 +126,9 @@ class NetworkQualityController extends ChangeNotifier {
         );
       }),
     );
+    _historyCache = result;
+    _historyCacheRevision = _historyRevision;
+    return result;
   }
 
   void setEnabled(bool value) {
@@ -129,6 +162,11 @@ class NetworkQualityController extends ChangeNotifier {
   /// history already owns its counters, including in quality-only replies.
   void updateConnection(EngineSnapshot value, {bool observeQuality = true}) {
     if (_disposed) return;
+    final previousConnection = connection;
+    final previousLatest = latest;
+    final previousRevision = _historyRevision;
+    final previousUnavailable = _streamUnavailable;
+    final previousPaused = paused;
     final now = _now();
     final id = value.networkQuality?.connectionInstanceId;
     if (value.isConnected && id != null && _retiredIds.contains(id)) return;
@@ -187,13 +225,29 @@ class NetworkQualityController extends ChangeNotifier {
       }
     }
     _syncTimer();
-    if (_observationVisible) notifyListeners();
+    // Duplicate snapshot deliveries (poll + event) change nothing that a
+    // listener can display; the 1 s tick still repaints age/staleness.
+    if (_observationVisible &&
+        (connection != previousConnection ||
+            !identical(latest, previousLatest) ||
+            _historyRevision != previousRevision ||
+            _streamUnavailable != previousUnavailable ||
+            paused != previousPaused)) {
+      notifyListeners();
+    }
   }
 
   void accept(NetworkQualitySnapshot value) {
     if (_disposed || !_observationVisible) return;
+    final previousLatest = latest;
+    final previousRevision = _historyRevision;
+    final previousUnavailable = _streamUnavailable;
     _acceptQuality(value);
-    notifyListeners();
+    if (!identical(latest, previousLatest) ||
+        _historyRevision != previousRevision ||
+        _streamUnavailable != previousUnavailable) {
+      notifyListeners();
+    }
   }
 
   void _acceptQuality(NetworkQualitySnapshot value) {
@@ -362,8 +416,13 @@ class NetworkQualityController extends ChangeNotifier {
   void _trim() {
     final newest = math.max(_quality.lastKey() ?? 0, _counters.lastKey() ?? 0);
     final oldest = newest - historyCapacity + 1;
-    _quality.removeWhere((slot, _) => slot < oldest);
-    _counters.removeWhere((slot, _) => slot < oldest);
+    // Most appends evict nothing; avoid scanning both maps for them.
+    if ((_quality.firstKey() ?? oldest) < oldest) {
+      _quality.removeWhere((slot, _) => slot < oldest);
+    }
+    if ((_counters.firstKey() ?? oldest) < oldest) {
+      _counters.removeWhere((slot, _) => slot < oldest);
+    }
   }
 
   int get _windowLastSlot {

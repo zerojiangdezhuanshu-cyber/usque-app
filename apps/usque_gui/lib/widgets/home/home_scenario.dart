@@ -6,6 +6,7 @@ import '../../models/scenarios.dart';
 import '../../screens/profiles_hub_screen.dart' show previewAndUseScenario;
 import '../../state/app_controller.dart';
 import '../common.dart';
+import '../listenable_selector.dart';
 
 /// The selected scene, sharing the protection readout's hierarchy and alignment.
 /// With saved scenes it opens a switcher in place; Profiles stays one entry
@@ -98,65 +99,71 @@ class ScenarioHomeLink extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller.scenarios,
-    builder: (context, _) {
-      if (!controller.scenarios.supported) {
-        return const SizedBox.shrink();
-      }
-      final strings = controller.strings;
-      final theme = Theme.of(context);
-      final label = strings.get('scenario_current');
-      final name =
-          controller.scenarios.catalog?.selected?.name ??
-          strings.get('scenario_custom');
-      final muted = theme.colorScheme.onSurfaceVariant;
-      return ActionRow(
-        key: const ValueKey('home-scene-link'),
-        onTap: () => _open(context),
-        padding: EdgeInsets.zero,
-        minHeight: compact ? 48 : 56,
-        child: Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: compact
-              ? ReadoutRow(
-                  label: label,
-                  icon: LucideIcons.layers3,
-                  value: Text(
-                    name,
-                    textAlign: TextAlign.end,
-                    style: theme.textTheme.titleSmall,
-                  ),
-                )
-              : Row(
-                  children: [
-                    ExcludeSemantics(
-                      child: Icon(LucideIcons.layers3, size: 16, color: muted),
-                    ),
-                    const SizedBox(width: UsqueSpace.xs - 2),
-                    Flexible(
-                      child: Wrap(
-                        spacing: UsqueSpace.xs - 2,
-                        children: [
-                          Text(
-                            label,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: muted,
-                            ),
-                          ),
-                          Text(
-                            name,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+  Widget build(BuildContext context) =>
+      // Rebuild only when support, the selected name or the language
+      // changes, not on every scenarios notification.
+      ListenableSelector<({bool supported, String? name, String catalogId})>(
+        listenables: [controller.scenarios],
+        selector: () => (
+          supported: controller.scenarios.supported,
+          name: controller.scenarios.catalog?.selected?.name,
+          catalogId: controller.strings.catalogId,
         ),
+        builder: (context, view) {
+          if (!view.supported) {
+            return const SizedBox.shrink();
+          }
+          final strings = controller.strings;
+          final theme = Theme.of(context);
+          final label = strings.get('scenario_current');
+          final name = view.name ?? strings.get('scenario_custom');
+          final muted = theme.colorScheme.onSurfaceVariant;
+          return ActionRow(
+            key: const ValueKey('home-scene-link'),
+            onTap: () => _open(context),
+            padding: EdgeInsets.zero,
+            minHeight: compact ? 48 : 56,
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: compact
+                  ? ReadoutRow(
+                      label: label,
+                      icon: LucideIcons.layers3,
+                      value: Text(
+                        name,
+                        textAlign: TextAlign.end,
+                        style: theme.textTheme.titleSmall,
+                      ),
+                    )
+                  : Row(
+                      children: [
+                        ExcludeSemantics(
+                          child: Icon(LucideIcons.layers3, size: 16, color: muted),
+                        ),
+                        const SizedBox(width: UsqueSpace.xs - 2),
+                        Flexible(
+                          child: Wrap(
+                            spacing: UsqueSpace.xs - 2,
+                            children: [
+                              Text(
+                                label,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: muted,
+                                ),
+                              ),
+                              Text(
+                                name,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          );
+        },
       );
-    },
-  );
 }

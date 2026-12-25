@@ -43,10 +43,34 @@ class EndpointSubscriptionsController extends ChangeNotifier {
 
   Future<void> Function()? onCatalogChanged;
 
-  Map<String, EndpointProbeResult> probeResultsFor(String subscriptionId) =>
-      Map<String, EndpointProbeResult>.unmodifiable(
-        _probeResults[subscriptionId] ?? const <String, EndpointProbeResult>{},
-      );
+  final Map<String, Map<String, EndpointProbeResult>> _probeResultsCache =
+      {};
+  final Set<String> _probeResultsDirty = {};
+
+  /// Cached unmodifiable view: rows read this on every build, and copying
+  /// up to 512 results each time is pure churn. Every mutation of a
+  /// bucket marks it dirty (see [_markProbeResultsDirty] call sites).
+  Map<String, EndpointProbeResult> probeResultsFor(String subscriptionId) {
+    final cached = _probeResultsCache[subscriptionId];
+    if (cached != null && !_probeResultsDirty.contains(subscriptionId)) {
+      return cached;
+    }
+    final result = Map<String, EndpointProbeResult>.unmodifiable(
+      _probeResults[subscriptionId] ?? const <String, EndpointProbeResult>{},
+    );
+    _probeResultsCache[subscriptionId] = result;
+    _probeResultsDirty.remove(subscriptionId);
+    return result;
+  }
+
+  void _markProbeResultsDirty([String? subscriptionId]) {
+    if (subscriptionId == null) {
+      _probeResultsCache.clear();
+      _probeResultsDirty.clear();
+    } else {
+      _probeResultsDirty.add(subscriptionId);
+    }
+  }
 
   bool isRefreshing(String subscriptionId) =>
       _localRefreshingIds.contains(subscriptionId) ||
@@ -176,18 +200,20 @@ class EndpointSubscriptionsController extends ChangeNotifier {
     _notify();
   }
 
-  void _acceptCatalog(
+  /// Returns whether observable catalogue/error state changed.
+  bool _acceptCatalog(
     Map<String, Object?> reply, {
     int? expectedGen,
     String? observedProbeId,
   }) {
     if (_disposed || (expectedGen != null && expectedGen != _generation)) {
-      return;
+      return false;
     }
     if (!reply.containsKey('revision') && !reply.containsKey('subscriptions')) {
-      return;
+      return false;
     }
     final prevAccountId = catalog?.activeAccountId;
+    var probeStateChanged = false;
     final next = EndpointSubscriptionCatalog.fromMap(reply, previous: catalog);
     if (prevAccountId != null && prevAccountId != next.activeAccountId) {
       _clearProbeState();
@@ -199,12 +225,38 @@ class EndpointSubscriptionsController extends ChangeNotifier {
       // An acknowledged probe may have ended while the event stream was
       // unavailable. A list predating a pending start cannot retire it.
       _retireProbe(observedProbeId);
+      probeStateChanged = true;
       if (activeProbeProgress?.probeId == observedProbeId) {
         activeProbeProgress = null;
       }
     }
+    final previous = catalog;
+    final errorChanged = errorCode != null;
+    // A known-revision reply reuses the subscription list; when every
+    // other field also matches, keep the previous instance so selector
+    // identity survives and callers can skip notifying.
+    if (previous != null &&
+        next.unchanged &&
+        identical(previous.subscriptions, next.subscriptions) &&
+        previous.revision == next.revision &&
+        previous.activeAccountId == next.activeAccountId &&
+        previous.activeAccountTier == next.activeAccountTier &&
+        previous.activeSubscriptionId == next.activeSubscriptionId &&
+        previous.activeEndpointId == next.activeEndpointId &&
+        previous.activeProbeId == next.activeProbeId &&
+        previous.activeProbeSubscriptionId ==
+            next.activeProbeSubscriptionId &&
+        previous.refreshingSubscriptionIds.length ==
+            next.refreshingSubscriptionIds.length &&
+        previous.refreshingSubscriptionIds.containsAll(
+          next.refreshingSubscriptionIds,
+        )) {
+      errorCode = null;
+      return errorChanged || probeStateChanged;
+    }
     catalog = next;
     errorCode = null;
+    return true;
   }
 
   Future<void> refresh({bool force = false}) {
@@ -219,6 +271,7 @@ class EndpointSubscriptionsController extends ChangeNotifier {
             loading = true;
             _notify();
           }
+          var changed = loading;
           try {
             final observedProbe = _pendingProbeStartId == null
                 ? runningProbeId
@@ -228,19 +281,23 @@ class EndpointSubscriptionsController extends ChangeNotifier {
               if (!force && catalog != null && catalog!.revision.isNotEmpty)
                 'known_revision': catalog!.revision,
             });
-            _acceptCatalog(
-              reply,
-              expectedGen: gen,
-              observedProbeId: observedProbe,
-            );
+            changed =
+                _acceptCatalog(
+                  reply,
+                  expectedGen: gen,
+                  observedProbeId: observedProbe,
+                ) ||
+                changed;
           } on Object catch (error) {
             if (gen == _generation) {
-              errorCode = _errorCode(error);
+              final code = _errorCode(error);
+              changed = changed || errorCode != code;
+              errorCode = code;
             }
           } finally {
             if (gen == _generation) {
               loading = false;
-              _notify();
+              if (changed) _notify();
             }
           }
         }).whenComplete(() {
@@ -355,6 +412,7 @@ class EndpointSubscriptionsController extends ChangeNotifier {
           'expected_revision': expectedRevision,
         });
         _probeResults.remove(id);
+        _markProbeResultsDirty(id);
         if (activeProbeProgress?.subscriptionId == id) {
           activeProbeProgress = null;
         }
@@ -578,6 +636,7 @@ class EndpointSubscriptionsController extends ChangeNotifier {
         }
       }
     }
+    _markProbeResultsDirty(subscriptionId);
     _notify();
     try {
       final reply = await _dispatch(gen, <String, Object?>{
@@ -655,8 +714,33 @@ class EndpointSubscriptionsController extends ChangeNotifier {
       progress.subscriptionId,
       () => <String, EndpointProbeResult>{},
     );
+    var resultsChanged = false;
     for (final result in progress.results) {
-      bucket[result.endpointId] = result;
+      final previous = bucket[result.endpointId];
+      if (previous == null ||
+          previous.status != result.status ||
+          previous.rttMs != result.rttMs ||
+          previous.protocol != result.protocol) {
+        bucket[result.endpointId] = result;
+        resultsChanged = true;
+      }
+    }
+    if (resultsChanged) _markProbeResultsDirty(progress.subscriptionId);
+    final previousProgress = activeProbeProgress;
+    final progressUnchanged =
+        !resultsChanged &&
+        previousProgress != null &&
+        previousProgress.probeId == progress.probeId &&
+        previousProgress.subscriptionId == progress.subscriptionId &&
+        previousProgress.state == progress.state &&
+        previousProgress.completed == progress.completed &&
+        previousProgress.total == progress.total &&
+        previousProgress.errorCode == progress.errorCode &&
+        previousProgress.results.length == progress.results.length;
+    if (progressUnchanged &&
+        progress.state == EndpointProbeState.running &&
+        lastProbeErrorCode == null) {
+      return;
     }
     if (progress.state == EndpointProbeState.running) {
       activeProbeProgress = progress;
@@ -702,6 +786,7 @@ class EndpointSubscriptionsController extends ChangeNotifier {
     _pendingProbeStartId = null;
     _probeTargets.clear();
     _probeResults.clear();
+    _markProbeResultsDirty();
     activeProbeProgress = null;
     lastProbeErrorCode = null;
   }

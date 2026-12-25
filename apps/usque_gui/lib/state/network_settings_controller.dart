@@ -45,6 +45,13 @@ class NetworkSettingsController extends ChangeNotifier {
           _lastRuntimeState?.operationId != null &&
           _lastRuntimeState?.status == NetworkSettingsApplyStatus.unknown ||
       _saveAttempts.values.any((attempt) => attempt.unconfirmed);
+  static final RegExp _routingErrorPattern = RegExp(
+    r'ROUTING_RULE_(CONFLICT|INVALID):([a-fA-F0-9:-]+)',
+  );
+  static final RegExp _invalidDomainPattern = RegExp(
+    r'invalid bypass domain at entry (\d+)',
+  );
+
   bool get needsConfirmation =>
       unconfirmed ||
       state?.operationId != null &&
@@ -305,9 +312,7 @@ class NetworkSettingsController extends ChangeNotifier {
           saveError = error.code;
           routingErrorIds = [];
           routingErrorKey = null;
-          final routingError = RegExp(
-            r'ROUTING_RULE_(CONFLICT|INVALID):([a-fA-F0-9:-]+)',
-          ).firstMatch(error.message);
+          final routingError = _routingErrorPattern.firstMatch(error.message);
           if (routingError != null) {
             routingErrorIds = routingError.group(2)!.split(':');
             routingErrorKey = routingError.group(1) == 'CONFLICT'
@@ -319,9 +324,9 @@ class NetworkSettingsController extends ChangeNotifier {
             // A limit names no rule; the screen shows the message on its own.
             routingErrorKey = 'routing_limit';
           }
-          final invalidDomain = RegExp(
-            r'invalid bypass domain at entry (\d+)',
-          ).firstMatch(error.message);
+          final invalidDomain = _invalidDomainPattern.firstMatch(
+            error.message,
+          );
           invalidBypassDomainEntry = invalidDomain == null
               ? null
               : int.tryParse(invalidDomain.group(1)!);
@@ -446,7 +451,8 @@ class NetworkSettingsController extends ChangeNotifier {
   UsqueProfile? confirmed,
 ) {
   final changesExit = fields.any(
-    (field) => const ['chain_exit', 'vpn_gate', 'data_plane'].contains(field),
+    (field) =>
+        field == 'chain_exit' || field == 'vpn_gate' || field == 'data_plane',
   );
   final changesDns = fields.contains('proxy.dns_mode');
   final current = confirmed ?? values;

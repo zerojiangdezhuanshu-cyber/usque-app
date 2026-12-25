@@ -109,9 +109,13 @@ class _LiveDurationState extends State<LiveDuration>
     if (since == null) {
       return const EmptyValue(label: '—');
     }
-    return Text(
-      formatDuration(widget.now().difference(since)),
-      style: widget.style ?? UsqueTheme.readout(context),
+    // Own layer: the once-a-second tick repaints only this readout, not
+    // the surrounding card/page layer.
+    return RepaintBoundary(
+      child: Text(
+        formatDuration(widget.now().difference(since)),
+        style: widget.style ?? UsqueTheme.readout(context),
+      ),
     );
   }
 }

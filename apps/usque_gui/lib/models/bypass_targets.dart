@@ -31,11 +31,14 @@ class BypassTargets {
         }
         cidrs.add('${InternetAddress.fromRawAddress(bytes).address}/$prefix');
       } else {
-        final domain = value.toLowerCase().replaceFirst(RegExp(r'\.$'), '');
+        var domain = value.toLowerCase();
+        if (domain.endsWith('.')) {
+          domain = domain.substring(0, domain.length - 1);
+        }
         if (domain.isEmpty ||
             domain.length > 253 ||
-            RegExp(r'[\s\x00-\x20:/\\?#@%*\[\]]').hasMatch(domain) ||
-            RegExp(r'^[\d.]+$').hasMatch(domain) ||
+            _invalidDomainPattern.hasMatch(domain) ||
+            _numericDomainPattern.hasMatch(domain) ||
             domain
                 .split('.')
                 .any(
@@ -47,9 +50,9 @@ class BypassTargets {
                       label.runes.any(
                         (rune) =>
                             rune < 128 &&
-                            !RegExp(
-                              r'[a-z0-9-]',
-                            ).hasMatch(String.fromCharCode(rune)),
+                            !((rune >= 0x61 && rune <= 0x7a) ||
+                                (rune >= 0x30 && rune <= 0x39) ||
+                                rune == 0x2d),
                       ),
                 )) {
           throw BypassTargetError(index + 1, 'invalid_dns_name');
@@ -63,6 +66,9 @@ class BypassTargets {
     return BypassTargets(cidrs.toList(), domains.toList(), domainLines);
   }
 }
+
+final RegExp _invalidDomainPattern = RegExp(r'[\s\x00-\x20:/\\?#@%*\[\]]');
+final RegExp _numericDomainPattern = RegExp(r'^[\d.]+$');
 
 class BypassTargetError implements Exception {
   const BypassTargetError(this.line, this.messageKey);

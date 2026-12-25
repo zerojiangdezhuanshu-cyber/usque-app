@@ -138,7 +138,12 @@ class _Section extends StatelessWidget {
             ignoring: !interactive,
             child: FadeTransition(
               opacity: opacity,
-              child: SlideTransition(position: offset, child: child),
+              child: SlideTransition(
+                position: offset,
+                // Cache the page as one layer so the fade/slide composites
+                // it instead of re-rasterising its shadows/charts per frame.
+                child: RepaintBoundary(child: child),
+              ),
             ),
           ),
         ),

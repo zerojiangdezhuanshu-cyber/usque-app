@@ -36,6 +36,16 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
   Timer? _iconFlush;
   String? _saveError;
 
+  /// Bumped (batched) as app icons arrive, so only the icon tiles of
+  /// already-built rows rebuild instead of the whole page.
+  final ValueNotifier<int> _iconTick = ValueNotifier<int>(0);
+
+  // Memoised [_visible] filter, keyed by everything it reads.
+  List<InstalledAppInfo>? _visibleApps;
+  String? _visibleQuery;
+  bool? _visibleShowSystem;
+  List<InstalledAppInfo> _visibleCache = const <InstalledAppInfo>[];
+
   @override
   void initState() {
     super.initState();
@@ -50,6 +60,7 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
   void dispose() {
     _searchDebounce?.cancel();
     _iconFlush?.cancel();
+    _iconTick.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -78,17 +89,27 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
     final bytes = await widget.controller.getAppIcon(packageName);
     if (!mounted || bytes == null) return;
     _icons[packageName] = bytes;
-    // Icons arrive one by one for hundreds of apps; batch the rebuilds
-    // instead of rebuilding the whole list per icon.
+    // Icons arrive one by one for hundreds of apps; batch the updates and
+    // repaint only icon tiles, never the whole page per icon.
     _iconFlush ??= Timer(const Duration(milliseconds: 120), () {
       _iconFlush = null;
-      if (mounted) setState(() {});
+      if (mounted) _iconTick.value++;
     });
   }
 
   List<InstalledAppInfo> get _visible {
     final query = _search.text.trim().toLowerCase();
-    return _apps
+    // Rebuilds (checkbox toggles, saving) must not re-filter and
+    // re-lowercase hundreds of labels when nothing the filter reads moved.
+    if (identical(_visibleApps, _apps) &&
+        _visibleQuery == query &&
+        _visibleShowSystem == _showSystem) {
+      return _visibleCache;
+    }
+    _visibleApps = _apps;
+    _visibleQuery = query;
+    _visibleShowSystem = _showSystem;
+    return _visibleCache = _apps
         .where((app) {
           if (!app.hasInternet) return false;
           if (!_showSystem && app.isSystem) return false;
@@ -163,48 +184,51 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
           label: Text(strings.get('save')),
         ),
       ],
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          BannerSlot(
-            child: _saveError == null
-                ? null
-                : WarningBanner(
-                    title: strings.get('error_generic'),
-                    message: _saveError!,
-                    danger: true,
-                  ),
-          ),
-          BannerSlot(
-            child: widget.controller.activeProfile.frontends.tunnel
-                ? null
-                : WarningBanner(
-                    title: strings.get('per_app_proxy'),
-                    message: strings.get('per_app_proxy_tunnel_hint'),
-                  ),
-          ),
-          BannerSlot(
-            child: _mode == PerAppMode.exclude
-                ? WarningBanner(
-                    title: strings.get('per_app_bypass_enable'),
-                    message: strings.get('per_app_bypass_scope'),
-                  )
-                : null,
-          ),
-          BannerSlot(
-            child: _enabled
-                ? WarningBanner(
-                    title: strings.get('lockdown'),
-                    message: strings.get(
-                      _mode == PerAppMode.exclude
-                          ? 'per_app_bypass_lockdown_help'
-                          : 'per_app_proxy_lockdown_help',
-                    ),
-                  )
-                : null,
-          ),
-          PanelStack(
+      // Slivers, not a shrink-wrapped list inside the page column: with
+      // hundreds of installed apps, only rows near the viewport (plus
+      // PageFrame's cacheExtent) build, instead of every row in one frame.
+      slivers: <Widget>[
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              BannerSlot(
+                child: _saveError == null
+                    ? null
+                    : WarningBanner(
+                        title: strings.get('error_generic'),
+                        message: _saveError!,
+                        danger: true,
+                      ),
+              ),
+              BannerSlot(
+                child: widget.controller.activeProfile.frontends.tunnel
+                    ? null
+                    : WarningBanner(
+                        title: strings.get('per_app_proxy'),
+                        message: strings.get('per_app_proxy_tunnel_hint'),
+                      ),
+              ),
+              BannerSlot(
+                child: _mode == PerAppMode.exclude
+                    ? WarningBanner(
+                        title: strings.get('per_app_bypass_enable'),
+                        message: strings.get('per_app_bypass_scope'),
+                      )
+                    : null,
+              ),
+              BannerSlot(
+                child: _enabled
+                    ? WarningBanner(
+                        title: strings.get('lockdown'),
+                        message: strings.get(
+                          _mode == PerAppMode.exclude
+                              ? 'per_app_bypass_lockdown_help'
+                              : 'per_app_proxy_lockdown_help',
+                        ),
+                      )
+                    : null,
+              ),
               // Rows and fields use the shared row inset, so they line up
               // with Settings, which opens this page.
               ContentSection(
@@ -312,15 +336,11 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                   ),
                 ),
               ),
-              if (_enabled)
-                ContentSection(
-                  padding: EdgeInsets.zero,
-                  child: _buildAppList(context, visible),
-                ),
             ],
           ),
-        ],
-      ),
+        ),
+        if (_enabled) ..._appListSlivers(context, visible),
+      ],
     );
   }
 
@@ -360,69 +380,112 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
     );
   }
 
-  Widget _buildAppList(BuildContext context, List<InstalledAppInfo> visible) {
+  /// The app rows as a lazy sliver (16dp below the controls, as the old
+  /// PanelStack spaced them), or the loading/error/empty note in its place.
+  List<Widget> _appListSlivers(
+    BuildContext context,
+    List<InstalledAppInfo> visible,
+  ) {
     final strings = widget.controller.strings;
+    Widget note(Widget child) => SliverToBoxAdapter(
+      child: Padding(padding: const EdgeInsets.only(top: 16), child: child),
+    );
     if (_loading) {
-      return Padding(
-        padding: const EdgeInsets.all(24),
-        child: Row(
-          children: <Widget>[
-            const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
+      return <Widget>[
+        note(
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Row(
+              children: <Widget>[
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 12),
+                Expanded(child: Text(strings.get('per_app_loading'))),
+              ],
             ),
-            const SizedBox(width: 12),
-            Expanded(child: Text(strings.get('per_app_loading'))),
-          ],
+          ),
         ),
-      );
+      ];
     }
     if (_loadError != null) {
-      return Padding(
-        padding: const EdgeInsets.all(24),
-        child: Text(_loadError!),
-      );
+      return <Widget>[
+        note(
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(_loadError!),
+          ),
+        ),
+      ];
     }
     if (visible.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.all(24),
-        child: Text(strings.get('per_app_empty')),
-      );
-    }
-    return ListView.separated(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: visible.length,
-      separatorBuilder: (_, _) =>
-          Divider(height: 1, color: UsqueTokens.of(context).hairline),
-      itemBuilder: (context, index) {
-        final app = visible[index];
-        final icon = _icons[app.packageName];
-        return CheckboxListTile(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: RowInsets.horizontal,
+      return <Widget>[
+        note(
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(strings.get('per_app_empty')),
           ),
-          shape: const RoundedRectangleBorder(),
-          value: _selected.contains(app.packageName),
-          onChanged: _saving
-              ? null
-              : (checked) {
-                  setState(() {
-                    if (checked ?? false) {
-                      _selected.add(app.packageName);
-                    } else {
-                      _selected.remove(app.packageName);
-                    }
-                  });
-                },
-          secondary: SizedBox(
+        ),
+      ];
+    }
+    // Row index by package, so keyed rows keep their elements when the
+    // search filter narrows or reorders the list.
+    final indexByPackage = <String, int>{
+      for (var i = 0; i < visible.length; i++) visible[i].packageName: i * 2,
+    };
+    return <Widget>[
+      SliverPadding(
+        padding: const EdgeInsets.only(top: 16),
+        sliver: SliverList.builder(
+          // Rows interleaved with hairline dividers, as ListView.separated
+          // laid them out before.
+          itemCount: visible.length * 2 - 1,
+          findChildIndexCallback: (key) => key is ValueKey<String>
+              ? indexByPackage[key.value]
+              : null,
+          itemBuilder: (context, index) => index.isOdd
+              ? Divider(height: 1, color: UsqueTokens.of(context).hairline)
+              : _appRow(context, visible[index ~/ 2]),
+        ),
+      ),
+    ];
+  }
+
+  Widget _appRow(BuildContext context, InstalledAppInfo app) {
+    return CheckboxListTile(
+      key: ValueKey<String>(app.packageName),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: RowInsets.horizontal,
+      ),
+      shape: const RoundedRectangleBorder(),
+      value: _selected.contains(app.packageName),
+      onChanged: _saving
+          ? null
+          : (checked) {
+              setState(() {
+                if (checked ?? false) {
+                  _selected.add(app.packageName);
+                } else {
+                  _selected.remove(app.packageName);
+                }
+              });
+            },
+      // Only this tile rebuilds when its icon lands (see [_iconTick]).
+      secondary: ValueListenableBuilder<int>(
+        valueListenable: _iconTick,
+        builder: (context, _, _) {
+          final icon = _icons[app.packageName];
+          return SizedBox(
             width: 36,
             height: 36,
             child: icon == null
                 ? DecoratedBox(
                     decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHigh,
                       borderRadius: BorderRadius.circular(UsqueRadii.chip),
                     ),
                     child: const Icon(LucideIcons.layers3, size: 18),
@@ -437,18 +500,18 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                       cacheHeight: 108,
                     ),
                   ),
-          ),
-          title: Text(app.label),
-          subtitle: Text(
-            app.packageName,
-            style: UsqueTheme.mono(
-              context,
-              size: 11.5,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        );
-      },
+          );
+        },
+      ),
+      title: Text(app.label),
+      subtitle: Text(
+        app.packageName,
+        style: UsqueTheme.mono(
+          context,
+          size: 11.5,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
     );
   }
 }

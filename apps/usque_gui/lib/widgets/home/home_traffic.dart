@@ -45,6 +45,9 @@ typedef _TrafficView = ({
   String noteKey,
   int? minRate,
   int? maxRate,
+  int downloaded,
+  int uploaded,
+  int reconnects,
 });
 
 /// Live rates over one shared chart.
@@ -53,6 +56,15 @@ typedef _TrafficView = ({
 /// rebuild nor starts a timer, probe, persistence operation or upload. The
 /// chart keeps its footprint in every state, so connecting never moves the
 /// page.
+String formatBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  final units = ['KB', 'MB', 'GB', 'TB'];
+  var value = bytes / 1024;
+  var i = 0;
+  while (value >= 1024 && i < units.length - 1) { value /= 1024; i++; }
+  return '${value.toStringAsFixed(value >= 100 ? 0 : 1)} ${units[i]}';
+}
+
 class HomeTrafficCard extends StatelessWidget {
   const HomeTrafficCard({
     required this.controller,
@@ -113,6 +125,9 @@ class HomeTrafficCard extends StatelessWidget {
       noteKey: homeTrafficNoteKey(controller, hasSamples: minRate != null),
       minRate: minRate,
       maxRate: maxRate,
+      downloaded: connected ? snapshot.downloadedBytes : 0,
+      uploaded: connected ? snapshot.uploadedBytes : 0,
+      reconnects: snapshot.reconnectCount,
     );
   }
 
@@ -201,6 +216,17 @@ class HomeTrafficCard extends StatelessWidget {
       runSpacing: UsqueSpace.s,
       children: [rate(true), rate(false)],
     );
+    final totals = view.connected
+        ? Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '本次会话 ↓${formatBytes(view.downloaded)} ↑${formatBytes(view.uploaded)}'
+              '${view.reconnects > 0 ? ' · 重连 ${view.reconnects} 次' : ''}',
+              key: const ValueKey('home-traffic-totals'),
+              style: theme.textTheme.bodySmall?.copyWith(color: muted),
+            ),
+          )
+        : const SizedBox.shrink();
     final largeText = MediaQuery.textScalerOf(context).scale(14) > 21;
     final Widget header;
     if (compact || largeText) {
@@ -232,6 +258,7 @@ class HomeTrafficCard extends StatelessWidget {
           ],
           const SizedBox(height: UsqueSpace.s),
           rates,
+          totals,
         ],
       );
     } else {

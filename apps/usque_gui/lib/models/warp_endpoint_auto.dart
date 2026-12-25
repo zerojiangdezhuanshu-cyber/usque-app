@@ -121,21 +121,33 @@ class WarpEndpointProbe {
   }
 
   String get label => '${candidate.label} · ${candidate.key}';
-  String detail(int? ovpnMs, {bool china = false}) => avgMs == null
-      ? '不可达（丢包 $lossPercent%）'
-      : '延迟 ${avgMs}ms（p95 ${p95Ms}）· 抖动 ${jitterMs}ms · 丢包 $lossPercent%'
-          '${candidate.h3 ? ' · QUIC${udpResponded == true ? '通' : '未响应'}' : ' · 仅H2'}'
-          '${ipv6Ms != null ? ' · IPv6 ${ipv6Ms}ms' : ''}'
-          ' · 分 ${score(ovpnMs, china: china).round()}'
-          '${ovpnMs != null ? ' · 全路径估 ${(avgMs! + ovpnMs)}ms' : ''}';
+  String detail(int? ovpnMs, {bool china = false}) {
+    final avg = avgMs;
+    if (avg == null) return '不可达（丢包 $lossPercent%）';
+    return '延迟 ${avg}ms（p95 ${p95Ms}）· 抖动 ${jitterMs}ms · 丢包 $lossPercent%'
+        '${candidate.h3 ? ' · QUIC${udpResponded == true ? '通' : '未响应'}' : ' · 仅H2'}'
+        '${ipv6Ms != null ? ' · IPv6 ${ipv6Ms}ms' : ''}'
+        ' · 分 ${score(ovpnMs, china: china).round()}'
+        '${ovpnMs != null ? ' · 全路径估 ${(avg + ovpnMs)}ms' : ''}';
+  }
+}
+
+/// Scores are computed once per probe, not once per comparison: score()
+/// re-derives avg/p95/jitter from the samples on every call.
+List<WarpEndpointProbe> _rankByScore(
+  Iterable<WarpEndpointProbe> probes,
+  double Function(WarpEndpointProbe probe) scoreOf,
+) {
+  final scored = <(WarpEndpointProbe, double)>[
+    for (final probe in probes) (probe, scoreOf(probe)),
+  ]..sort((a, b) => a.$2.compareTo(b.$2));
+  return [for (final entry in scored) entry.$1];
 }
 
 List<WarpEndpointProbe> rankWarpEndpoints(
         List<WarpEndpointProbe> probes, int? ovpnMs,
         {bool china = false}) =>
-    List<WarpEndpointProbe>.of(probes)
-      ..sort((a, b) =>
-          a.score(ovpnMs, china: china).compareTo(b.score(ovpnMs, china: china)));
+    _rankByScore(probes, (p) => p.score(ovpnMs, china: china));
 
 /// 故障转移名单：排名前 [n] 个可达端点，当前死了按序顶上。
 List<WarpEndpointProbe> warpFailoverList(List<WarpEndpointProbe> ranked,
@@ -219,9 +231,16 @@ class WarpEndpointHistoryEntry {
 /// 两段式探测——第一段每候选 1 次快速采样并行筛，第二段前 24 名 5 次精测。
 /// 443 主端口；8443/4443 备用只测 .2（抗封锁保命，不铺开拖慢）。
 /// 找不到 50ms 就如实显示最优实际延迟，不造假。
+List<WarpEndpointCandidate>? _expandedCandidatesCache;
+
 List<WarpEndpointCandidate> warpEndpointCandidatesExpanded(
     {bool lowLatencyHunt = true}) {
   if (!lowLatencyHunt) return warpEndpointCandidates;
+  // 4000+ candidates with interpolated labels; rebuilding them for every
+  // scan (and every key lookup map) is wasted allocation. Callers only
+  // iterate, so one unmodifiable list is shared.
+  final cached = _expandedCandidatesCache;
+  if (cached != null) return cached;
   final out = <WarpEndpointCandidate>[];
   // 真穷举（v2.0）：引擎允许的全部组合——198/199 全段 .0-.255 ×
   // 全部 7 个端口（443+6 备用，不同端口 anycast 落点不同）= 3584；
@@ -252,7 +271,8 @@ List<WarpEndpointCandidate> warpEndpointCandidatesExpanded(
       }
     }
   }
-  return out;
+  return _expandedCandidatesCache =
+      List<WarpEndpointCandidate>.unmodifiable(out);
 }
 
 /// Cloudflare 日本机房 colo（trace 实测判定，绝不用 ipinfo 注册地冒充）。
@@ -529,20 +549,22 @@ double warpBuffScore(WarpEndpointProbe p, int? ovpnMs, WarpBuffSettings w,
 List<WarpEndpointProbe> rankWarpBuff(List<WarpEndpointProbe> probes,
     int? ovpnMs, WarpBuffSettings w,
     {bool china = false, Map<String, String> countryByKey = const {}}) {
-  final list = List<WarpEndpointProbe>.of(probes);
-  list.sort((a, b) => warpBuffScore(a, ovpnMs, w,
-          china: china, country: countryByKey[a.candidate.key] ?? '')
-      .compareTo(warpBuffScore(b, ovpnMs, w,
-          china: china, country: countryByKey[b.candidate.key] ?? '')));
-  return list;
+  return _rankByScore(
+    probes,
+    (p) => warpBuffScore(p, ovpnMs, w,
+        china: china, country: countryByKey[p.candidate.key] ?? ''),
+  );
 }
 
 /// H2 / H3 分组（手动选择列表）：H3=.1/.2 且 QUIC 有响应或可测；
 /// 其余归 H2。组内已按 Buff 分排序。
 ({List<WarpEndpointProbe> h3, List<WarpEndpointProbe> h2}) warpH2H3Groups(
     List<WarpEndpointProbe> ranked) {
-  final h3 = ranked.where((p) => p.candidate.h3).toList();
-  final h2 = ranked.where((p) => !p.candidate.h3).toList();
+  final h3 = <WarpEndpointProbe>[];
+  final h2 = <WarpEndpointProbe>[];
+  for (final probe in ranked) {
+    (probe.candidate.h3 ? h3 : h2).add(probe);
+  }
   return (h3: h3, h2: h2);
 }
 
@@ -561,26 +583,28 @@ Map<String, List<WarpEndpointProbe>> warpCountryGroups(
 /// 四国节点排名：只留日韩台港 colo，严格延迟升序（最低延迟为主）。
 List<WarpEndpointProbe> rankWarpTarget(
     List<WarpEndpointProbe> probes, Map<String, String> coloByKey) {
-  final list = probes
-      .where((p) => warpIsTargetColo(coloByKey[p.candidate.key]))
-      .toList();
-  list.sort((a, b) =>
-      warpLatencyScore(a).compareTo(warpLatencyScore(b)));
-  return list;
+  return _rankByScore(
+    probes.where((p) => warpIsTargetColo(coloByKey[p.candidate.key])),
+    warpLatencyScore,
+  );
 }
 
 /// 按国家分组（日韩台港固定序），组内延迟升序；空组不出现。
 Map<String, List<WarpEndpointProbe>> warpTargetCountryGroups(
     List<WarpEndpointProbe> probes, Map<String, String> coloByKey) {
   final ranked = rankWarpTarget(probes, coloByKey);
-  final out = <String, List<WarpEndpointProbe>>{};
-  for (final country in warpTargetCountries) {
-    final group = ranked
-        .where((p) => warpCountryOfColo(coloByKey[p.candidate.key]) == country)
-        .toList();
-    if (group.isNotEmpty) out[country] = group;
+  final byCountry = <String, List<WarpEndpointProbe>>{};
+  for (final probe in ranked) {
+    final country = warpCountryOfColo(coloByKey[probe.candidate.key]);
+    if (country != null) {
+      byCountry.putIfAbsent(country, () => <WarpEndpointProbe>[]).add(probe);
+    }
   }
-  return out;
+  return <String, List<WarpEndpointProbe>>{
+    for (final country in warpTargetCountries)
+      if (byCountry[country] case final group? when group.isNotEmpty)
+        country: group,
+  };
 }
 
 /// 达标节点：四国 colo 且最低延迟 ≤ target（默认 50ms）。其余不算达标，
@@ -642,12 +666,10 @@ List<WarpEndpointProbe> rankWarpJapan(
   Map<String, String> coloByKey,
   Map<String, WarpSpeedResult> speedByKey,
 ) {
-  final jp = probes
-      .where((p) => warpIsJapanColo(coloByKey[p.candidate.key]))
-      .toList();
-  jp.sort((a, b) => warpCombinedScore(a, speedByKey[a.candidate.key])
-      .compareTo(warpCombinedScore(b, speedByKey[b.candidate.key])));
-  return jp;
+  return _rankByScore(
+    probes.where((p) => warpIsJapanColo(coloByKey[p.candidate.key])),
+    (p) => warpCombinedScore(p, speedByKey[p.candidate.key]),
+  );
 }
 
 /// 故障转移下一个日本节点：排名中当前之后的第一个可达；当前不在榜取榜首。

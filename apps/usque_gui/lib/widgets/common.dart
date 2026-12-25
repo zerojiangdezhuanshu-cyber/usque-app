@@ -22,6 +22,7 @@ class PageFrame extends StatelessWidget {
     this.fillViewport = false,
     this.contentWidth = maxContentWidth,
     this.actions = const <Widget>[],
+    this.compactDesktopSidebar = false,
     super.key,
   }) : assert((child == null) != (slivers == null)),
        assert(!fillViewport || child != null);
@@ -44,13 +45,21 @@ class PageFrame extends StatelessWidget {
   final double contentWidth;
   final List<Widget> actions;
 
+  /// The shell is showing its compact desktop sidebar beside this page, so
+  /// the page gutter tightens to give the content the width back.
+  final bool compactDesktopSidebar;
+
   static const double maxContentWidth = 1120;
   static const double _bottomMargin = 48;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final double gutter = MediaQuery.sizeOf(context).width < 600 ? 20 : 36;
+    final double gutter = MediaQuery.sizeOf(context).width < 600
+        ? 20
+        : compactDesktopSidebar
+        ? 24
+        : 36;
     Widget content(double minHeight) => SliverToBoxAdapter(
       child: Align(
         alignment: Alignment.topCenter,
@@ -187,6 +196,7 @@ class SubPage extends StatelessWidget {
     this.actions = const <Widget>[],
     this.bottomBar,
     this.contentWidth = PageFrame.maxContentWidth,
+    this.compactDesktopSidebar = false,
     super.key,
   }) : assert((child == null) != (slivers == null));
 
@@ -199,12 +209,16 @@ class SubPage extends StatelessWidget {
   final Widget? bottomBar;
   final double contentWidth;
 
+  /// Forwarded to [PageFrame.compactDesktopSidebar].
+  final bool compactDesktopSidebar;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       bottomNavigationBar: bottomBar,
       body: SafeArea(
         child: PageFrame(
+          compactDesktopSidebar: compactDesktopSidebar,
           contentWidth: contentWidth,
           title: title,
           subtitle: subtitle,
@@ -630,9 +644,13 @@ class _ActionRowState extends State<ActionRow> {
           scale: _pressed ? 0.985 : 1,
           duration: UsqueMotion.of(context, UsqueMotion.fast),
           curve: UsqueMotion.standard,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: widget.minHeight),
-            child: Padding(padding: widget.padding, child: widget.child),
+          // Press scale composites the cached row layer instead of
+          // re-rasterising its text/icons every animation frame.
+          child: RepaintBoundary(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: widget.minHeight),
+              child: Padding(padding: widget.padding, child: widget.child),
+            ),
           ),
         ),
       ),
@@ -987,6 +1005,12 @@ class _PanelState extends State<Panel> {
       clipBehavior: Clip.antiAlias,
       child: panelChild,
     );
+    // Cache the panel content as its own layer: live values inside then
+    // repaint without re-rasterising the glass gradient/shadow or the
+    // surrounding page, and scrolling composites the cached layer. The
+    // boundary sits inside the decoration so the soft shadow (which
+    // paints outside the panel bounds) is never clipped by it.
+    final cachedMaterial = RepaintBoundary(child: material);
     Widget content = interactive
         ? AnimatedScale(
             scale: _pressed ? 0.985 : 1,
@@ -996,10 +1020,10 @@ class _PanelState extends State<Panel> {
               duration: UsqueMotion.of(context, UsqueMotion.fast),
               curve: UsqueMotion.standard,
               decoration: decoration,
-              child: material,
+              child: cachedMaterial,
             ),
           )
-        : DecoratedBox(decoration: decoration, child: material);
+        : DecoratedBox(decoration: decoration, child: cachedMaterial);
 
     if (widget.accent != null) {
       content = Stack(

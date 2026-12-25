@@ -844,17 +844,28 @@ class ProxySettings {
   List<String> get httpListeners => List<String>.unmodifiable(
     _httpListeners ?? ['$httpIpv4:$httpPort', '[$httpIpv6]:$httpPort'],
   );
-  bool get hasCustomSocksListeners => !listEquals(socksListeners, [
-    '$socksIpv4:$socksPort',
-    '[$socksIpv6]:$socksPort',
-  ]);
-  bool get hasCustomHttpListeners => !listEquals(httpListeners, [
-    '$httpIpv4:$httpPort',
-    '[$httpIpv6]:$httpPort',
-  ]);
+  bool get hasCustomSocksListeners {
+    final listeners = _socksListeners;
+    if (listeners == null) return false;
+    return listeners.length != 2 ||
+        listeners[0] != '$socksIpv4:$socksPort' ||
+        listeners[1] != '[$socksIpv6]:$socksPort';
+  }
+
+  bool get hasCustomHttpListeners {
+    final listeners = _httpListeners;
+    if (listeners == null) return false;
+    return listeners.length != 2 ||
+        listeners[0] != '$httpIpv4:$httpPort' ||
+        listeners[1] != '[$httpIpv6]:$httpPort';
+  }
+
+  static final RegExp _listenerPattern = RegExp(
+    r'^(?:\[([^\]]+)\]|([^:]+)):(\d+)$',
+  );
 
   static ({String host, int port})? parseListener(String value) {
-    final match = RegExp(r'^(?:\[([^\]]+)\]|([^:]+)):(\d+)$').firstMatch(value);
+    final match = _listenerPattern.firstMatch(value);
     if (match == null) return null;
     final host = match.group(1) ?? match.group(2)!;
     final address = InternetAddress.tryParse(host);
@@ -872,13 +883,25 @@ class ProxySettings {
 
   bool get hasAuth => authUsername.isNotEmpty;
 
-  bool get exposesLan {
-    return [...socksListeners, ...httpListeners].any((listener) {
-      final address = parseListener(listener)?.host;
-      return address == null ||
-          !(InternetAddress.tryParse(address)?.isLoopback ?? false);
-    });
+  /// Bounded memo: this runs in build paths and re-parsing listeners
+  /// (regex + address parse) for the same strings is wasted work.
+  static final Map<String, bool> _listenerExposesCache = {};
+
+  static bool _listenerExposes(String listener) {
+    final cached = _listenerExposesCache[listener];
+    if (cached != null) return cached;
+    final address = parseListener(listener)?.host;
+    final exposes =
+        address == null ||
+        !(InternetAddress.tryParse(address)?.isLoopback ?? false);
+    if (_listenerExposesCache.length >= 256) _listenerExposesCache.clear();
+    _listenerExposesCache[listener] = exposes;
+    return exposes;
   }
+
+  bool get exposesLan =>
+      socksListeners.any(_listenerExposes) ||
+      httpListeners.any(_listenerExposes);
 
   ProxySettings copyWith({
     String? socksIpv4,
@@ -960,6 +983,11 @@ class ProxySettings {
     };
   }
 }
+
+final RegExp _profileIdPattern = RegExp(
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+  r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+);
 
 class UsqueProfile {
   static const defaultMasqueConnections = 8; // v2.0 吞吐真默认（引擎上限）
@@ -1231,10 +1259,7 @@ class UsqueProfile {
   factory UsqueProfile.fromMap(Map<String, Object?> map) {
     final id = _string(map, 'id').trim();
     final name = _string(map, 'name').trim();
-    if (!RegExp(
-      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
-      r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
-    ).hasMatch(id)) {
+    if (!_profileIdPattern.hasMatch(id)) {
       throw const FormatException('Invalid profile ID');
     }
     if (name.isEmpty || name.runes.length > 64) {
@@ -1399,14 +1424,25 @@ List<String> _stringList(Map<String, Object?> map, String key) {
       .toList(growable: false);
 }
 
+/// Name lookups by enum type, built once: profile/snapshot parsing
+/// resolves a dozen enums per object and linear scans added up.
+final Map<Type, Map<String, Enum>> _enumByNameCache = {};
+
+Map<String, Enum> _enumNames<T extends Enum>(List<T> values) =>
+    _enumByNameCache[T] ??= <String, Enum>{
+      for (final value in values) value.name: value,
+    };
+
 T _enumByName<T extends Enum>(List<T> values, String name) {
-  for (final value in values) {
-    if (value.name == name) {
-      return value;
-    }
+  final value = _enumNames<T>(values)[name];
+  if (value == null) {
+    throw FormatException('Unknown enum value: $name');
   }
-  throw FormatException('Unknown enum value: $name');
+  return value as T;
 }
+
+T? _enumNameOrNull<T extends Enum>(List<T> values, Object? raw) =>
+    raw is String ? _enumNames<T>(values)[raw] as T? : null;
 
 Map<Object?, Object?> _objectMap(Object? value) => value is Map
     ? Map<Object?, Object?>.from(value)
@@ -1425,14 +1461,8 @@ int? _mapNullableInt(Map<Object?, Object?> map, String key) {
 String _mapString(Map<Object?, Object?> map, String key) =>
     map[key] is String ? map[key]! as String : '';
 
-T _enumNameOr<T extends Enum>(List<T> values, Object? raw, T fallback) {
-  final name = raw is String ? raw : null;
-  if (name == null) return fallback;
-  return values.firstWhere(
-    (value) => value.name == name,
-    orElse: () => fallback,
-  );
-}
+T _enumNameOr<T extends Enum>(List<T> values, Object? raw, T fallback) =>
+    _enumNameOrNull<T>(values, raw) ?? fallback;
 
 class ExitInfo {
   const ExitInfo({
@@ -1672,7 +1702,51 @@ class NetworkConnectionMetrics {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is NetworkConnectionMetrics && listEquals(_values, other._values);
+      other is NetworkConnectionMetrics &&
+          latestRttMilliseconds == other.latestRttMilliseconds &&
+          latestRttAvailability == other.latestRttAvailability &&
+          smoothedRttMilliseconds == other.smoothedRttMilliseconds &&
+          minimumRttMilliseconds == other.minimumRttMilliseconds &&
+          rttVarianceMilliseconds == other.rttVarianceMilliseconds &&
+          intervalLossBasisPoints == other.intervalLossBasisPoints &&
+          congestionWindowBytes == other.congestionWindowBytes &&
+          bytesInFlight == other.bytesInFlight &&
+          sendRateBitsPerSecond == other.sendRateBitsPerSecond &&
+          packetsLost == other.packetsLost &&
+          bytesLost == other.bytesLost &&
+          tunSinkDropCount == other.tunSinkDropCount &&
+          quicDatagramDropCount == other.quicDatagramDropCount &&
+          queueOldestAgeMilliseconds == other.queueOldestAgeMilliseconds &&
+          currentPmtuBytes == other.currentPmtuBytes &&
+          migrationAttemptCount == other.migrationAttemptCount &&
+          migrationSuccessCount == other.migrationSuccessCount &&
+          migrationFailureCount == other.migrationFailureCount &&
+          lastMigrationDurationMilliseconds == other.lastMigrationDurationMilliseconds &&
+          udpSendSyscallCount == other.udpSendSyscallCount &&
+          udpRecvSyscallCount == other.udpRecvSyscallCount &&
+          udpDatagramSentCount == other.udpDatagramSentCount &&
+          udpDatagramReceivedCount == other.udpDatagramReceivedCount &&
+          packetBufferPoolHitCount == other.packetBufferPoolHitCount &&
+          packetBufferPoolMissCount == other.packetBufferPoolMissCount &&
+          h2FlowControlStallCount == other.h2FlowControlStallCount &&
+          h2FlowControlStallTotalMilliseconds == other.h2FlowControlStallTotalMilliseconds &&
+          h2FlowControlStallMaxMilliseconds == other.h2FlowControlStallMaxMilliseconds &&
+          h2StreamReceiveWindowBytes == other.h2StreamReceiveWindowBytes &&
+          h2ConnectionReceiveWindowBytes == other.h2ConnectionReceiveWindowBytes &&
+          directDnsSuccessCount == other.directDnsSuccessCount &&
+          directDnsFailureCount == other.directDnsFailureCount &&
+          directDnsTimeoutCount == other.directDnsTimeoutCount &&
+          directDnsLastRttMilliseconds == other.directDnsLastRttMilliseconds &&
+          pmtuChangeCount == other.pmtuChangeCount &&
+          pmtuRevalidationFailureCount == other.pmtuRevalidationFailureCount &&
+          pmtuSendTooLargeCount == other.pmtuSendTooLargeCount &&
+          smoothedRttAvailability == other.smoothedRttAvailability &&
+          minimumRttAvailability == other.minimumRttAvailability &&
+          rttVarianceAvailability == other.rttVarianceAvailability &&
+          intervalLossAvailability == other.intervalLossAvailability &&
+          congestionWindowAvailability == other.congestionWindowAvailability &&
+          bytesInFlightAvailability == other.bytesInFlightAvailability &&
+          sendRateAvailability == other.sendRateAvailability;
 
   @override
   int get hashCode => Object.hashAll(_values);
@@ -2780,12 +2854,8 @@ class EngineSnapshot {
       phase == ConnectionPhase.disconnecting;
 
   factory EngineSnapshot.fromMap(Map<Object?, Object?> map) {
-    ConnectionPhase parsePhase(String? value) {
-      return ConnectionPhase.values.firstWhere(
-        (phase) => phase.name == value,
-        orElse: () => ConnectionPhase.error,
-      );
-    }
+    ConnectionPhase parsePhase(String? value) =>
+        _enumNameOr(ConnectionPhase.values, value, ConnectionPhase.error);
 
     final connectedAt = map['connected_at'] as String?;
     return EngineSnapshot(
@@ -2802,11 +2872,10 @@ class EngineSnapshot {
       vpnGate: map['vpn_gate'] is Map
           ? VpnGateStatus.fromMap(map['vpn_gate'] as Map)
           : const VpnGateStatus(),
-      sessionCongestionControl: CongestionControlAlgorithm.values
-          .where(
-            (algorithm) => algorithm.name == map['session_congestion_control'],
-          )
-          .firstOrNull,
+      sessionCongestionControl: _enumNameOrNull(
+        CongestionControlAlgorithm.values,
+        map['session_congestion_control'],
+      ),
       transport: map['transport'] as String?,
       addressFamily: map['address_family'] as String?,
       connectedAt: connectedAt == null ? null : DateTime.tryParse(connectedAt),
@@ -2847,13 +2916,15 @@ class EngineSnapshot {
           (map['frontends'] as List?)
               ?.whereType<Map<Object?, Object?>>()
               .map((value) {
-                final kind = FrontendKind.values.firstWhere(
-                  (item) => item.name == value['kind'],
-                  orElse: () => FrontendKind.tunnel,
+                final kind = _enumNameOr(
+                  FrontendKind.values,
+                  value['kind'],
+                  FrontendKind.tunnel,
                 );
-                final phase = FrontendPhase.values.firstWhere(
-                  (item) => item.name == value['phase'],
-                  orElse: () => FrontendPhase.error,
+                final phase = _enumNameOr(
+                  FrontendPhase.values,
+                  value['phase'],
+                  FrontendPhase.error,
                 );
                 return FrontendRuntimeStatus(
                   kind: kind,

@@ -7,6 +7,14 @@ import '../models/app_models.dart';
 import '../state/app_controller.dart';
 import 'chain_source_icon.dart';
 import 'common.dart';
+import 'controller_selector.dart';
+
+typedef _PickerView = ({String catalogId, EngineCapabilities? capabilities});
+
+_PickerView _select(AppController controller) => (
+  catalogId: controller.strings.catalogId,
+  capabilities: controller.engineCapabilities,
+);
 
 /// The fixed exit sources, with a compact picker on narrow layouts.
 ///
@@ -81,8 +89,11 @@ class ChainSourcePicker extends StatelessWidget {
       sheetAnimationStyle: UsqueMotion.reduced(context)
           ? AnimationStyle.noAnimation
           : null,
-      builder: (context) => ListenableBuilder(
-        listenable: controller,
+      // Only the catalog/capabilities affect the sheet; a plain
+      // ListenableBuilder would rebuild it on every stats tick.
+      builder: (context) => ControllerSelector<_PickerView>(
+        controller: controller,
+        selector: _select,
         builder: (context, _) {
           return SafeArea(
             top: false,
@@ -161,8 +172,9 @@ class ChainSourcePicker extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
+  Widget build(BuildContext context) => ControllerSelector<_PickerView>(
+    controller: controller,
+    selector: _select,
     builder: (context, _) {
       final strings = controller.strings;
       final theme = Theme.of(context);

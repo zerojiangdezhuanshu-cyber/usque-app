@@ -916,11 +916,15 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final entry in groups)
-          _countryGroupCard(
-            entry,
-            current,
-            marker,
-            onlyGroup: groups.length == 1,
+          // Isolate each card's glow/shadow paint from its neighbours
+          // while scrolling the library.
+          RepaintBoundary(
+            child: _countryGroupCard(
+              entry,
+              current,
+              marker,
+              onlyGroup: groups.length == 1,
+            ),
           ),
       ],
     );
@@ -935,23 +939,29 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
     final group = entry.group;
     final items = entry.items;
     final total = items.length;
-    final hasSelected = items.any((p) => p.id == _draft.profileId);
-    final hasCurrent =
-        current != null && items.any((p) => p.id == current.id);
+    // One pass for focus state: this runs per group on every rebuild, and
+    // a library can hold hundreds of configurations.
+    var hasSelected = false;
+    var hasCurrent = false;
+    // The selected/current row is never hidden behind “显示更多”: the
+    // visible page stretches just far enough to include it.
+    var focusEnd = 0;
+    for (var index = 0; index < total; index++) {
+      final id = items[index].id;
+      if (id == _draft.profileId) {
+        hasSelected = true;
+        focusEnd = index + 1;
+      }
+      if (current != null && id == current.id) {
+        hasCurrent = true;
+        focusEnd = index + 1;
+      }
+    }
     final expanded = _groupExpanded(
       group,
       hasFocus: hasSelected || hasCurrent,
       onlyGroup: onlyGroup,
     );
-    // The selected/current row is never hidden behind “显示更多”: the
-    // visible page stretches just far enough to include it.
-    var focusEnd = 0;
-    for (var index = 0; index < total; index++) {
-      if (items[index].id == _draft.profileId ||
-          items[index].id == current?.id) {
-        focusEnd = index + 1;
-      }
-    }
     var visible = _groupVisibleCounts[group.key] ?? chainGroupPageSize;
     if (visible < focusEnd) visible = focusEnd;
     if (visible > total) visible = total;

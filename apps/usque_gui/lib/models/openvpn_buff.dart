@@ -100,12 +100,16 @@ class OvpnAnalysis {
     return set;
   }
 
-  bool get isTcp => publishedProtos.contains('tcp') && !publishedProtos.contains('udp');
-  bool get isUdp => !publishedProtos.contains('tcp');
+  bool get _hasTcp =>
+      globalProto == 'tcp' || remotes.any((r) => r.proto == 'tcp');
+  bool get _hasUdp =>
+      globalProto == 'udp' || remotes.any((r) => r.proto == 'udp');
+  bool get isTcp => _hasTcp && !_hasUdp;
+  bool get isUdp => !_hasTcp;
 }
 
 final RegExp _lineBreaks = RegExp(r'\r?\n');
-final RegExp _whitespace = _whitespace;
+final RegExp _whitespace = RegExp(r'\s+');
 
 OvpnAnalysis analyzeOvpn(String ovpn) {
   final remotes = <OvpnRemote>[];
@@ -116,6 +120,9 @@ OvpnAnalysis analyzeOvpn(String ovpn) {
   var inBlock = false;
   for (final raw in ovpn.split(_lineBreaks)) {
     final line = raw.trim();
+    // Inline cert/key blocks are long base64 lines; only tag lines and
+    // directive lines need lowercasing.
+    if (inBlock && !line.startsWith('<')) continue;
     final lower = line.toLowerCase();
     if (lower.startsWith('<') && !lower.startsWith('</')) inBlock = true;
     if (lower.startsWith('</')) inBlock = false;
@@ -641,6 +648,10 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   var inBlock = false;
   for (final raw in ovpn.split(_lineBreaks)) {
     final line = raw.trim();
+    if (inBlock && !line.startsWith('<')) {
+      kept.add(raw);
+      continue;
+    }
     final lower = line.toLowerCase();
     if (lower.startsWith('<') && !lower.startsWith('</')) inBlock = true;
     final wasBlock = inBlock;
@@ -675,14 +686,23 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       if (parts.length < 3) return rankedRemotes.length;
       return rankByKey['${parts[1]}:${parts[2]}'] ?? rankedRemotes.length;
     }
-    remoteLines.sort((x, y) => rankOf(x).compareTo(rankOf(y)));
+
+    final rankedLines = <(String, int)>[
+      for (final line in remoteLines) (line, rankOf(line)),
+    ]..sort((x, y) => x.$2.compareTo(y.$2));
+    remoteLines
+      ..clear()
+      ..addAll(rankedLines.map((entry) => entry.$1));
   }
   // 双公开时按偏好重排 remote（只重排，不增删不改端口/协议）。
   if (b.preferProto != 'auto' && a.publishedProtos.length > 1) {
-    remoteLines.sort((x, y) {
-      int rank(String l) => l.toLowerCase().contains(b.preferProto) ? 0 : 1;
-      return rank(x).compareTo(rank(y));
-    });
+    final preferred = <(String, int)>[
+      for (final line in remoteLines)
+        (line, line.toLowerCase().contains(b.preferProto) ? 0 : 1),
+    ]..sort((x, y) => x.$2.compareTo(y.$2));
+    remoteLines
+      ..clear()
+      ..addAll(preferred.map((entry) => entry.$1));
   }
   final isTcp = a.isTcp;
   final ranked = b.dialStrategy == 'ranked';

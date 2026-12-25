@@ -159,9 +159,14 @@ void _wipeIfMutable(Uint8List bytes) {
 }
 
 /// A file name for display: no control characters and a bounded length.
+final RegExp _controlCharacters = RegExp(r'[\u0000-\u001f\u007f]');
+final RegExp _controlOwnerToken = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+);
+
 String _displayName(Object? raw) {
   final name = raw is String
-      ? raw.replaceAll(RegExp(r'[\u0000-\u001f\u007f]'), ' ').trim()
+      ? raw.replaceAll(_controlCharacters, ' ').trim()
       : '';
   return name.runes.length <= 96
       ? name
@@ -588,10 +593,7 @@ class MethodChannelEngineClient
   Future<String> beginControlOperation() async {
     final value = await _invoke<Map<Object?, Object?>>('beginControlOperation');
     final token = value?['owner_token'];
-    if (token is! String ||
-        !RegExp(
-          r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
-        ).hasMatch(token)) {
+    if (token is! String || !_controlOwnerToken.hasMatch(token)) {
       throw const EngineException(
         'ENGINE_IPC_UNAVAILABLE',
         'The Android control owner was not confirmed.',

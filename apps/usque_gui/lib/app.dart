@@ -81,6 +81,23 @@ class _UsqueBootstrapState extends State<UsqueBootstrap>
   late final AppController controller;
   late final PlatformShellBridge shellBridge;
 
+  // Identical widget instances: a bootstrap rebuild that only flips
+  // uiVisible/theme/locale must not rebuild the whole shell/onboarding
+  // subtree. Both screens listen to the controller themselves, and
+  // theme/locale/text-scaler reach them through inherited widgets, which
+  // notify dependents even when the widget instance is unchanged.
+  late final Widget _shell = ShellScreen(controller: controller);
+  Widget? _setup;
+  Animation<double>? _setupExit;
+
+  Widget _setupFor(Animation<double>? exit) {
+    if (_setup == null || !identical(_setupExit, exit)) {
+      _setupExit = exit;
+      _setup = OnboardingScreen(controller: controller, exit: exit);
+    }
+    return _setup!;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -220,9 +237,8 @@ class _UsqueBootstrapState extends State<UsqueBootstrap>
                   )
                 : SetupHandoff(
                     complete: view.onboardingComplete,
-                    setup: (exit) =>
-                        OnboardingScreen(controller: controller, exit: exit),
-                    shell: ShellScreen(controller: controller),
+                    setup: _setupFor,
+                    shell: _shell,
                   ),
           );
         },

@@ -12,9 +12,10 @@ VpnGateServer node(
   VpnGateProbeStatus status = VpnGateProbeStatus.unknown,
   bool withPool = true,
   String? unsupported,
+  String ip = '203.0.113.1',
 }) => VpnGateServer(
   id: id,
-  ip: '203.0.113.1',
+  ip: ip,
   hostname: hostname,
   configSha256: 'hash-$id',
   countryCode: country,
@@ -246,5 +247,45 @@ void main() {
     );
     expect(VpnGateJapanPreset.japanTcpVerified.tcpVerifiedOnly, isTrue);
     expect(VpnGateJapanPreset.all.country, 'ALL');
+  });
+
+  group('v2.0.2 four-country optimize', () {
+    test('dedupe same ip+protocol keeps better, keeps other protocol', () {
+      final a = node('a', ping: 80);
+      final b = node('b', ping: 30);
+      final c = node('c', ping: 40, protocol: 'udp');
+      final out = dedupeVpnGate([a, b, c], l4: false);
+      expect(out.map((s) => s.id), containsAll(['b', 'c']));
+      expect(out.length, 2);
+    });
+    test('failover chain four countries only, measured RTT wins', () {
+      final jp = node('jp', ping: 20);
+      final kr = node('kr', country: 'KR', ping: 90, ip: '203.0.113.2');
+      final us = node('us', country: 'US', ping: 5, ip: '203.0.113.3');
+      final chain = vpnGateFailoverChain([jp, kr, us],
+          l4: false, measuredRttMs: {'jp': 180, 'kr': 45});
+      expect(chain.map((s) => s.id), ['kr', 'jp']);
+    });
+    test('stability shrinks small samples', () {
+      VpnGateServer withHistory(int att, int ok) => VpnGateServer(
+            id: 'x$att-$ok', ip: '203.0.113.9', hostname: 'h',
+            configSha256: 'h', countryCode: 'JP', protocol: 'tcp',
+            pool: VpnGatePoolMetadata(
+                scheduled: VpnGateProbeResult(attempts: att, successes: ok)),
+          );
+      expect(vpnGateStability(withHistory(20, 19)),
+          greaterThan(vpnGateStability(withHistory(1, 1))));
+    });
+    test('country groups four first latency ranked', () {
+      final groups = groupVpnGateByCountry([
+        node('us', country: 'US'),
+        node('hk', country: 'HK', ping: 60, ip: '203.0.113.4'),
+        node('jp2', ping: 70),
+        node('jp1', ping: 25),
+      ]);
+      expect(groups.map((g) => g.code), ['JP', 'HK', 'US']);
+      expect(groups.first.servers.first.id, 'jp1');
+      expect(groups.first.bestPingMs, 25);
+    });
   });
 }

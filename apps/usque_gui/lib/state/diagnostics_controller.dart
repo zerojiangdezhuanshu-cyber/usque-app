@@ -279,6 +279,7 @@ class DiagnosticsController extends ChangeNotifier {
         !event.diagnosticsChanged) {
       return;
     }
+    final wasDegraded = eventStreamDegraded;
     eventStreamDegraded = false;
     final next = event.diagnosticSession;
     if (_startRequestInFlight) {
@@ -299,7 +300,7 @@ class DiagnosticsController extends ChangeNotifier {
       final currentId = session?.sessionId;
       if ((currentId == null && _acceptUnownedEvents) ||
           currentId == next.sessionId) {
-        _applySession(next);
+        if (!_applySession(next) && wasDegraded) notifyListeners();
         if (!next.isActive) {
           unawaited(loadTimeline(silent: true));
         }
@@ -313,11 +314,12 @@ class DiagnosticsController extends ChangeNotifier {
     if (_disposed) {
       return;
     }
+    final wasDegraded = eventStreamDegraded;
     eventStreamDegraded = true;
     if (isActive) {
       _startActiveRefresh();
     }
-    notifyListeners();
+    if (!wasDegraded) notifyListeners();
   }
 
   Future<void> loadTimeline({bool silent = false}) async {
@@ -328,6 +330,8 @@ class DiagnosticsController extends ChangeNotifier {
       return;
     }
     timelineLoading = true;
+    final previousTimeline = timeline;
+    final previousError = lastError;
     if (!silent) {
       notifyListeners();
     }
@@ -373,7 +377,16 @@ class DiagnosticsController extends ChangeNotifier {
     } finally {
       if (!_disposed && generation == _dataGeneration) {
         timelineLoading = false;
-        if (_observationVisible) notifyListeners();
+        // The 2 s silent poll usually re-reads an identical timeline;
+        // rebuilding for it (and for the unannounced loading flip) is
+        // pure churn. A non-silent load announced its start, so it must
+        // also announce its end.
+        if (_observationVisible &&
+            (!silent ||
+                timeline != previousTimeline ||
+                lastError != previousError)) {
+          notifyListeners();
+        }
         if (_observationVisible &&
             observation != _observationGeneration &&
             _timelineInFlight == null &&
@@ -500,13 +513,16 @@ class DiagnosticsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _applySession(DiagnosticSession next) {
+  /// Returns whether listeners were notified. The 750 ms active poll and
+  /// the event stream routinely deliver the identical session; keeping
+  /// the existing instance also preserves selector identity.
+  bool _applySession(DiagnosticSession next) {
     final current = session;
-    if (current != null && _olderSession(next, current)) return;
+    if (current != null && _olderSession(next, current)) return false;
     _sessionVersion++;
+    final requestedModeChanged = _requestedMode != null;
     _requestedMode = null;
-    session = next;
-    state = switch (next.state) {
+    final nextState = switch (next.state) {
       DiagnosticSessionState.pending => DiagnosticsControllerState.starting,
       DiagnosticSessionState.running => DiagnosticsControllerState.running,
       DiagnosticSessionState.cancelling =>
@@ -515,12 +531,23 @@ class DiagnosticsController extends ChangeNotifier {
       DiagnosticSessionState.cancelled => DiagnosticsControllerState.completed,
       DiagnosticSessionState.failed => DiagnosticsControllerState.failed,
     };
+    if (next == current && !requestedModeChanged && state == nextState) {
+      if (next.isActive) {
+        _startActiveRefresh();
+      } else {
+        _stopActiveRefresh();
+      }
+      return false;
+    }
+    session = next;
+    state = nextState;
     if (next.isActive) {
       _startActiveRefresh();
     } else {
       _stopActiveRefresh();
     }
     notifyListeners();
+    return true;
   }
 
   void _startActiveRefresh() {

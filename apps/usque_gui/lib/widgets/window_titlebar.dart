@@ -34,76 +34,82 @@ class WindowTitleBar extends StatelessWidget {
     final UsqueTokens tokens = UsqueTokens.of(context);
     final WindowFrame frame = WindowFrame.instance;
 
+    // The brand/lamp lead does not depend on the window frame; passing it
+    // as the builder's cached child keeps hover/active notifications from
+    // rebuilding it (only the caption buttons and opacity shell rebuild).
+    final Widget lead = Expanded(
+      child: Padding(
+        // Reserve the left edge for AppKit traffic lights.
+        padding: EdgeInsetsDirectional.only(start: macOS ? 90 : 12),
+        child: Row(
+          children: <Widget>[
+            const ZeroMark(size: 17),
+            const SizedBox(width: 9),
+            Text(
+              strings.get('app_name'),
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                letterSpacing: 0.4,
+              ),
+            ),
+            const SizedBox(width: 10),
+            _ConnectionLamp(phase: phase),
+          ],
+        ),
+      ),
+    );
     return Directionality(
       // Native caption hit regions keep the same placement in RTL locales.
       textDirection: TextDirection.ltr,
       child: ListenableBuilder(
         listenable: frame,
-        builder: (context, _) {
+        child: lead,
+        builder: (context, lead) {
           return AnimatedOpacity(
             duration: UsqueMotion.of(context, UsqueMotion.base),
             opacity: frame.active ? 1 : 0.62,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: tokens.canvas,
-                border: Border(
-                  bottom: BorderSide(
-                    color: tokens.hairline.withValues(alpha: 0.7),
+            // Fade composites the cached bar instead of re-rasterising it.
+            child: RepaintBoundary(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: tokens.canvas,
+                  border: Border(
+                    bottom: BorderSide(
+                      color: tokens.hairline.withValues(alpha: 0.7),
+                    ),
                   ),
                 ),
-              ),
-              child: SizedBox(
-                height: kWindowTitleBarHeight,
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Padding(
-                        // Reserve the left edge for AppKit traffic lights.
-                        padding: EdgeInsetsDirectional.only(
-                          start: macOS ? 90 : 12,
+                child: SizedBox(
+                  height: kWindowTitleBarHeight,
+                  child: Row(
+                    children: <Widget>[
+                      lead!,
+                      if (!macOS) ...<Widget>[
+                        _WindowButton(
+                          label: strings.get('window_minimize'),
+                          hovered: frame.captionHover == CaptionHover.min,
+                          glyph: _Glyph.minimize,
                         ),
-                        child: Row(
-                          children: <Widget>[
-                            const ZeroMark(size: 17),
-                            const SizedBox(width: 9),
-                            Text(
-                              strings.get('app_name'),
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                letterSpacing: 0.4,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            _ConnectionLamp(phase: phase),
-                          ],
+                        _WindowButton(
+                          label: strings.get(
+                            frame.maximized
+                                ? 'window_restore'
+                                : 'window_maximize',
+                          ),
+                          hovered: frame.captionHover == CaptionHover.max,
+                          glyph: frame.maximized
+                              ? _Glyph.restore
+                              : _Glyph.maximize,
                         ),
-                      ),
-                    ),
-                    if (!macOS) ...<Widget>[
-                      _WindowButton(
-                        label: strings.get('window_minimize'),
-                        hovered: frame.captionHover == CaptionHover.min,
-                        glyph: _Glyph.minimize,
-                      ),
-                      _WindowButton(
-                        label: strings.get(
-                          frame.maximized
-                              ? 'window_restore'
-                              : 'window_maximize',
+                        _WindowButton(
+                          label: strings.get('window_close'),
+                          hovered: frame.captionHover == CaptionHover.close,
+                          danger: true,
+                          glyph: _Glyph.close,
                         ),
-                        hovered: frame.captionHover == CaptionHover.max,
-                        glyph: frame.maximized
-                            ? _Glyph.restore
-                            : _Glyph.maximize,
-                      ),
-                      _WindowButton(
-                        label: strings.get('window_close'),
-                        hovered: frame.captionHover == CaptionHover.close,
-                        danger: true,
-                        glyph: _Glyph.close,
-                      ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),

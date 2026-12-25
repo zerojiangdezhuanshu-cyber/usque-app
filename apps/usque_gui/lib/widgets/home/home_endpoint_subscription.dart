@@ -9,8 +9,18 @@ import '../../core/usque_theme.dart';
 import '../../models/endpoint_subscriptions.dart';
 import '../../state/app_controller.dart';
 import '../common.dart';
+import '../controller_selector.dart';
 import '../tv_text_input.dart';
 import '../usque_dialog.dart';
+
+typedef _HomeSubView = ({
+  String catalogId,
+  bool supported,
+  String? activeSubId,
+  EndpointSubscription? sub,
+  int defaultPort,
+  bool busy,
+});
 
 /// Compact Home row shown only when the active account uses an endpoint
 /// subscription, enabling single-click switching within that subscription.
@@ -25,99 +35,115 @@ class EndpointSubscriptionHomeLink extends StatelessWidget {
   final bool compact;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
-    builder: (context, _) {
-      final subs = controller.endpointSubscriptions;
-      final activeSubId = controller.activeProfile.endpointSubscriptionId;
-      if (!subs.supported || activeSubId == null) {
-        return const SizedBox.shrink();
-      }
-      final strings = controller.strings;
-      final theme = Theme.of(context);
-      final muted = theme.colorScheme.onSurfaceVariant;
-      final sub = subs.catalog?.byId(activeSubId);
-      final active = sub?.activeEndpoint;
-      final subName = sub?.name ?? strings.get('endpoint_subscription_mode');
-      final defaultPort = controller.activeProfile.endpointPort;
-      final epLabel = active == null
-          ? strings.get('sub_active')
-          : active.endpoint.primaryLabel(defaultPort);
-      final valueText = '$subName · $epLabel';
-      final removedUpstream = active?.removedUpstream == true;
-      final busy = controller.busy || subs.busy;
-      final onTap = busy
-          ? null
-          : () => _openQuickSwitch(context, sub, defaultPort);
+  Widget build(BuildContext context) =>
+      // Rebuild only when a displayed field changes, not on every
+      // controller notification (stats tick ~1/s while connected).
+      ControllerSelector<_HomeSubView>(
+        controller: controller,
+        selector: (app) {
+          final subs = app.endpointSubscriptions;
+          final activeSubId = app.activeProfile.endpointSubscriptionId;
+          return (
+            catalogId: app.strings.catalogId,
+            supported: subs.supported,
+            activeSubId: activeSubId,
+            sub: activeSubId == null
+                ? null
+                : subs.catalog?.byId(activeSubId),
+            defaultPort: app.activeProfile.endpointPort,
+            busy: app.busy || subs.busy,
+          );
+        },
+        builder: (context, view) {
+          if (!view.supported || view.activeSubId == null) {
+            return const SizedBox.shrink();
+          }
+          final strings = controller.strings;
+          final theme = Theme.of(context);
+          final muted = theme.colorScheme.onSurfaceVariant;
+          final sub = view.sub;
+          final active = sub?.activeEndpoint;
+          final subName =
+              sub?.name ?? strings.get('endpoint_subscription_mode');
+          final defaultPort = view.defaultPort;
+          final epLabel = active == null
+              ? strings.get('sub_active')
+              : active.endpoint.primaryLabel(defaultPort);
+          final valueText = '$subName · $epLabel';
+          final removedUpstream = active?.removedUpstream == true;
+          final busy = view.busy;
+          final onTap = busy
+              ? null
+              : () => _openQuickSwitch(context, sub, defaultPort);
 
-      // Same geometry as the scene row above it: no inset, so the icon,
-      // label and value line up with every other Home readout row.
-      final valueStyle = compact
-          ? theme.textTheme.titleSmall
-          : theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600);
-      final value = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (removedUpstream) ...[
-            Icon(
-              LucideIcons.triangleAlert,
-              size: 15,
-              color: statusToneColor(context, StatusTone.warning),
-            ),
-            const SizedBox(width: 4),
-          ],
-          Flexible(
-            child: Text(
-              valueText,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.end,
-              style: valueStyle,
-            ),
-          ),
-        ],
-      );
-      final row = ActionRow(
-        key: const ValueKey('home-endpoint-subscription'),
-        padding: EdgeInsets.zero,
-        // Phones: a plain readout row in the list rhythm (row + gap), so the
-        // card spacing is unchanged when the row appears. Desktop keeps the
-        // scene link's height.
-        minHeight: compact ? 0 : 56,
-        onTap: onTap,
-        child: Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: compact
-              ? ReadoutRow(
-                  label: strings.get('endpoint_section'),
-                  icon: LucideIcons.globe,
-                  value: value,
-                )
-              : Row(
-                  children: [
-                    ExcludeSemantics(
-                      child: Icon(LucideIcons.globe, size: 16, color: muted),
-                    ),
-                    const SizedBox(width: UsqueSpace.xs - 2),
-                    Text(
-                      strings.get('endpoint_section'),
-                      style: theme.textTheme.bodySmall?.copyWith(color: muted),
-                    ),
-                    const SizedBox(width: UsqueSpace.xs - 2),
-                    Flexible(child: value),
-                  ],
+          // Same geometry as the scene row above it: no inset, so the icon,
+          // label and value line up with every other Home readout row.
+          final valueStyle = compact
+              ? theme.textTheme.titleSmall
+              : theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600);
+          final value = Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (removedUpstream) ...[
+                Icon(
+                  LucideIcons.triangleAlert,
+                  size: 15,
+                  color: statusToneColor(context, StatusTone.warning),
                 ),
-        ),
+                const SizedBox(width: 4),
+              ],
+              Flexible(
+                child: Text(
+                  valueText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: valueStyle,
+                ),
+              ),
+            ],
+          );
+          final row = ActionRow(
+            key: const ValueKey('home-endpoint-subscription'),
+            padding: EdgeInsets.zero,
+            // Phones: a plain readout row in the list rhythm (row + gap), so the
+            // card spacing is unchanged when the row appears. Desktop keeps the
+            // scene link's height.
+            minHeight: compact ? 0 : 56,
+            onTap: onTap,
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: compact
+                  ? ReadoutRow(
+                      label: strings.get('endpoint_section'),
+                      icon: LucideIcons.globe,
+                      value: value,
+                    )
+                  : Row(
+                      children: [
+                        ExcludeSemantics(
+                          child: Icon(LucideIcons.globe, size: 16, color: muted),
+                        ),
+                        const SizedBox(width: UsqueSpace.xs - 2),
+                        Text(
+                          strings.get('endpoint_section'),
+                          style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                        ),
+                        const SizedBox(width: UsqueSpace.xs - 2),
+                        Flexible(child: value),
+                      ],
+                    ),
+            ),
+          );
+          // On phones the readout rows below keep the same rhythm as above.
+          return compact
+              ? Padding(
+                  padding: const EdgeInsets.only(bottom: UsqueSpace.m),
+                  child: row,
+                )
+              : row;
+        },
       );
-      // On phones the readout rows below keep the same rhythm as above.
-      return compact
-          ? Padding(
-              padding: const EdgeInsets.only(bottom: UsqueSpace.m),
-              child: row,
-            )
-          : row;
-    },
-  );
 
   Future<void> _openQuickSwitch(
     BuildContext context,

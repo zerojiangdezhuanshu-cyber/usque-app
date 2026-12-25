@@ -11,14 +11,37 @@ const kMaxScenarios = 32;
 Map<String, Object?> scenarioMap(Object? value) =>
     value is Map ? Map<String, Object?>.from(value) : <String, Object?>{};
 
+final RegExp _upperPattern = RegExp('[A-Z]');
+final RegExp _snakePattern = RegExp('_([a-z])');
 String _snake(String value) => value.replaceAllMapped(
-  RegExp('[A-Z]'),
+  _upperPattern,
   (match) => '_${match[0]!.toLowerCase()}',
 );
 String _camel(String value) => value.replaceAllMapped(
-  RegExp('_([a-z])'),
+  _snakePattern,
   (match) => match[1]!.toUpperCase(),
 );
+
+/// Deep copy of a JSON-shaped value without an encode/decode round trip.
+/// Non-JSON leaves fall back to the JSON round trip so their previous
+/// behaviour (toJson conversion or a throw) is preserved exactly.
+Object? _deepCopyJson(Object? value) {
+  if (value == null || value is String || value is bool) return value;
+  if (value is num && value.isFinite) return value;
+  if (value is Map) {
+    return <String, Object?>{
+      for (final entry in value.entries)
+        entry.key.toString(): _deepCopyJson(entry.value),
+    };
+  }
+  if (value is List) {
+    return <Object?>[for (final item in value) _deepCopyJson(item)];
+  }
+  return jsonDecode(jsonEncode(value));
+}
+
+Map<String, Object?> _deepCopyMap(Map<String, Object?> value) =>
+    _deepCopyJson(value) as Map<String, Object?>;
 
 /// The explicit non-secret scene field projection. Never serialize a whole
 /// profile: listener authentication and account credentials are excluded.
@@ -53,7 +76,7 @@ class ScenarioSettings {
         value['chain_exit'] != null && value['chain_exit'] is! Map) {
       throw const FormatException('Invalid scene settings shape');
     }
-    return scenarioMap(jsonDecode(jsonEncode(value)));
+    return _deepCopyMap(value);
   }
 
   factory ScenarioSettings.fromProfile(UsqueProfile profile) =>
@@ -78,7 +101,7 @@ class ScenarioSettings {
       });
 
   final Map<String, Object?> values;
-  Map<String, Object?> toMap() => scenarioMap(jsonDecode(jsonEncode(values)));
+  Map<String, Object?> toMap() => _deepCopyMap(values);
 
   UsqueProfile toProfile(UsqueProfile base) {
     final endpoint = scenarioMap(values['endpoint']);

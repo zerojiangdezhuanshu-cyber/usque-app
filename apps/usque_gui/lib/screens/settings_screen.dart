@@ -11,6 +11,7 @@ import '../widgets/external_link.dart';
 import '../widgets/linux_service_section.dart';
 import '../widgets/macos_service_section.dart';
 import '../widgets/usque_dialog.dart';
+import '../widgets/zero_tools_section.dart';
 import 'about_screen.dart';
 import 'advanced_settings_screen.dart';
 import 'diagnostics_screen.dart';
@@ -220,6 +221,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         OpenVpnBuffScreen(controller: controller),
                       ),
                     ),
+                    ZeroToolsSection(controller: controller),
                     LinkRow(
                       icon: LucideIcons.wrench,
                       title: '错误中心（一键修复/教程）',

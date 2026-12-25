@@ -54,6 +54,14 @@ class _GeoDirectSettingsScreenState extends State<GeoDirectSettingsScreen> {
   RoutingValidation? _validation;
   RoutingRuleError? _validationError;
 
+  // Memoised country search, keyed by query and language catalog: the page
+  // rebuilds on every controller notification, and re-filtering ~240
+  // countries (with a localized name lookup each) is pure waste then.
+  String? _countryQuery;
+  String? _countryCatalog;
+  List<({String code, String name})> _countryCache =
+      const <({String code, String name})>[];
+
   RoutingValidation _validate() {
     final limits = _limits;
     if (!identical(_validatedRouting, _routing) || _validatedLimits != limits) {
@@ -329,16 +337,24 @@ class _GeoDirectSettingsScreenState extends State<GeoDirectSettingsScreen> {
     final byCode = <String, GeoRulesEntry>{
       for (final entry in controller.geoRules.entries) entry.countryCode: entry,
     };
-    final countries = kIsoCountries
-        .where((country) {
-          if (query.isEmpty) {
-            return true;
-          }
-          return country.code.toLowerCase().contains(query) ||
-              country.name.toLowerCase().contains(query) ||
-              strings.countryName(country.code).toLowerCase().contains(query);
-        })
-        .toList(growable: false);
+    if (_countryQuery != query || _countryCatalog != strings.catalogId) {
+      _countryQuery = query;
+      _countryCatalog = strings.catalogId;
+      _countryCache = kIsoCountries
+          .where((country) {
+            if (query.isEmpty) {
+              return true;
+            }
+            return country.code.toLowerCase().contains(query) ||
+                country.name.toLowerCase().contains(query) ||
+                strings
+                    .countryName(country.code)
+                    .toLowerCase()
+                    .contains(query);
+          })
+          .toList(growable: false);
+    }
+    final countries = _countryCache;
 
     return <Widget>[
       ContentSection(
@@ -414,6 +430,9 @@ class _GeoDirectSettingsScreenState extends State<GeoDirectSettingsScreen> {
             constraints: const BoxConstraints(maxHeight: 480),
             child: ListView.separated(
               key: const ValueKey('bypass-country-list'),
+              // Pre-build a viewport of rows ahead so fast scrolling of the
+              // ~240-country list does not hitch on row construction.
+              cacheExtent: 600,
               shrinkWrap: true,
               itemCount: countries.length,
               separatorBuilder: (context, _) =>
@@ -425,6 +444,7 @@ class _GeoDirectSettingsScreenState extends State<GeoDirectSettingsScreen> {
                 final enabled = _enabled.contains(country.code);
                 final date = _entryDate(entry);
                 return ListTile(
+                  key: ValueKey<String>('bypass-country-${country.code}'),
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: RowInsets.horizontal,
                   ),

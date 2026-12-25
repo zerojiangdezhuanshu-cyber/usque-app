@@ -135,8 +135,8 @@ class DesktopEngineClient
     String? teamName,
     String? callbackUri,
   }) => _serialized(() async {
-    final license = Uint8List.fromList(utf8.encode(licenseKey ?? ''));
-    final callback = Uint8List.fromList(utf8.encode(callbackUri ?? ''));
+    final license = utf8.encode(licenseKey ?? '');
+    final callback = utf8.encode(callbackUri ?? '');
     try {
       final provisioning = ControlPayloadWriter()
         ..enumeration(1, _identityProvisioningWireValue(method))
@@ -676,8 +676,8 @@ class DesktopEngineClient
     String? callbackUri,
   }) {
     return _serialized(() async {
-      final license = Uint8List.fromList(utf8.encode(licenseKey ?? ''));
-      final callback = Uint8List.fromList(utf8.encode(callbackUri ?? ''));
+      final license = utf8.encode(licenseKey ?? '');
+      final callback = utf8.encode(callbackUri ?? '');
       try {
         final payload = ControlPayloadWriter()
           ..string(1, profile.id)
@@ -708,8 +708,8 @@ class DesktopEngineClient
     String? callbackUri,
   }) {
     return _serialized(() async {
-      final license = Uint8List.fromList(utf8.encode(licenseKey ?? ''));
-      final callback = Uint8List.fromList(utf8.encode(callbackUri ?? ''));
+      final license = utf8.encode(licenseKey ?? '');
+      final callback = utf8.encode(callbackUri ?? '');
       try {
         final identity = ControlPayloadWriter()
           ..enumeration(1, _identityProvisioningWireValue(method))
@@ -758,7 +758,7 @@ class DesktopEngineClient
           'Update the Engine before saving shared credentials.',
         );
       }
-      final secret = Uint8List.fromList(utf8.encode(password));
+      final secret = utf8.encode(password);
       try {
         final payload = ControlPayloadWriter()
           ..string(1, profileId)
@@ -800,7 +800,7 @@ class DesktopEngineClient
   @override
   Future<void> updateLicenseKey(String profileId, String licenseKey) {
     return _serialized(() async {
-      final license = Uint8List.fromList(utf8.encode(licenseKey));
+      final license = utf8.encode(licenseKey);
       try {
         final payload = ControlPayloadWriter()
           ..string(1, profileId)

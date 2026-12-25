@@ -877,8 +877,31 @@ class AppController extends ChangeNotifier {
       <String, ProfileIdentityStatus>{};
 
   Locale? _systemLocale;
-  AppStrings get strings =>
-      AppStrings(localePreference, systemLocale: _systemLocale);
+  AppStrings? _stringsCache;
+  LocalePreference? _stringsCachePreference;
+  Locale? _stringsCacheSystemLocale;
+
+  /// Cached: [strings] is read on nearly every build, and constructing it
+  /// re-resolves the catalog. The cache key covers both inputs; while the
+  /// preference is `system` and no system locale has been noted yet, the
+  /// platform locale is read fresh instead of being frozen into the cache.
+  AppStrings get strings {
+    final preference = localePreference;
+    final systemLocale = _systemLocale;
+    final cached = _stringsCache;
+    if (cached != null &&
+        _stringsCachePreference == preference &&
+        _stringsCacheSystemLocale == systemLocale) {
+      return cached;
+    }
+    final created = AppStrings(preference, systemLocale: systemLocale);
+    if (preference != LocalePreference.system || systemLocale != null) {
+      _stringsCache = created;
+      _stringsCachePreference = preference;
+      _stringsCacheSystemLocale = systemLocale;
+    }
+    return created;
+  }
 
   /// Keep system language changes in memory. The user's language preference
   /// stays "system", and desktop integrations receive the same catalog as UI.
@@ -2259,7 +2282,10 @@ class AppController extends ChangeNotifier {
           revision != _snapshotRevision) {
         return;
       }
+      final firstStatus = !_initialStatusLoaded;
       _initialStatusLoaded = true;
+      final previousSnapshot = snapshot;
+      final previousError = lastError;
       final command = _pendingConnection;
       if (command != null &&
           !command.observe(
@@ -2285,7 +2311,12 @@ class AppController extends ChangeNotifier {
               snapshotStreamDegraded)) {
         _startPolling(force: snapshotStreamDegraded);
       }
-      _notifyListeners();
+      // A 1 s poll that observed nothing new must not rebuild the app.
+      if (firstStatus ||
+          snapshot != previousSnapshot ||
+          lastError != previousError) {
+        _notifyListeners();
+      }
     } on EngineException catch (error) {
       if (!silent &&
           !_disposed &&
@@ -2567,6 +2598,7 @@ class AppController extends ChangeNotifier {
         return;
       }
       String? path;
+      var notifiedPercent = -1;
       try {
         path = await _updateDownloader.download(
           package,
@@ -2575,7 +2607,14 @@ class AppController extends ChangeNotifier {
             if (_disposed || generation != _updateOperationGeneration) return;
             updateDownloadedBytes = downloaded;
             updateTotalBytes = total;
-            _notifyListeners();
+            // Progress arrives per network chunk; the UI shows whole
+            // percent, so repainting more often is invisible churn.
+            // Fields stay current for any direct reader.
+            final percent = total <= 0 ? 100 : downloaded * 100 ~/ total;
+            if (percent != notifiedPercent) {
+              notifiedPercent = percent;
+              _notifyListeners();
+            }
           },
         );
         if (_disposed || generation != _updateOperationGeneration) {
@@ -3988,10 +4027,20 @@ class AppController extends ChangeNotifier {
   /// can use this before terminating the UI process.
   Future<void> flushProfileWrites() => networkSettings.flushed;
 
+  bool _notifyScheduled = false;
+
+  /// Coalesces notification bursts into one delivery per microtask turn.
+  /// Snapshot events fan in from the scenario/subscription controllers and
+  /// this controller in the same synchronous stack; listeners only ever
+  /// read the latest state, and a microtask still runs before the next
+  /// frame or input event, so nothing observable is delayed.
   void _notifyListeners() {
-    if (!_disposed) {
-      notifyListeners();
-    }
+    if (_disposed || _notifyScheduled) return;
+    _notifyScheduled = true;
+    scheduleMicrotask(() {
+      _notifyScheduled = false;
+      if (!_disposed) notifyListeners();
+    });
   }
 
   /// Suspend presentation work while retaining desktop control/tray observation.
@@ -4136,11 +4185,6 @@ class AppController extends ChangeNotifier {
       _notifyListeners();
     }
     final nextQuality = event.networkQuality ?? event.snapshot?.networkQuality;
-    final handledNetworkQuality =
-        _uiVisible &&
-        nextQuality != null &&
-        (nextQuality != networkQuality ||
-            nextQuality.sampledAt != networkQuality?.sampledAt);
     if (_uiVisible && nextQuality != null && event.snapshot == null) {
       networkQuality = nextQuality;
     }
@@ -4164,8 +4208,9 @@ class AppController extends ChangeNotifier {
     if (next != null && !deferError) _initialStatusLoaded = true;
     if (next == null ||
         !(command?.observe(next, defer: deferError) ?? !deferError)) {
-      if ((wasDegraded || handledNetworkQuality || handledCapabilities) &&
-          !handledGeoProgress) {
+      // A quality-only frame already notified the quality listeners that
+      // display it; only degraded/capability changes are app-wide.
+      if ((wasDegraded || handledCapabilities) && !handledGeoProgress) {
         _notifyListeners();
       }
       return;
@@ -4181,12 +4226,19 @@ class AppController extends ChangeNotifier {
     if (!snapshotChanged &&
         !errorChanged &&
         !wasDegraded &&
-        !handledNetworkQuality &&
         !handledCapabilities) {
       return;
     }
+    final presentationChanged = next != snapshot;
     snapshot = next;
-    _notifyListeners();
+    // Ingesting a newly sampled quality frame into an otherwise identical
+    // snapshot already notified quality listeners via updateConnection.
+    if (presentationChanged ||
+        errorChanged ||
+        wasDegraded ||
+        handledCapabilities) {
+      _notifyListeners();
+    }
   }
 
   void _handleSnapshotEventError(
@@ -4237,6 +4289,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _notifyScheduled = false;
     _pendingConnection = null;
     settingsNavigationRequests.dispose();
     _adsTimer?.cancel();

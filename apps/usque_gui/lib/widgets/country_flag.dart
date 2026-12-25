@@ -43,6 +43,13 @@ class CountryFlag extends StatelessWidget {
                   child: Image.asset(
                     'assets/flags/w80/$code.png',
                     fit: BoxFit.contain,
+                    // Decode at display size, not the asset's full width:
+                    // rows of flags otherwise hold/rasterise oversized
+                    // bitmaps while scrolling.
+                    cacheWidth:
+                        (dimensions.width *
+                                MediaQuery.devicePixelRatioOf(context))
+                            .round(),
                     filterQuality: FilterQuality.medium,
                     excludeFromSemantics: true,
                     errorBuilder: (context, error, stackTrace) => fallback(),

@@ -118,7 +118,7 @@ class DiagnosticEvidence {
     if (separator <= 0) return null;
     final key = value.substring(0, separator);
     final digits = value.substring(separator + 1);
-    if (!RegExp(r'^[0-9]+$').hasMatch(digits)) return null;
+    if (!_digitsPattern.hasMatch(digits)) return null;
     final result = DiagnosticEvidence(key: key, number: int.tryParse(digits));
     return result.isValid ? result : null;
   }
@@ -135,6 +135,7 @@ class DiagnosticEvidence {
   int get hashCode => Object.hash(key, number, token);
 }
 
+final _digitsPattern = RegExp(r'^[0-9]+$');
 final _connectionIdentity = RegExp(
   r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$',
 );
@@ -706,6 +707,45 @@ class ConnectionMetrics {
   final String? lastReconnectCode;
   final int? waitingRequests;
   final int? peakWaitingRequests;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConnectionMetrics &&
+          lastConnectDurationMilliseconds ==
+              other.lastConnectDurationMilliseconds &&
+          lastH3HandshakeDurationMilliseconds ==
+              other.lastH3HandshakeDurationMilliseconds &&
+          lastH2HandshakeDurationMilliseconds ==
+              other.lastH2HandshakeDurationMilliseconds &&
+          currentSmoothedRttMilliseconds ==
+              other.currentSmoothedRttMilliseconds &&
+          reconnectCount == other.reconnectCount &&
+          fallbackCount == other.fallbackCount &&
+          networkChangeCount == other.networkChangeCount &&
+          sendQueueHighWatermark == other.sendQueueHighWatermark &&
+          sendQueueDropCount == other.sendQueueDropCount &&
+          lastFailureCode == other.lastFailureCode &&
+          lastReconnectCode == other.lastReconnectCode &&
+          waitingRequests == other.waitingRequests &&
+          peakWaitingRequests == other.peakWaitingRequests;
+
+  @override
+  int get hashCode => Object.hashAll(<Object?>[
+    lastConnectDurationMilliseconds,
+    lastH3HandshakeDurationMilliseconds,
+    lastH2HandshakeDurationMilliseconds,
+    currentSmoothedRttMilliseconds,
+    reconnectCount,
+    fallbackCount,
+    networkChangeCount,
+    sendQueueHighWatermark,
+    sendQueueDropCount,
+    lastFailureCode,
+    lastReconnectCode,
+    waitingRequests,
+    peakWaitingRequests,
+  ]);
 }
 
 @immutable
@@ -727,6 +767,29 @@ class ConnectionTimeline {
   final bool retained;
   final int? sessionGeneration;
   final DiagnosticObservation? observation;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConnectionTimeline &&
+          listEquals(events, other.events) &&
+          metrics == other.metrics &&
+          droppedEventCount == other.droppedEventCount &&
+          connectionInstanceId == other.connectionInstanceId &&
+          retained == other.retained &&
+          sessionGeneration == other.sessionGeneration &&
+          observation == other.observation;
+
+  @override
+  int get hashCode => Object.hash(
+    Object.hashAll(events),
+    metrics,
+    droppedEventCount,
+    connectionInstanceId,
+    retained,
+    sessionGeneration,
+    observation,
+  );
 }
 
 ConnectionTimeline connectionTimelineFromMap(Map<Object?, Object?> map) {
@@ -848,8 +911,11 @@ T _enumByName<T extends Enum>(List<T> values, String? name, T fallback) {
   if (name == null) {
     return fallback;
   }
+  // Convert once, not once per candidate value: timeline parsing calls
+  // this for every event against a 40-value enum.
+  final camel = _snakeToCamel(name);
   for (final value in values) {
-    if (value.name == name || value.name == _snakeToCamel(name)) {
+    if (value.name == name || value.name == camel) {
       return value;
     }
   }

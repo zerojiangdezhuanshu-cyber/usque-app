@@ -156,7 +156,7 @@ class ControlCodec {
       }
       if (chain.protonServerId case final server?) {
         // An explicitly empty value means Automatic, so retain wire presence.
-        payload.message(7, Uint8List.fromList(utf8.encode(server)));
+        payload.message(7, utf8.encode(server));
       }
       writer.message(22, payload.takeBytes());
     }
@@ -572,7 +572,9 @@ class ControlPayloadWriter {
 
   void string(int number, String value) {
     if (value.isNotEmpty) {
-      bytes(number, Uint8List.fromList(utf8.encode(value)));
+      // utf8.encode already returns a fresh Uint8List; copying it again
+      // doubled the allocation for every string field.
+      bytes(number, utf8.encode(value));
     }
   }
 
@@ -3504,7 +3506,8 @@ class _ProtoReader {
     final tag = _varint();
     final number = tag >> 3;
     final wireType = tag & 7;
-    if (number == 0 || !<int>{0, 1, 2, 5}.contains(wireType)) {
+    if (number == 0 ||
+        (wireType != 0 && wireType != 1 && wireType != 2 && wireType != 5)) {
       throw const FormatException('Invalid protobuf field');
     }
     return _ProtoField(number, wireType);

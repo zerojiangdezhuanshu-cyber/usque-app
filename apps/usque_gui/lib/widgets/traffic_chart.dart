@@ -41,21 +41,25 @@ class TrafficChart extends StatelessWidget {
       image: true,
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: height),
-        child: CustomPaint(
-          size: Size(double.infinity, height),
-          painter: _TrafficChartPainter(
-            download: download,
-            upload: upload,
-            downloadColor: downloadColor,
-            uploadColor: uploadColor,
-            guide: tokens.hairline,
-            background: theme.colorScheme.surface,
-            labelStyle: UsqueTheme.readout(
-              context,
-              size: 11,
-              color: theme.colorScheme.onSurfaceVariant,
+        // Isolate the per-second trace repaint from the card/page layer.
+        child: RepaintBoundary(
+          child: CustomPaint(
+            isComplex: true,
+            size: Size(double.infinity, height),
+            painter: _TrafficChartPainter(
+              download: download,
+              upload: upload,
+              downloadColor: downloadColor,
+              uploadColor: uploadColor,
+              guide: tokens.hairline,
+              background: theme.colorScheme.surface,
+              labelStyle: UsqueTheme.readout(
+                context,
+                size: 11,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              textDirection: Directionality.of(context),
             ),
-            textDirection: Directionality.of(context),
           ),
         ),
       ),

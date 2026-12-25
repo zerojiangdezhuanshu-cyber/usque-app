@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 /// A short history of one traffic rate, drawn as a filled trace.
@@ -29,6 +30,7 @@ class Sparkline extends StatelessWidget {
         width: double.infinity,
         child: RepaintBoundary(
           child: CustomPaint(
+            isComplex: true,
             painter: _SparklinePainter(samples: samples, color: color),
           ),
         ),
@@ -154,7 +156,10 @@ class _SparklinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SparklinePainter oldDelegate) {
+    // A fresh list with the same samples (common on stats ticks) must not
+    // repaint; identity is only the fast path.
     return oldDelegate.color != color ||
-        !identical(oldDelegate.samples, samples);
+        (!identical(oldDelegate.samples, samples) &&
+            !listEquals(oldDelegate.samples, samples));
   }
 }

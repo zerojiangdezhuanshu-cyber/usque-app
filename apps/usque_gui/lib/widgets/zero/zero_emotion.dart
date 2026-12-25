@@ -102,7 +102,9 @@ class ZeroEmotionArea extends StatelessWidget {
                       begin: const Offset(0, 0.08),
                       end: Offset.zero,
                     ).animate(animation),
-                    child: child,
+                    // The blurred text glow is rasterised once and then
+                    // composited through the fade/slide.
+                    child: RepaintBoundary(child: child),
                   ),
                 ),
                 child: Column(
@@ -299,24 +301,32 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
         child: Stack(
           alignment: Alignment.center,
           children: [
-            // Soft white halo, strongest once truly connected.
-            AnimatedContainer(
-              duration: UsqueMotion.of(
-                context,
-                const Duration(milliseconds: 600),
-              ),
-              curve: Curves.easeOutCubic,
-              width: size * (connected ? 1.24 : 1.08),
-              height: size * (connected ? 1.24 : 1.08),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    (dark ? Colors.white : Colors.black).withValues(
-                      alpha: connected ? 0.20 : _transitional ? 0.10 : 0.05,
-                    ),
-                    Colors.transparent,
-                  ],
+            // Soft white halo, strongest once truly connected. Its own
+            // boundary keeps the resize animation from repainting the
+            // button's large soft shadows in the shared outer layer.
+            RepaintBoundary(
+              child: AnimatedContainer(
+                duration: UsqueMotion.of(
+                  context,
+                  const Duration(milliseconds: 600),
+                ),
+                curve: Curves.easeOutCubic,
+                width: size * (connected ? 1.24 : 1.08),
+                height: size * (connected ? 1.24 : 1.08),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      (dark ? Colors.white : Colors.black).withValues(
+                        alpha: connected
+                            ? 0.20
+                            : _transitional
+                            ? 0.10
+                            : 0.05,
+                      ),
+                      Colors.transparent,
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -325,6 +335,8 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
                 child: AnimatedBuilder(
                   animation: _sweep,
                   builder: (context, _) => CustomPaint(
+                    isComplex: true,
+                    willChange: true,
                     size: Size.square(size * 1.16),
                     painter: _SweepPainter(
                       t: _sweep.value,

@@ -132,14 +132,14 @@ class _EnsoPainter extends CustomPainter {
     const start = -math.pi * 0.72;
     final sweep = math.pi * 2 * progress;
     const segments = 48;
+    // One reused Paint for all segments instead of 48 allocations a paint.
+    final paint = Paint()
+      ..color = ink
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
     for (var i = 0; i < segments; i++) {
       final t = i / segments;
-      final width = stroke * (1.25 - 0.75 * t);
-      final paint = Paint()
-        ..color = ink
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = width
-        ..strokeCap = StrokeCap.round;
+      paint.strokeWidth = stroke * (1.25 - 0.75 * t);
       canvas.drawArc(
         rect,
         start + sweep * t,
@@ -203,6 +203,8 @@ class _OrbitBackdropState extends State<OrbitBackdrop>
         child: AnimatedBuilder(
           animation: _controller,
           builder: (context, _) => CustomPaint(
+            isComplex: true,
+            willChange: true,
             painter: _OrbitPainter(
               ink: tokens.glow,
               hairline: tokens.hairlineStrong,
@@ -235,23 +237,21 @@ class _OrbitPainter extends CustomPainter {
     final base = size.shortestSide / 2;
     final breathe = 0.85 + 0.15 * turn;
     // Two soft white/grey radial glows, offset for depth. No rings/ticks.
-    for (final (offset, scale, alpha) in <(Offset, double, double)>[
-      (Offset.zero, 1.0, 0.10),
-      (Offset(base * 0.35, -base * 0.3), 0.55, 0.07),
-    ]) {
+    // Unrolled with one reused Paint: this repaints every animation frame.
+    final paint = Paint();
+    void glow(Offset offset, double scale, double alpha) {
       final rect = Rect.fromCircle(
         center: center + offset,
         radius: base * scale * breathe,
       );
-      canvas.drawCircle(
-        rect.center,
-        rect.width / 2,
-        Paint()
-          ..shader = RadialGradient(
-            colors: [ink.withValues(alpha: alpha), ink.withValues(alpha: 0)],
-          ).createShader(rect),
-      );
+      paint.shader = RadialGradient(
+        colors: [ink.withValues(alpha: alpha), ink.withValues(alpha: 0)],
+      ).createShader(rect);
+      canvas.drawCircle(rect.center, rect.width / 2, paint);
     }
+
+    glow(Offset.zero, 1.0, 0.10);
+    glow(Offset(base * 0.35, -base * 0.3), 0.55, 0.07);
   }
 
   @override
@@ -395,6 +395,7 @@ class _CapsuleItemState extends State<_CapsuleItem> {
     final icon = widget.icon;
     final label = widget.label;
     final selected = widget.selected;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Semantics(
       button: true,
       selected: selected,
@@ -409,59 +410,55 @@ class _CapsuleItemState extends State<_CapsuleItem> {
           scale: _pressed ? 0.94 : 1,
           duration: const Duration(milliseconds: 140),
           curve: Curves.easeOutCubic,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 320),
-          curve: Curves.easeOutCubic,
-          padding: EdgeInsets.symmetric(
-            horizontal: selected ? 20 : 14,
-            vertical: 12,
-          ),
-          decoration: BoxDecoration(
-            color: selected
-                ? (Theme.of(context).brightness == Brightness.dark
-                      ? Colors.white
-                      : Colors.black)
-                : Colors.transparent,
-            borderRadius: const BorderRadius.all(Radius.circular(24)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: 26,
+          // Press scale composites the cached pill instead of repainting it.
+          child: RepaintBoundary(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 320),
+              curve: Curves.easeOutCubic,
+              padding: EdgeInsets.symmetric(
+                horizontal: selected ? 20 : 14,
+                vertical: 12,
+              ),
+              decoration: BoxDecoration(
                 color: selected
-                    ? (Theme.of(context).brightness == Brightness.dark
-                          ? Colors.black
-                          : Colors.white)
-                    : (Theme.of(context).brightness == Brightness.dark
-                          ? Colors.white.withValues(alpha: 0.55)
-                          : Colors.black.withValues(alpha: 0.5)),
+                    ? (dark ? Colors.white : Colors.black)
+                    : Colors.transparent,
+                borderRadius: const BorderRadius.all(Radius.circular(24)),
               ),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 320),
-                curve: Curves.easeOutCubic,
-                child: selected
-                    ? Padding(
-                        padding: const EdgeInsets.only(left: 7),
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          style: TextStyle(
-                            color:
-                                Theme.of(context).brightness == Brightness.dark
-                                ? Colors.black
-                                : Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      )
-                    : const SizedBox.shrink(),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    icon,
+                    size: 26,
+                    color: selected
+                        ? (dark ? Colors.black : Colors.white)
+                        : (dark
+                              ? Colors.white.withValues(alpha: 0.55)
+                              : Colors.black.withValues(alpha: 0.5)),
+                  ),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 320),
+                    curve: Curves.easeOutCubic,
+                    child: selected
+                        ? Padding(
+                            padding: const EdgeInsets.only(left: 7),
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              style: TextStyle(
+                                color: dark ? Colors.black : Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
         ),
       ),
     );

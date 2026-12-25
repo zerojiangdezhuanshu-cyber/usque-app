@@ -14,6 +14,7 @@ const String _pipePrefix =
     r'\\.\pipe\com.roi.mono.engine.v1-ui-';
 const Duration _windowsEngineReadyTimeout = Duration(seconds: 30);
 const int _maximumStartupStderrBytes = 4096;
+final RegExp _whitespace = RegExp(r'\s+');
 
 class _EngineStartupOutcome {
   const _EngineStartupOutcome.ready() : exitCode = null;
@@ -810,7 +811,7 @@ int? linuxEffectiveUid([String status = '/proc/self/status']) {
   }
   for (final line in lines) {
     if (!line.startsWith('Uid:')) continue;
-    final ids = line.substring(4).trim().split(RegExp(r'\s+'));
+    final ids = line.substring(4).trim().split(_whitespace);
     return ids.length == 4 ? int.tryParse(ids[1]) : null;
   }
   return null;

@@ -84,7 +84,21 @@ List<ChainProfileGroup<T>> groupChainProfilesByCountry<T>(
 /// (`JP`, `hk01`, `USA`, …) and flag emoji are recognised. When several
 /// places are named, the one named first wins (`香港-日本中转` is 香港组);
 /// at the same position the longer name wins (`印度尼西亚` is not 印度组).
+/// Bounded memo: grouping runs on every list rebuild, and one name scan
+/// walks hundreds of keywords. Names are configuration labels, so the
+/// working set is small; clearing at the cap keeps memory bounded.
+final Map<String, ChainCountryGroup> _groupByNameCache = {};
+
 ChainCountryGroup chainCountryGroupForName(String name) {
+  final cached = _groupByNameCache[name];
+  if (cached != null) return cached;
+  final result = _chainCountryGroupForName(name);
+  if (_groupByNameCache.length >= 4096) _groupByNameCache.clear();
+  _groupByNameCache[name] = result;
+  return result;
+}
+
+ChainCountryGroup _chainCountryGroupForName(String name) {
   if (name.trim().isEmpty) return chainOtherCountryGroup;
   var bestIndex = -1;
   var bestLength = -1;

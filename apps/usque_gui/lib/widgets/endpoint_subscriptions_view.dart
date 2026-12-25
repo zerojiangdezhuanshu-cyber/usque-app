@@ -45,6 +45,22 @@ class _EndpointSubscriptionsViewState extends State<EndpointSubscriptionsView> {
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounce;
 
+  // Memoised _filteredEndpoints result: rebuilding the view (probe
+  // progress, busy flips) must not re-filter/re-sort the whole list.
+  // Probe results only affect the lowest-latency order, so they are part
+  // of the key only in that mode (a fresh map each build then simply
+  // misses, exactly as before).
+  ({
+    EndpointSubscription sub,
+    String query,
+    _EndpointFilter filter,
+    _EndpointSort sort,
+    int defaultPort,
+    Map<String, EndpointProbeResult>? probeResults,
+  })?
+  _filterKey;
+  List<SubscriptionEndpoint>? _filterCache;
+
   AppController get app => widget.controller;
 
   @override
@@ -371,6 +387,17 @@ class _EndpointSubscriptionsViewState extends State<EndpointSubscriptionsView> {
   ) {
     final defaultPort = app.activeProfile.endpointPort;
     final query = _searchQuery.trim().toLowerCase();
+    final key = (
+      sub: sub,
+      query: query,
+      filter: _filter,
+      sort: _sort,
+      defaultPort: defaultPort,
+      probeResults: _sort == _EndpointSort.lowestLatency
+          ? probeResults
+          : null,
+    );
+    if (_filterKey == key && _filterCache != null) return _filterCache!;
     final items = sub.endpoints.where((ep) {
       switch (_filter) {
         case _EndpointFilter.all:
@@ -407,6 +434,8 @@ class _EndpointSubscriptionsViewState extends State<EndpointSubscriptionsView> {
       if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
       return 0;
     });
+    _filterKey = key;
+    _filterCache = items;
     return items;
   }
 
@@ -554,34 +583,40 @@ class _EndpointSubscriptionsViewState extends State<EndpointSubscriptionsView> {
         const SizedBox(height: 16),
         _buildToolbar(context, focused),
         const SizedBox(height: 12),
+        // Each row is its own layer: probe spinners/results repaint one
+        // row, and scrolling composites cached rows.
         ContentList(
           children: [
             if (focused.retainedMissingEndpoint case final retained?)
-              _buildEndpointRow(
-                context,
-                sub: focused,
-                ep: retained,
-                isActive: isFocusedActive && activeEndpointId == retained.id,
-                removedUpstream: true,
-                canActivate: canActivate,
-                probe: probeResults[retained.id],
-                probingThisEndpoint: subs.isProbingEndpoint(
-                  focused.id,
-                  retained.id,
+              RepaintBoundary(
+                child: _buildEndpointRow(
+                  context,
+                  sub: focused,
+                  ep: retained,
+                  isActive: isFocusedActive && activeEndpointId == retained.id,
+                  removedUpstream: true,
+                  canActivate: canActivate,
+                  probe: probeResults[retained.id],
+                  probingThisEndpoint: subs.isProbingEndpoint(
+                    focused.id,
+                    retained.id,
+                  ),
+                  connectedTunProbeBlocked: connectedTunProbeBlocked,
                 ),
-                connectedTunProbeBlocked: connectedTunProbeBlocked,
               ),
             for (final ep in endpoints)
-              _buildEndpointRow(
-                context,
-                sub: focused,
-                ep: ep,
-                isActive: isFocusedActive && activeEndpointId == ep.id,
-                removedUpstream: false,
-                canActivate: canActivate,
-                probe: probeResults[ep.id],
-                probingThisEndpoint: subs.isProbingEndpoint(focused.id, ep.id),
-                connectedTunProbeBlocked: connectedTunProbeBlocked,
+              RepaintBoundary(
+                child: _buildEndpointRow(
+                  context,
+                  sub: focused,
+                  ep: ep,
+                  isActive: isFocusedActive && activeEndpointId == ep.id,
+                  removedUpstream: false,
+                  canActivate: canActivate,
+                  probe: probeResults[ep.id],
+                  probingThisEndpoint: subs.isProbingEndpoint(focused.id, ep.id),
+                  connectedTunProbeBlocked: connectedTunProbeBlocked,
+                ),
               ),
             if (isFocusedActive)
               ActionRow(
