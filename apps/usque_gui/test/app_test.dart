@@ -998,7 +998,7 @@ void main() {
       expect(profile.endpointIpv6, '2606:4700:103::2');
       expect(profile.endpointPort, 443);
       expect(profile.sni, 'speed.cloudflare.com');
-      expect(profile.mtu, 1280);
+      expect(profile.mtu, 1400);
       expect(profile.proxy.socksPort, 1080);
       expect(profile.proxy.httpPort, 8080);
       expect(profile.killSwitch, isTrue);

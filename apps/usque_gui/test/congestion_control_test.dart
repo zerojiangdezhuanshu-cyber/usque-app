@@ -68,19 +68,19 @@ void main() {
       expect(decodeProfile(encoded).congestionControl, algorithm);
       expect(
         profile.resetAdvancedDefaults().congestionControl,
-        CongestionControlAlgorithm.cubic,
+        CongestionControlAlgorithm.bbr3,
       );
     }
     final legacy = UsqueProfile.defaultProfile().toMap()
       ..remove('congestion_control');
     expect(
       UsqueProfile.fromMap(legacy).congestionControl,
-      CongestionControlAlgorithm.cubic,
+      CongestionControlAlgorithm.bbr3,
     );
     final encoded = codec.encodeProfile(UsqueProfile.defaultProfile());
     expect(
       decodeProfile(encoded.sublist(0, encoded.length - 6)).congestionControl,
-      CongestionControlAlgorithm.cubic,
+      CongestionControlAlgorithm.bbr3,
     );
     for (final value in ['bbr2', 'BBR3', 'unknown', null, 4]) {
       expect(

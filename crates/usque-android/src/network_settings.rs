@@ -900,7 +900,7 @@ mod tests {
             "phase":"connected", "available":true, "session_id":"1"
         }).to_string()).unwrap()).unwrap();
         assert_eq!(result["target"]["mtu"], profile.mtu);
-        assert_eq!(result["target"]["congestion_control"], "cubic");
+        assert_eq!(result["target"]["congestion_control"], "bbr3");
         assert_eq!(result["target"]["proxy"]["http_port"], 9090);
         assert_eq!(store.load().unwrap().network.mtu, 1400);
         let unconfirmed: Value = serde_json::from_str(

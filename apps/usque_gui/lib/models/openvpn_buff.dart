@@ -181,12 +181,12 @@ OvpnAnalysis analyzeOvpn(String ovpn) {
 /// 提示，生成配置时自动跳过不兼容项，不写假指令。
 class OvpnBuffSettings {
   const OvpnBuffSettings({
-    this.preset = 'daily', // 默认日常稳定，极限仅可选
+    this.preset = 'allround', // 默认综合
     this.mode = 'warp', // warp=WARP→OpenVPN / direct=直连 OpenVPN
     this.preferProto = 'auto', // auto/tcp/udp（仅配置双公开时生效）
     this.remoteRandom = false,
-    this.bufKb = 1024, // sndbuf/rcvbuf
-    this.mtu = 1360, // 保守防分片，稳定优先 // tun-mtu，0=不写
+    this.bufKb = 2048, // sndbuf/rcvbuf 2M 吞吐
+    this.mtu = 1400, // tun-mtu+mssfix，0=不写
     this.mssfix = true,
     this.keepalive = 'normal', // off/normal/aggressive
     this.inactiveSec = 0, // 0=不写
@@ -202,7 +202,7 @@ class OvpnBuffSettings {
     this.replay = true,
     this.tcpNoDelay = true,
     this.fastIo = true, // 仅注释（Windows 不支持）
-    this.float = false,
+    this.float = true, // NAT 重绑不断线
     this.nobind = true,
     this.localPort = 0, // 0=不绑定
     this.dco = 'auto', // auto/off(disable-dco)
@@ -216,20 +216,20 @@ class OvpnBuffSettings {
     this.probeFirst = true, // 拨号前探测 remote 并按可达/延迟排序
     this.dialStrategy = 'ranked', // ranked 探测排序快切 / sequential 顺序 / random 随机
     this.cipherPref = 'negotiate', // negotiate/aesgcm/chacha/keep
-    this.dnsFast = false, // dhcp-option 快速 DNS（覆盖服务器下发）
+    this.dnsFast = true, // dhcp-option 快速 DNS（覆盖服务器下发）
     this.watchdog = true, // ping/ping-restart 看门狗（覆盖 keepalive 的 ping 值）
     this.replayWindow = 256, // replay-window 大小（极限 1024）
     this.routeMetric = 0, // route-metric，0=不写（极限 1 最高优先）
     this.dnsRace = false, // 多 DNS 并行竞速（dhcp-option 多下发）
-    this.warpRace = false, // WARP H3/H2 自动竞速+端点自动分配
+    this.warpRace = true, // WARP H3/H2 自动竞速+端点自动分配
     this.wakeLock = false, // Android WakeLock（费电发热，防休眠杀隧道）
     this.batteryPrompt = false, // 电池优化豁免提示
     this.perAppReduce = false, // 分应用减负提醒（只让需要的 App 走隧道）
     this.sniffOff = false, // 关嗅探/低日志减负（verb 1）
     // v1.8 TCP/UDP 叠加 Buff（可与 WARP Buff 同时开，互不覆盖）
-    this.tcpQueueLimit = 0, // tcp-queue-limit，0=不写（TCP 输出队列）
+    this.tcpQueueLimit = 512, // tcp-queue-limit，0=不写（TCP 输出队列）
     this.mtuDisc = 'keep', // keep/yes/no/maybe PMTU 发现（Linux）
-    this.muteReplayWarnings = false, // UDP 重放警告静默减日志
+    this.muteReplayWarnings = true, // UDP 重放警告静默减日志
     this.allowCompressionNo = true, // allow-compression no 防压缩攻击面
     this.authNocache = false, // 不缓存密码（安全，断线重连可能要重输）
     this.tlsVersionMin = 'keep', // keep/1.2/1.3
@@ -239,8 +239,8 @@ class OvpnBuffSettings {
     this.ignoreUnknown = false, // ignore-unknown-option 兼容新配置
     this.mlock = false, // 锁内存防密钥进 swap（需权限）
     this.nice = 0, // 进程优先级 -5..5，0=不写
-    this.udpFastReconnect = false, // UDP 快重连组合（server-poll 3+ping-restart 20）
-    this.tcpFastFailover = false, // TCP 快故障转移（connect-timeout 8+retry 1 3）
+    this.udpFastReconnect = true, // UDP 快重连组合（server-poll 3+ping-restart 20）
+    this.tcpFastFailover = true, // TCP 快故障转移（connect-timeout 8+retry 1 3）
   });
 
   final String preset;
@@ -452,74 +452,47 @@ class OvpnBuffSettings {
 }
 
 /// 预设：冲突在此一并取舍；手动改任一项变「自定义」。
+/// 五档通用预设（大陆/普通同一套，不分专项）：每档真改生成参数。
+/// 旧 id（daily/china/extreme/turbo 等）映射到最近一档，兼容旧存档/诊断。
 OvpnBuffSettings ovpnBuffPreset(String id, OvpnBuffSettings cur) {
-  final base = cur.copyWith(preset: id);
-  return switch (id) {
-    // 日常稳定（默认）：保守参数，连接率与不断线优先，不追求极限吞吐；
-    // 不开 WakeLock/竞速/4M 缓冲，不费电不发热。极限模式仅手动可选。
-    'daily' => const OvpnBuffSettings().copyWith(mode: cur.mode),
-    'stable' => base.copyWith(bufKb: 1024, mtu: 1360, keepalive: 'aggressive',
-        reconnect: 'aggressive', connectTimeout: 30, handWindow: 120,
-        serverPoll: 5, persist: true, explicitExit: true, replay: true,
-        probeFirst: true, dialStrategy: 'ranked', watchdog: true,
-        reneg: 0, dnsLeak: true, killSwitch: true, remoteRandom: false),
-    'speed' => base.copyWith(bufKb: 2048, mtu: 1400, keepalive: 'normal',
-        reconnect: 'aggressive', connectTimeout: 10, handWindow: 30,
-        serverPoll: 5, tcpNoDelay: true, fastIo: true, dco: 'auto',
-        stripComp: true, reneg: 0, probeFirst: true,
-        dialStrategy: 'ranked', dnsFast: true, watchdog: true,
-        tcpQueueLimit: 256, tcpFastFailover: true, udpFastReconnect: true),
-    'antiblock' => base.copyWith(mtu: 1280, mssfix: true, keepalive: 'aggressive',
-        reconnect: 'aggressive', connectTimeout: 30, handWindow: 120,
-        tranWindow: 3600, dnsLeak: true, ipv6Mode: 'block',
-        routeMode: 'redirect', killSwitch: true, stripComp: true),
-    // 中国大陆专项：UDP 常被封/QoS→已公开 TCP 优先；保守 MTU 防分片黑洞；
-    // 激进保活抗运营商 NAT 超时；快重连；防污染 DNS（国内 DoH 注释+Ali/DNSPod）；
-    // IPv6 阻断防泄漏/绕行；WARP 侧界面同步切 HTTP/2（QUIC 被封时）+端点优选 443。
-    'china' => base.copyWith(mode: 'warp', preferProto: 'tcp', mtu: 1280,
-        mssfix: true, bufKb: 1024, keepalive: 'aggressive',
-        reconnect: 'aggressive', connectTimeout: 15, handWindow: 120,
-        tranWindow: 3600, serverPoll: 5, persist: true, explicitExit: true,
-        replay: true, tcpNoDelay: true, stripComp: true, dnsLeak: true,
-        dnsFast: true, ipv6Mode: 'block', routeMode: 'redirect',
-        killSwitch: true, probeFirst: true, dialStrategy: 'ranked',
-        watchdog: true, reneg: 0, remoteRandom: false, float: true,
-        nobind: true, localPort: 0),
-    'powersave' => base.copyWith(bufKb: 256, mtu: 1400, keepalive: 'off',
-        reconnect: 'normal', connectTimeout: 60, handWindow: 120,
-        serverPoll: 20, explicitExit: false, verb: 1),
-    // 极限模式：客户端拉满榨干 OpenVPN 服务器——4M 缓冲/DCO/最快加密/去压缩/
-    // MTU1400+mssfix/探测排序并行竞速/WARP H3-H2 竞速+端点优选/DNS 竞速/
-    // 即时重连/保活调优/replay 1024/reneg0/IPv6 关/低日志/WakeLock+电池豁免。
-    // 代价：费电发热、激进重连在弱网可能抖动；服务器带宽/物理延迟改不了。
-    'extreme' => base.copyWith(bufKb: 4096, mtu: 1400, mssfix: true,
-        keepalive: 'aggressive', reconnect: 'aggressive', connectTimeout: 5,
-        handWindow: 30, tranWindow: 3600, serverPoll: 3, reneg: 0,
-        persist: true, explicitExit: true, replay: true, replayWindow: 1024,
-        tcpNoDelay: true, fastIo: true, float: true, nobind: true,
-        localPort: 0, dco: 'auto', cipherNegotiate: true,
-        cipherPref: 'aesgcm', stripComp: true, dnsLeak: true, dnsFast: true,
-        dnsRace: true, routeMode: 'redirect', routeMetric: 1,
-        ipv6Mode: 'block', killSwitch: true, verb: 1, probeFirst: true,
-        dialStrategy: 'ranked', watchdog: true, remoteRandom: false,
-        authRetry: true, inactiveSec: 0, warpRace: true, wakeLock: true,
-        batteryPrompt: true, perAppReduce: true, sniffOff: true,
-        tcpQueueLimit: 1024, tcpFastFailover: true, udpFastReconnect: true,
-        muteReplayWarnings: true, mtuDisc: 'yes', nice: -5),
-    _ => const OvpnBuffSettings().copyWith(mode: cur.mode), // allround 全方面综合
+  final mapped = switch (id) {
+    'daily' || 'powersave' => 'stable',
+    'china' => 'antiblock',
+    'extreme' || 'turbo' => 'speed',
+    'lowlat' => 'latency',
+    _ => id,
+  };
+  final base = const OvpnBuffSettings().copyWith(mode: cur.mode, preset: mapped);
+  return switch (mapped) {
+    // 速度：4M 缓冲+MTU1400+DCO+快加密+队列，吞吐拉满
+    'speed' => base.copyWith(bufKb: 4096, mtu: 1400, tcpQueueLimit: 1024,
+        cipherPref: 'aesgcm', dnsFast: true, dnsRace: true, verb: 1,
+        connectTimeout: 10, handWindow: 30, serverPoll: 3),
+    // 延迟：小队列防 bufferbloat+tcp-nodelay+快故障转移+探测排序
+    'latency' => base.copyWith(bufKb: 512, mtu: 1360, tcpQueueLimit: 64,
+        tcpNoDelay: true, connectTimeout: 8, handWindow: 30, serverPoll: 3,
+        keepalive: 'aggressive', verb: 1),
+    // 抗封锁（通用）：已公开 TCP 优先+MTU1280 防分片+全流量+IPv6 阻断
+    // +防污染 DNS+激进保活抗 NAT；UDP-only 配置不猜 TCP，靠 WARP 承载
+    'antiblock' => base.copyWith(preferProto: 'tcp', mtu: 1280, bufKb: 1024,
+        keepalive: 'aggressive', ipv6Mode: 'block', routeMode: 'redirect',
+        connectTimeout: 20, handWindow: 120),
+    // 稳定：宽容握手+激进保活+快重连+看门狗，不断线优先
+    'stable' => base.copyWith(bufKb: 1024, mtu: 1360,
+        keepalive: 'aggressive', connectTimeout: 30, handWindow: 120,
+        serverPoll: 5),
+    // 综合（默认）：速度/延迟/抗封锁/稳定均衡真参数
+    _ => base.copyWith(preset: 'allround'),
   };
 }
 
-const List<(String, String, String)> ovpnBuffPresets = <(String, String, String)>[
-  ('daily', '日常稳定', '默认推荐：保守稳定，不断线优先，不费电'),
-  ('allround', '全方面综合', '速度/稳定/抗封锁/防护均衡'),
-  ('extreme', '极限模式（可选）', '⚠ 非默认：拉满榨干服务器，费电发热弱网抖动，日常别开'),
-  ('stable', '稳定优先', '激进保活+快重连，断线早发现早恢复'),
-  ('speed', '速度优先', '大缓冲+DCO+去压缩，吞吐拉满'),
-  ('antiblock', '抗封锁优先', '小 MTU 防分片+全流量走隧道+防泄漏'),
-  ('china', '中国大陆专项', 'UDP封锁→已公开TCP回退+WARP HTTP/2+防污染DNS+保守MTU+抗NAT保活'),
-  ('powersave', '省电', '少保活少轮询，适合挂机'),
-  ('custom', '自定义', '手动改任一项自动变自定义'),
+const List<(String, String, String)> ovpnBuffPresets =
+    <(String, String, String)>[
+  ('speed', '速度', '4M缓冲+MTU1400+DCO+快加密，上下行拉满'),
+  ('latency', '延迟', '小队列防排队+快故障转移，延迟最低'),
+  ('antiblock', '抗封锁', '公开TCP优先+小MTU+全流量防泄漏，大陆/普通通用'),
+  ('stable', '稳定', '宽容握手+激进保活+快重连，不断线优先'),
+  ('allround', '综合', '默认：四项均衡，优化全开'),
 ];
 
 /// 冲突/提醒：结合当前 .ovpn 分析。生成时不兼容项自动跳过。
@@ -543,10 +516,10 @@ List<String> ovpnBuffConflicts(OvpnBuffSettings b, OvpnAnalysis? a) {
   if (b.watchdog && b.keepalive == 'off') {
     out.add('看门狗 ping/ping-restart 会覆盖省电保活：断线发现更快但更费电。');
   }
-  if (b.dnsRace && b.dnsFast && b.preset != 'china') {
+  if (b.dnsRace && b.dnsFast && b.preset != 'antiblock') {
     out.add('DNS 竞速与快速 DNS 同开：生成时只下发竞速组，避免重复 dhcp-option。');
   }
-  if (b.preset == 'extreme') {
+  if (b.preset == 'speed') {
     out.add('极限模式仅可选、非默认：日常请用「日常稳定」，稳定性优先。');
     out.add('极限模式代价：WakeLock+激进保活/重连费电发热，弱网下快切可能抖动；'
         '与省电完全冲突。服务器带宽与物理延迟是上限，客户端只能逼近不能突破。');
@@ -791,13 +764,13 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       ..writeln('ping ${isTcp ? 10 : 5}')
       ..writeln('ping-restart ${isTcp ? 60 : 30}');
   }
-  if (b.preset == 'china') {
+  if (b.preset == 'antiblock') {
     out
       ..writeln('# 大陆专项: 已公开 TCP 优先(没公开不猜), UDP-only 靠 WARP 承载')
       ..writeln('# tls-crypt 原样保留; OpenVPN 无 SNI 字段, 不写假指令');
   }
   if (b.dnsFast && !(b.dnsRace && b.preset != 'china')) {
-    if (b.preset == 'china') {
+    if (b.preset == 'antiblock') {
       // 防污染：隧道内用国内解析（结果经隧道返回不易被投毒），DoH 见注释。
       out
         ..writeln('dhcp-option DNS 223.5.5.5')

@@ -962,7 +962,7 @@ class ProxySettings {
 }
 
 class UsqueProfile {
-  static const defaultMasqueConnections = 1;
+  static const defaultMasqueConnections = 8; // v2.0 吞吐真默认（引擎上限）
   static const maxMasqueConnections = 8;
 
   const UsqueProfile({
@@ -971,7 +971,7 @@ class UsqueProfile {
     this.mode = OperatingMode.vpn,
     this.transport = TransportPolicy.automatic,
     this.dataPlane = DataPlaneMode.connectIp,
-    this.congestionControl = CongestionControlAlgorithm.cubic,
+    this.congestionControl = CongestionControlAlgorithm.bbr3,
     this.masqueConnections = defaultMasqueConnections,
     this.tlsFingerprint = TlsFingerprint.chrome155,
     this.ipPolicy = IpPolicy.automatic,
@@ -1006,7 +1006,7 @@ class UsqueProfile {
   static const defaultEndpointIpv6 = '2606:4700:103::2';
   static const defaultEndpointPort = 443;
   static const defaultSni = 'speed.cloudflare.com';
-  static const defaultMtu = 1280;
+  static const defaultMtu = 1400; // v2.0 降开销真默认
   static const defaultDnsIpv4 = '1.1.1.1';
   static const defaultDnsIpv6 = '2606:4700:4700::1111';
   static const defaultProfileId = '8c30b771-9ebd-457a-b67b-bbc74a1ddba6';
@@ -1078,7 +1078,7 @@ class UsqueProfile {
 
   UsqueProfile resetAdvancedDefaults() {
     return copyWith(
-      congestionControl: CongestionControlAlgorithm.cubic,
+      congestionControl: CongestionControlAlgorithm.bbr3,
       masqueConnections: defaultMasqueConnections,
       tlsFingerprint: TlsFingerprint.chrome155,
       transport: TransportPolicy.automatic,
@@ -1293,7 +1293,7 @@ class UsqueProfile {
               CongestionControlAlgorithm.values,
               _string(map, 'congestion_control'),
             )
-          : CongestionControlAlgorithm.cubic,
+          : CongestionControlAlgorithm.bbr3,
       tlsFingerprint: map.containsKey('tls_fingerprint')
           ? TlsFingerprint.fromWire(map['tls_fingerprint']) ??
                 (throw const FormatException('Invalid tls_fingerprint'))

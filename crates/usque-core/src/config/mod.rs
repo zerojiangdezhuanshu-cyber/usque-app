@@ -46,7 +46,7 @@ pub const CURRENT_SCHEMA_VERSION: u32 = 30;
 pub const MAX_MASQUE_CONNECTIONS: u8 = 8;
 
 pub const fn default_masque_connections() -> u8 {
-    1
+    8 // v2.0 吞吐真默认（上限），旧默认 1 是拖后腿根源之一
 }
 /// Vault namespace for device-wide proxy-listener secrets. Never a profile id.
 pub const SHARED_NETWORK_SECRET_ID: Uuid =
@@ -56,7 +56,7 @@ pub const DEFAULT_ENDPOINT_V4: Ipv4Addr = Ipv4Addr::new(162, 159, 198, 2);
 pub const DEFAULT_ENDPOINT_V6: Ipv6Addr = Ipv6Addr::new(0x2606, 0x4700, 0x0103, 0, 0, 0, 0, 2);
 pub const DEFAULT_PORT: u16 = 443;
 pub const DEFAULT_SNI: &str = "speed.cloudflare.com";
-pub const DEFAULT_MTU: u16 = 1280;
+pub const DEFAULT_MTU: u16 = 1400;
 pub const DEFAULT_DNS_V4: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 pub const DEFAULT_DNS_V6: Ipv6Addr = Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111);
 pub const DEFAULT_PROFILE_ID: Uuid = Uuid::from_u128(0x8c30_b771_9ebd_457a_b67b_bbc7_4a1d_dba6);

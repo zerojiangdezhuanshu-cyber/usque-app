@@ -1,16 +1,16 @@
 use super::*;
 
 #[test]
-fn defaults_and_missing_json_fields_use_one_connection() {
+fn defaults_and_missing_json_fields_use_eight_connections() {
     let profile = Profile::default();
-    assert_eq!(profile.masque_connections, 1);
+    assert_eq!(profile.masque_connections, 8);
     let mut value = serde_json::to_value(&profile).unwrap();
     value.as_object_mut().unwrap().remove("masque_connections");
     assert_eq!(
         serde_json::from_value::<Profile>(value)
             .unwrap()
             .masque_connections,
-        1
+        8
     );
     let mut shared = serde_json::to_value(SharedNetworkSettings::default()).unwrap();
     shared.as_object_mut().unwrap().remove("masque_connections");
@@ -18,7 +18,7 @@ fn defaults_and_missing_json_fields_use_one_connection() {
         serde_json::from_value::<SharedNetworkSettings>(shared)
             .unwrap()
             .masque_connections,
-        1
+        8
     );
 }
 

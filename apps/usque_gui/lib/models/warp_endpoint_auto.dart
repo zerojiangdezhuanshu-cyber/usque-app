@@ -223,36 +223,33 @@ List<WarpEndpointCandidate> warpEndpointCandidatesExpanded(
     {bool lowLatencyHunt = true}) {
   if (!lowLatencyHunt) return warpEndpointCandidates;
   final out = <WarpEndpointCandidate>[];
-  // 引擎事实（endpoints.rs）：仅 162.159.198/199.x + 2606:4700:103/104，
-  // Free=198+199，Plus=199；H3 仅 .1/.2，H2 全段（含 .0/.255）。
-  // 无其他 MASQUE 段，192/193 是 WireGuard 本引擎不支持，不猜。
-  for (final (seg, v6seg) in <(int, int)>[(199, 104), (198, 103)]) {
-    for (var host = 0; host <= 255; host++) {
-      out.add(WarpEndpointCandidate('162.159.$seg.$host',
-          '2606:4700:$v6seg::$host', 443, '$seg.$host', h3: host >= 1 && host <= 2));
-    }
-  }
-  // 备用端口：不同端口 anycast 可能落不同机房，是找日本 ≤50ms 的关键变量。
-  for (final port in <int>[8443, 2053, 2083, 2087, 2096, 4443]) {
+  // 真穷举（v2.0）：引擎允许的全部组合——198/199 全段 .0-.255 ×
+  // 全部 7 个端口（443+6 备用，不同端口 anycast 落点不同）= 3584；
+  // IPv6 103/104 ::2-::255 × 443 + ::2/::10/::100 × 备用端口。
+  // 旧版只铺 443 全段、备用端口步进 8，日本低延迟组合可能根本没测到。
+  const ports = <int>[443, 8443, 4443, 2053, 2083, 2087, 2096];
+  for (final port in ports) {
     for (final (seg, v6seg) in <(int, int)>[(199, 104), (198, 103)]) {
-      for (var host = 2; host <= 254; host += 8) {
+      for (var host = 0; host <= 255; host++) {
         out.add(WarpEndpointCandidate('162.159.$seg.$host',
-            '2606:4700:$v6seg::$host', port, '$seg.$host · $port',
-            h3: host <= 2));
+            '2606:4700:$v6seg::$host', port,
+            port == 443 ? '$seg.$host' : '$seg.$host · $port',
+            h3: host >= 1 && host <= 2));
       }
     }
   }
-  // IPv6 H2 海量主机空间抽样（确定性伪随机，缓存 key 可复现）：
-  // 不同主机地址可能触发不同 anycast 路由，扩大日本落点命中面。
   for (final (seg, v6seg) in <(int, int)>[(199, 104), (198, 103)]) {
-    var seed = v6seg * 2654435761 & 0xffffffff;
-    for (var i = 0; i < 96; i++) {
-      seed = (seed * 1664525 + 1013904223) & 0xffffffff;
-      final a = (seed >> 16) & 0xffff;
-      final b = seed & 0xffff;
-      final v6 = '2606:4700:$v6seg::$a:$b';
-      out.add(WarpEndpointCandidate('162.159.$seg.2', v6, 443,
-          'IPv6 $v6seg::$a:$b', ipv6Only: true));
+    for (var host = 2; host <= 255; host++) {
+      out.add(WarpEndpointCandidate('162.159.$seg.2',
+          '2606:4700:$v6seg::$host', 443, 'IPv6 $v6seg::$host',
+          ipv6Only: true));
+    }
+    for (final port in ports.skip(1)) {
+      for (final host in <int>[2, 10, 100]) {
+        out.add(WarpEndpointCandidate('162.159.$seg.2',
+            '2606:4700:$v6seg::$host', port, 'IPv6 $v6seg::$host · $port',
+            ipv6Only: true));
+      }
     }
   }
   return out;
@@ -263,8 +260,25 @@ const Set<String> warpJapanColos = <String>{'NRT', 'KIX', 'NGO', 'FUK', 'OKA', '
 const Map<String, String> warpColoZh = <String, String>{
   'NRT': '日本·东京成田', 'KIX': '日本·大阪关西', 'NGO': '日本·名古屋',
   'FUK': '日本·福冈', 'OKA': '日本·冲绳', 'HND': '日本·东京羽田',
-  'HKG': '香港', 'TPE': '台湾·台北', 'SIN': '新加坡', 'ICN': '韩国·首尔',
+  'ICN': '韩国·首尔仁川', 'GMP': '韩国·首尔金浦', 'PUS': '韩国·釜山',
+  'CJU': '韩国·济州', 'TPE': '台湾·台北', 'TSA': '台湾·台北松山',
+  'KHH': '台湾·高雄', 'RMQ': '台湾·台中', 'HKG': '香港', 'SIN': '新加坡',
 };
+/// v2.0 只认四国机房：日本/韩国/台湾/香港，trace colo 实测判定。
+const Map<String, String> warpColoCountry = <String, String>{
+  'NRT': '日本', 'KIX': '日本', 'NGO': '日本', 'FUK': '日本',
+  'OKA': '日本', 'HND': '日本',
+  'ICN': '韩国', 'GMP': '韩国', 'PUS': '韩国', 'CJU': '韩国',
+  'TPE': '台湾', 'TSA': '台湾', 'KHH': '台湾', 'RMQ': '台湾',
+  'HKG': '香港',
+};
+const List<String> warpTargetCountries = <String>['日本', '韩国', '台湾', '香港'];
+const Map<String, String> warpCountryFlag = <String, String>{
+  '日本': '🇯🇵', '韩国': '🇰🇷', '台湾': '🇹🇼', '香港': '🇭🇰',
+};
+String? warpCountryOfColo(String? colo) =>
+    colo == null ? null : warpColoCountry[colo.toUpperCase()];
+bool warpIsTargetColo(String? colo) => warpCountryOfColo(colo) != null;
 bool warpIsJapanColo(String? colo) =>
     colo != null && warpJapanColos.contains(colo.toUpperCase());
 String warpColoLabel(String? colo) => colo == null || colo.isEmpty
@@ -280,21 +294,21 @@ double warpLatencyScore(WarpEndpointProbe p) {
 /// WARP Buff（v1.8）：与 OpenVPN TCP/UDP Buff 独立叠加，可同时开。
 class WarpBuffSettings {
   const WarpBuffSettings({
-    this.preset = 'daily',
+    this.preset = 'allround',
     this.lowLatencyHunt = true, // 扩候选两段式找 ~50ms
     this.targetMs = 50, // 目标延迟，达标高亮
     this.preferH3 = false, // 偏好 H3/QUIC（与偏好 H2 互斥）
     this.preferH2 = false, // 偏好 H2/TCP（大陆抗封锁）
     this.prefer443 = true, // 443 端口优先
     this.ipv6Prefer = false, // IPv6 可达加分更多
-    this.sameCountry = '日本', // 默认只显示 trace 实测日本机房；空=不限
+    this.sameCountry = '', // 空=日韩台港四国；填国家名=只看该国
     this.jitterGuard = true, // 抖动重罚，稳优先
     this.lossGuard = true, // 丢包重罚
     this.sticky = true, // 粘性防抖不乱跳
     this.failover = true, // 当前死了自动故障转移
     this.cacheResults = true, // 缓存探测结果，打开秒显
     this.retestMinutes = 2, // 自动复测间隔
-    this.parallel = 96, // 并行探测并发
+    this.parallel = 24, // 并行探测并发（96 并发自造排队延迟，实测虚高）
     this.useMode = 'front', // front=前置链式 / standalone=单独节点直连出口
     this.masqueConnections = 8, // MASQUE 并行连接数（引擎上限 8，吞吐关键）
     this.mtu = 1400, // 隧道 MTU（越大开销越小，过大可能分片）
@@ -432,40 +446,38 @@ class WarpBuffSettings {
   }
 }
 
-WarpBuffSettings warpBuffPreset(String id, WarpBuffSettings cur) =>
-    switch (id) {
-      'daily' => const WarpBuffSettings(),
-      'lowlat' => cur.copyWith(preset: id, lowLatencyHunt: true, targetMs: 50,
-          parallel: 96, continuousHunt: true, autoSwitchTarget: true, jitterGuard: true, lossGuard: true, sticky: true),
-      'antiblock' => cur.copyWith(preset: id, preferH2: true, preferH3: false,
-          prefer443: true, lowLatencyHunt: true),
-      'speed' => cur.copyWith(preset: id, preferH3: true, preferH2: false,
-          lowLatencyHunt: true, parallel: 96),
-      // 吞吐极速：日本低延迟 + MASQUE 8 并行 + MTU1400 + BBRv3 + H3 优先。
-      // 上下行上限仍受宽带/服务器/线路决定，不承诺数值，测速实测为准。
-      'turbo' => cur.copyWith(preset: id, preferH3: true, preferH2: false,
-          lowLatencyHunt: true, targetMs: 50, parallel: 64,
-          masqueConnections: 8, mtu: 1400, congestion: 'bbr3',
-          speedStreams: 8, jitterGuard: true, lossGuard: true,
-          sticky: true, watchdog: true, autoFailover: true,
-          autoReconnect: true),
-      // 高稳定：粘性+看门狗+故障转移+抖动/丢包守护，吞吐适中不激进。
-      'stable' => cur.copyWith(preset: id, masqueConnections: 4, mtu: 1360,
-          congestion: 'bbr3', jitterGuard: true, lossGuard: true,
-          sticky: true, failover: true, watchdog: true,
-          autoFailover: true, autoReconnect: true),
-      _ => cur.copyWith(preset: id),
-    };
+/// 五档通用预设（大陆/普通同一套）：每档真改引擎/探测参数，
+/// 套用时界面立即写引擎（并行/MTU/拥塞/传输），不是标签。
+WarpBuffSettings warpBuffPreset(String id, WarpBuffSettings cur) {
+  final mapped = switch (id) {
+    'daily' => 'stable',
+    'lowlat' => 'latency',
+    'turbo' || 'extreme' => 'speed',
+    'china' => 'antiblock',
+    _ => id,
+  };
+  final base = const WarpBuffSettings()
+      .copyWith(useMode: cur.useMode, sameCountry: cur.sameCountry, preset: mapped);
+  return switch (mapped) {
+    'speed' => base.copyWith(preferH3: true, masqueConnections: 8,
+        mtu: 1400, congestion: 'bbr3', speedStreams: 8),
+    'latency' => base.copyWith(parallel: 16, masqueConnections: 4,
+        mtu: 1360, congestion: 'bbr3', sticky: false),
+    'antiblock' => base.copyWith(preferH2: true, prefer443: true,
+        masqueConnections: 4, mtu: 1360, congestion: 'bbr3'),
+    'stable' => base.copyWith(masqueConnections: 4, mtu: 1360,
+        congestion: 'bbr3', retestMinutes: 5),
+    _ => base.copyWith(preset: 'allround', masqueConnections: 6),
+  };
+}
 
 const List<(String, String, String)> warpBuffPresets =
     <(String, String, String)>[
-  ('daily', '日常稳定', '默认：扩候选找低延迟+粘性防抖+故障转移'),
-  ('lowlat', '50ms 狩猎', '两段式大范围探测，目标 50ms，达不到如实显示最优'),
-  ('antiblock', '抗封锁', '偏好 H2/443，QUIC 被封也能连'),
-  ('speed', '速度优先', '偏好 H3/QUIC，低延迟优先'),
-  ('turbo', '吞吐极速', '日本低延迟+MASQUE 8并行+MTU1400+BBRv3，上下行拉满（实测为准）'),
-  ('stable', '高稳定', '看门狗+故障转移+粘性+抖动/丢包守护，断了自动切日本备用'),
-  ('custom', '自定义', '手动改任一项自动变自定义'),
+  ('speed', '速度', 'H3+并行8+MTU1400+BBRv3，上下行拉满'),
+  ('latency', '延迟', '低并发准测+≤50ms持续猎取自动切，延迟最低'),
+  ('antiblock', '抗封锁', 'H2/TCP443+备用端口，大陆/普通通用'),
+  ('stable', '稳定', '粘性+看门狗+故障转移，不断线优先'),
+  ('allround', '综合', '默认：四项均衡，优化全开'),
 ];
 
 List<String> warpBuffConflicts(WarpBuffSettings w) {
@@ -510,8 +522,7 @@ double warpBuffScore(WarpEndpointProbe p, int? ovpnMs, WarpBuffSettings w,
   if (w.ipv6Prefer && p.ipv6Ms != null) s -= 15;
   if (w.jitterGuard) s += p.jitterMs * 1.5;
   if (w.lossGuard) s += p.lossPercent * 8;
-  if (w.sameCountry.isNotEmpty && country == w.sameCountry) s -= 1000;
-  if ((p.minMs ?? 9999) <= w.targetMs) s -= 30; // 达标 50ms 大加分
+  // v2.0 去掉国家/达标假加分：排名只看实测延迟/抖动/丢包。
   return s;
 }
 
@@ -544,6 +555,42 @@ Map<String, List<WarpEndpointProbe>> warpCountryGroups(
     out.putIfAbsent(c, () => <WarpEndpointProbe>[]).add(p);
   }
   return out;
+}
+
+
+/// 四国节点排名：只留日韩台港 colo，严格延迟升序（最低延迟为主）。
+List<WarpEndpointProbe> rankWarpTarget(
+    List<WarpEndpointProbe> probes, Map<String, String> coloByKey) {
+  final list = probes
+      .where((p) => warpIsTargetColo(coloByKey[p.candidate.key]))
+      .toList();
+  list.sort((a, b) =>
+      warpLatencyScore(a).compareTo(warpLatencyScore(b)));
+  return list;
+}
+
+/// 按国家分组（日韩台港固定序），组内延迟升序；空组不出现。
+Map<String, List<WarpEndpointProbe>> warpTargetCountryGroups(
+    List<WarpEndpointProbe> probes, Map<String, String> coloByKey) {
+  final ranked = rankWarpTarget(probes, coloByKey);
+  final out = <String, List<WarpEndpointProbe>>{};
+  for (final country in warpTargetCountries) {
+    final group = ranked
+        .where((p) => warpCountryOfColo(coloByKey[p.candidate.key]) == country)
+        .toList();
+    if (group.isNotEmpty) out[country] = group;
+  }
+  return out;
+}
+
+/// 达标节点：四国 colo 且最低延迟 ≤ target（默认 50ms）。其余不算达标，
+/// 界面单独诚实显示，不混进达标区。
+List<WarpEndpointProbe> warpQualified(
+    List<WarpEndpointProbe> probes, Map<String, String> coloByKey,
+    {int targetMs = 50}) {
+  return rankWarpTarget(probes, coloByKey)
+      .where((p) => (p.minMs ?? 9999) <= targetMs)
+      .toList();
 }
 
 /// 隧道内实测吞吐（speed.cloudflare.com 上下行，测速时走当前隧道出口）。

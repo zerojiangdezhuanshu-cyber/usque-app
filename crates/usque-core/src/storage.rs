@@ -1566,7 +1566,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_thirteen_defaults_to_cubic_and_preserves_shared_selection() {
+    fn schema_thirteen_defaults_to_bbr3_and_preserves_shared_selection() {
         use crate::CongestionControlAlgorithm as Algorithm;
         let directory = tempfile::tempdir().unwrap();
         let store = ConfigStore::new(directory.path().join("config.json"));
@@ -1579,7 +1579,7 @@ mod tests {
         fs::write(store.path(), serde_json::to_vec(&legacy).unwrap()).unwrap();
         let mut config = store.load().unwrap();
         assert_eq!(config.schema_version, CURRENT_SCHEMA_VERSION);
-        assert_eq!(config.network.congestion_control, Algorithm::Cubic);
+        assert_eq!(config.network.congestion_control, Algorithm::Bbr3);
         assert!(store.backup_path().exists());
         for algorithm in Algorithm::ALL {
             config.network.congestion_control = algorithm;
@@ -1594,7 +1594,7 @@ mod tests {
             );
         }
         config.network.reset_user_defaults();
-        assert_eq!(config.network.congestion_control, Algorithm::Cubic);
+        assert_eq!(config.network.congestion_control, Algorithm::Bbr3);
         legacy["network"]["congestion_control"] = serde_json::json!("future_algorithm");
         assert!(serde_json::from_value::<AppConfig>(legacy).is_err());
     }

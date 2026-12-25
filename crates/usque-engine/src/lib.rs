@@ -6585,7 +6585,7 @@ mod masque_connections_tests {
         }
         let mut legacy = profile_to_proto(&Profile::default());
         legacy.masque_connections = None;
-        assert_eq!(profile_from_proto(legacy).unwrap().masque_connections, 1);
+        assert_eq!(profile_from_proto(legacy).unwrap().masque_connections, 8);
         for count in [0, 9, 256, u32::MAX] {
             let mut invalid = profile_to_proto(&Profile::default());
             invalid.masque_connections = Some(count);
@@ -9050,9 +9050,9 @@ mod tests {
         assert_eq!(reset.id, id);
         assert_eq!(reset.name, "Keep this name");
         assert_eq!(reset.endpoint, EndpointSettings::default());
-        assert_eq!(reset.mtu, 1280);
+        assert_eq!(reset.mtu, 1400);
         assert!(reset.allow_lan);
-        assert_eq!(service.config_snapshot().await.network.mtu, 1280);
+        assert_eq!(service.config_snapshot().await.network.mtu, 1400);
         assert!(service.config_snapshot().await.network.allow_lan);
     }
 
@@ -9070,7 +9070,7 @@ mod tests {
         extra.mtu = 1500;
         extra.endpoint.sni = "ignored.example.com".to_owned();
         let stored = service.upsert_profile(extra).await.expect("insert");
-        assert_eq!(stored.mtu, 1280);
+        assert_eq!(stored.mtu, 1400);
         assert_eq!(stored.endpoint.sni, EndpointSettings::default().sni);
 
         let mut home = service.config_snapshot().await.active_profile().unwrap();
@@ -10903,8 +10903,8 @@ mod tests {
         assert_eq!(reset.endpoint.ipv6, managed.ipv6);
         assert_eq!(reset.endpoint.port, EndpointSettings::default().port);
         assert_eq!(reset.endpoint.sni, EndpointSettings::default().sni);
-        assert_eq!(reset.mtu, 1280);
-        assert_eq!(service.config_snapshot().await.network.mtu, 1280);
+        assert_eq!(reset.mtu, 1400);
+        assert_eq!(service.config_snapshot().await.network.mtu, 1400);
         assert_eq!(
             service.config_snapshot().await.network.endpoint,
             EndpointSettings::default()

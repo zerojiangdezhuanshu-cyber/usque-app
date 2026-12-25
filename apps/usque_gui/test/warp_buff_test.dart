@@ -89,9 +89,9 @@ void main() {
             settings: w),
         WarpWatchdogAction.none);
   });
-  test('tcp udp buff directives generated, daily default kept', () {
+  test('tcp udp buff directives generated, allround default kept', () {
     const daily = OvpnBuffSettings();
-    expect(daily.preset, 'daily');
+    expect(daily.preset, 'allround');
     final b = daily.copyWith(
         tcpQueueLimit: 256, tcpFastFailover: true, tlsVersionMin: '1.2');
     final out = buildOptimizedOvpn(
@@ -121,5 +121,36 @@ void main() {
     expect(warpAutoTuneConnections(current: 4, totalMbps: 80), 6);
     expect(const WarpBuffSettings().targetMs, 50);
     expect(const WarpBuffSettings().masqueConnections, 8);
+  });
+
+  test('v2 four countries grouped latency ranked qualified split', () {
+    WarpEndpointProbe p(String ip, int ms) => WarpEndpointProbe(
+        candidate: WarpEndpointCandidate(ip, '::1', 443, ip),
+        samplesMs: [ms], attempts: 1);
+    final probes = [p('1.0.0.1', 80), p('1.0.0.2', 40), p('1.0.0.3', 30),
+        p('1.0.0.4', 45), p('1.0.0.5', 20)];
+    final colo = {'1.0.0.1:443': 'NRT', '1.0.0.2:443': 'KIX',
+      '1.0.0.3:443': 'ICN', '1.0.0.4:443': 'HKG', '1.0.0.5:443': 'LAX'};
+    final groups = warpTargetCountryGroups(probes, colo);
+    expect(groups.keys.toList(), ['日本', '韩国', '香港']);
+    expect(groups['日本']!.first.minMs, 40); // 组内延迟升序
+    final q = warpQualified(probes, colo);
+    expect(q.map((e) => e.minMs).toList(), [30, 40, 45]); // LAX 20 不达标
+    expect(const WarpBuffSettings().parallel, 24);
+    expect(const WarpBuffSettings().sameCountry, '');
+    expect(warpEndpointCandidatesExpanded().length, greaterThan(4000));
+  });
+
+  test('five universal presets only, real params both sides', () {
+    expect(warpBuffPresets.map((e) => e.$2).toList(),
+        ['速度', '延迟', '抗封锁', '稳定', '综合']);
+    expect(ovpnBuffPresets.map((e) => e.$2).toList(),
+        ['速度', '延迟', '抗封锁', '稳定', '综合']);
+    expect(warpBuffPreset('speed', const WarpBuffSettings()).masqueConnections, 8);
+    expect(warpBuffPreset('antiblock', const WarpBuffSettings()).preferH2, isTrue);
+    expect(warpBuffPreset('latency', const WarpBuffSettings()).parallel, 16);
+    expect(ovpnBuffPreset('speed', const OvpnBuffSettings()).bufKb, 4096);
+    expect(ovpnBuffPreset('antiblock', const OvpnBuffSettings()).preferProto, 'tcp');
+    expect(ovpnBuffPreset('china', const OvpnBuffSettings()).preset, 'antiblock');
   });
 }
