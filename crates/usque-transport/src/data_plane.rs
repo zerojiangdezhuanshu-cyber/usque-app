@@ -1829,7 +1829,7 @@ mod tests {
             mtu: 1420,
         };
         assert_eq!(final_profile(&profile, &network).mtu, 1420);
-        assert_eq!(final_profile(&Profile::default(), &network).mtu, 1280);
+        assert_eq!(final_profile(&Profile::default(), &network).mtu, 1400);
     }
 
     #[test]

@@ -231,10 +231,10 @@ fn rejects_corrupt_hash_base64_schema_counts_ids_and_oversized_configs() {
 fn pinned_configuration_survives_refresh_removal_and_stale_draft_is_rejected() {
     let directory = tempfile::tempdir().unwrap();
     let store = CatalogueStore::new(directory.path());
-    assert_eq!(
-        store.list(&ListQuery::default()).unwrap(),
-        ServerList::default()
-    );
+    // Empty cache seeds the bundled offline snapshot instead of blanking.
+    let seeded = store.list(&ListQuery::default()).unwrap();
+    assert!(!seeded.servers.is_empty());
+    assert_eq!(seeded.source_url.as_deref(), Some(BUNDLED_SOURCE));
     let catalogue = Catalogue::parse(&fixture()).unwrap();
     store.save(&catalogue, 123, RAW_URL).unwrap();
     let list = store.list(&ListQuery::default()).unwrap();

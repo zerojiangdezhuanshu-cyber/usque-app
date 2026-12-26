@@ -989,7 +989,7 @@ mod tests {
             .unwrap()
             .session_generation;
         let lifecycle = service.mutation_lock.lock().await;
-        profile.mtu = 1400;
+        profile.mtu = 1500;
         let deferred = service
             .save_network_settings(request(&profile, &["mtu"]))
             .await
@@ -1401,7 +1401,7 @@ mod tests {
     async fn saving_does_not_join_the_connection_executor() {
         let (_directory, service) = service();
         let mut profile = service.config_snapshot().await.active_profile().unwrap();
-        profile.mtu = 1400;
+        profile.mtu = 1500;
         let lifecycle = service.mutation_lock.lock().await;
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(2),
@@ -1413,7 +1413,7 @@ mod tests {
         assert_eq!(result.persisted, Some(true));
         assert_eq!(result.apply_status, 4);
         assert!(service.data_plane.lock().await.is_none());
-        assert_eq!(service.store.load().unwrap().network.mtu, 1400);
+        assert_eq!(service.store.load().unwrap().network.mtu, 1500);
         drop(lifecycle);
     }
 
@@ -1536,7 +1536,7 @@ mod tests {
             .await
             .unwrap();
         let mut next = profile.clone();
-        next.mtu = 1400;
+        next.mtu = 1500;
         {
             let _busy = service.mutation_lock.lock().await;
             service
@@ -1564,7 +1564,7 @@ mod tests {
         );
         assert!(state.deferred_fields.contains(&"mtu".into()));
         assert!(state.deferred_fields.contains(&"congestion_control".into()));
-        assert_eq!(service.store.load().unwrap().network.mtu, 1400);
+        assert_eq!(service.store.load().unwrap().network.mtu, 1500);
         assert_eq!(service.test_harness_counts().await.unwrap().1, 1);
     }
 

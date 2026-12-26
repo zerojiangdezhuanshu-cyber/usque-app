@@ -344,7 +344,8 @@ mod tests {
 
     #[test]
     fn custom_rules_keep_frontend_system_proxy_and_gate_changes_in_their_hot_classes() {
-        let previous = base();
+        let mut previous = base();
+        previous.mtu = 1280;
         let mut rules = previous.clone();
         rules.routing.rules.push(custom_rule(
             crate::RoutingMatch::Domain,
@@ -492,6 +493,7 @@ mod tests {
         for enabled in [false, true] {
             let previous = Profile {
                 disable_quic: !enabled,
+                mtu: 1280,
                 ..base()
             };
             let mut next = previous.clone();
@@ -605,7 +607,7 @@ mod tests {
             classify_reconfigure(&previous, &next),
             ReconfigureClass::HotFrontends
         );
-        next.mtu = 1400;
+        next.mtu = 1500;
         assert_eq!(
             classify_reconfigure(&previous, &next),
             ReconfigureClass::ColdReconnect
@@ -711,9 +713,17 @@ mod tests {
     fn endpoint_or_mtu_still_reconnects() {
         let previous = base();
         let mut next = previous.clone();
-        next.mtu = 1400;
+        next.mtu = 1500;
         assert_eq!(
             classify_reconfigure(&previous, &next),
+            ReconfigureClass::ColdReconnect
+        );
+        // Enabling a chain at the 1400 default must cold-reconnect so the
+        // TUN is rebuilt at the final chain MTU instead of hot-swapping.
+        let mut gate = previous.clone();
+        gate.vpn_gate.enabled = true;
+        assert_eq!(
+            classify_reconfigure(&previous, &gate),
             ReconfigureClass::ColdReconnect
         );
         next = previous.clone();

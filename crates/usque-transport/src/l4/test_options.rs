@@ -74,6 +74,6 @@ mod tests {
             assert_eq!(profile, original);
             assert!(socket2::SockRef::from(&socket).recv_buffer_size().unwrap() > 0);
         }
-        assert_eq!(Profile::default().mtu, 1280);
+        assert_eq!(Profile::default().mtu, 1400);
     }
 }

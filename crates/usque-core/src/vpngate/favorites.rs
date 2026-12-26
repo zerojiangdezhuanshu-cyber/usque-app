@@ -556,7 +556,14 @@ impl CatalogueStore {
         // favorites or blank the list: fall back to the bundled snapshot.
         // Legacy directory caches still win over the snapshot.
         let pool = match self.load_pool() {
-            Ok(Some(pool)) => Some(pool),
+            // A seeded bundled snapshot must not shadow a real legacy
+            // directory cache saved afterwards.
+            Ok(Some(pool))
+                if pool.2 != BUNDLED_SOURCE || self.load().ok().flatten().is_none() =>
+            {
+                Some(pool)
+            }
+            Ok(Some(_)) => None,
             _ if self.load().ok().flatten().is_none() => self.pool_or_bundled(),
             _ => None,
         };
