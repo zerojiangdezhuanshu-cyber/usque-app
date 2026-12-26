@@ -367,10 +367,233 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ],
                 ),
+                const ContentGroup(
+                  title: '制作人',
+                  children: <Widget>[_ProducerCredits()],
+                ),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Editorial credits card: numbered names over a hairline, then the four
+/// katakana names as glass capsules (the first inverted). Monochrome only,
+/// matching the OLED black / white micro-glow design language.
+class _ProducerCredits extends StatelessWidget {
+  const _ProducerCredits();
+
+  static const List<String> _names = <String>['贯傲硕', '白周梓', '白洛伊'];
+  static const List<String> _capsules = <String>['ゼロ', 'ロイ', 'なな', 'へき'];
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final UsqueTokens tokens = UsqueTokens.of(context);
+    final Color muted = theme.colorScheme.onSurfaceVariant;
+    return Semantics(
+      label: '制作人：${_names.join('、')}，${_capsules.join('、')}',
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(UsqueRadii.card - 6),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: <Color>[
+              tokens.brandSoft.withValues(alpha: 0.55),
+              tokens.brandSoft.withValues(alpha: 0.08),
+            ],
+          ),
+          border: Border.all(color: tokens.hairline),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: tokens.glow.withValues(alpha: 0.10),
+              blurRadius: 24,
+              spreadRadius: -6,
+            ),
+          ],
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Text(
+                    'CREDITS',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: muted,
+                      letterSpacing: 3.2,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(child: Divider(height: 1, color: tokens.hairline)),
+                  const SizedBox(width: 14),
+                  Text(
+                    'ZERO',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: muted,
+                      letterSpacing: 3.2,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  Widget nameCell(int index, {required bool divided}) {
+                    return DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: divided
+                            ? Border(
+                                left: BorderSide(color: tokens.hairline),
+                              )
+                            : null,
+                      ),
+                      child: Padding(
+                        padding: EdgeInsetsDirectional.only(
+                          start: divided ? 18 : 0,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              '0${index + 1}',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: muted,
+                                letterSpacing: 1.6,
+                                fontFeatures: UsqueTheme.tabularFigures,
+                              ),
+                            ),
+                            const SizedBox(height: 7),
+                            Text(
+                              _names[index],
+                              maxLines: 1,
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontSize: 21,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 2.5,
+                                height: 1.15,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Container(
+                              width: 18,
+                              height: 2,
+                              decoration: BoxDecoration(
+                                color: tokens.brand,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+
+                  if (constraints.maxWidth < 330) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        for (int i = 0; i < _names.length; i++) ...<Widget>[
+                          if (i != 0) const SizedBox(height: 18),
+                          nameCell(i, divided: false),
+                        ],
+                      ],
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      for (int i = 0; i < _names.length; i++)
+                        Expanded(child: nameCell(i, divided: i != 0)),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 22),
+              Divider(height: 1, color: tokens.hairline),
+              const SizedBox(height: 18),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: <Widget>[
+                  for (int i = 0; i < _capsules.length; i++)
+                    _ProducerCapsule(label: _capsules[i], filled: i == 0),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProducerCapsule extends StatelessWidget {
+  const _ProducerCapsule({required this.label, required this.filled});
+
+  final String label;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final UsqueTokens tokens = UsqueTokens.of(context);
+    final Color foreground = filled
+        ? theme.colorScheme.onPrimary
+        : theme.colorScheme.onSurface;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: filled
+            ? tokens.brand
+            : tokens.brandSoft.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(UsqueRadii.pill),
+        border: Border.all(
+          color: filled ? tokens.brand : tokens.hairlineStrong,
+        ),
+        boxShadow: filled
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: tokens.glow.withValues(alpha: 0.22),
+                  blurRadius: 16,
+                  spreadRadius: -4,
+                ),
+              ]
+            : null,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 9),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Container(
+              width: 5,
+              height: 5,
+              decoration: BoxDecoration(
+                color: foreground.withValues(alpha: filled ? 0.9 : 0.55),
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 9),
+            Text(
+              label,
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: foreground,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 1.8,
+                height: 1.1,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
