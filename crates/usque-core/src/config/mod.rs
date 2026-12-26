@@ -1970,10 +1970,10 @@ mod tests {
             fixture["endpoint_port"].as_u64().expect("endpoint_port")
         );
         assert_eq!(profile.endpoint.sni, fixture["sni"].as_str().expect("sni"));
-        assert_eq!(
-            u64::from(profile.mtu),
-            fixture["mtu"].as_u64().expect("mtu")
-        );
+        // Intentional product divergence from the upstream oracle fixture
+        // (1280): ZERO defaults to a 1400 MTU for throughput.
+        assert_eq!(profile.mtu, DEFAULT_MTU);
+        assert_eq!(DEFAULT_MTU, 1400);
         assert_eq!(
             profile
                 .dns_servers

@@ -303,7 +303,7 @@ impl DirectoryDownloader {
         cancel: &CancellationToken,
         validate: &'a F,
     ) -> Result<Option<(T, String)>, DirectoryError> {
-        let (through_warp, _skip_raw) = route;
+        let (through_warp, skip_raw) = route;
         let stage = if through_warp {
             DownloadStage::WarpCdn
         } else {
@@ -316,7 +316,14 @@ impl DirectoryDownloader {
         // multi-MiB servers file congesting a slow link; if the first wave
         // hangs (blocked hosts), the rest join instead of waiting for a
         // serial raw-then-CDN timeout chain.
-        let urls = source_urls(pinned);
+        let mut urls = source_urls(pinned);
+        if *skip_raw {
+            // Raw timed out on a previous round: do not retry the direct
+            // raw host through WARP or for lazy node configs. Mirrors that
+            // embed the raw URL stay eligible, and a fresh refresh starts
+            // with skip_raw cleared so raw is retried then.
+            urls.retain(|url| !url.starts_with("https://raw.githubusercontent.com/"));
+        }
         let (first_wave, second_wave) = urls.split_at(4.min(urls.len()));
         let race_cancel = cancel.child_token();
         let mut pending: FuturesUnordered<
@@ -359,6 +366,9 @@ impl DirectoryDownloader {
                     };
                     match result {
                         Ok(value) => {
+                            if url.starts_with("https://raw.githubusercontent.com/") {
+                                *skip_raw = false;
+                            }
                             race_cancel.cancel();
                             return Ok(Some((value, url)));
                         }
@@ -367,7 +377,14 @@ impl DirectoryDownloader {
                                 return Err(DirectoryError::Cancelled);
                             }
                         }
-                        Err(error) => self.failure(stage, Some(url), &error),
+                        Err(error) => {
+                            if error == DirectoryError::Timeout
+                                && url.starts_with("https://raw.githubusercontent.com/")
+                            {
+                                *skip_raw = true;
+                            }
+                            self.failure(stage, Some(url), &error);
+                        }
                     }
                 }
             }
