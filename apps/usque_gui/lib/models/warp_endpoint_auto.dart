@@ -768,3 +768,55 @@ int warpAutoTuneConnections({
   if (totalMbps < 150 && current < 8) return (current + 2).clamp(1, 8);
   return current.clamp(1, 8);
 }
+
+/// v2.0.9 极速探测分工：快筛只负责找候选（高并发竞速、短超时），
+/// 达标判定只认低并发精测（丢首样本、多采样）+ trace 机房，准确度不降。
+/// 核心集先测：缓存命中 + 443 全段 + 备用端口代表主机，约 650 个，
+/// 猎到足够 ≤50ms 就早停，不再把 4600 个全测完才显示。
+bool warpIsCoreCandidate(WarpEndpointCandidate c, Set<String> cachedKeys) {
+  if (cachedKeys.contains(c.key)) return true;
+  if (c.ipv6Only) {
+    final host = int.tryParse(c.ipv6.split('::').last) ?? 999;
+    return c.port == 443 && const <int>{2, 10, 100}.contains(host);
+  }
+  if (c.port == 443) return true;
+  final host = int.tryParse(c.ipv4.split('.').last) ?? 999;
+  return const <int>{1, 2, 3, 5, 10, 20, 50, 100}.contains(host);
+}
+
+/// 探测顺序：缓存（上次好节点大概率还好）→ 443 H3 → 443 → 备用 H3
+/// → 备用 → IPv6；同档按主机号交错两段，避免先测完一整段才轮到另一段。
+List<WarpEndpointCandidate> warpProbeOrder(
+    List<WarpEndpointCandidate> candidates, Set<String> cachedKeys) {
+  int tier(WarpEndpointCandidate c) {
+    if (cachedKeys.contains(c.key)) return 0;
+    if (c.ipv6Only) return 5;
+    if (c.port == 443) return c.h3 ? 1 : 2;
+    return c.h3 ? 3 : 4;
+  }
+  int hostOf(WarpEndpointCandidate c) =>
+      int.tryParse((c.ipv6Only ? c.ipv6.split('::').last
+          : c.ipv4.split('.').last)) ?? 999;
+  final out = List<WarpEndpointCandidate>.of(candidates);
+  out.sort((a, b) {
+    final t = tier(a).compareTo(tier(b));
+    if (t != 0) return t;
+    final h = hostOf(a).compareTo(hostOf(b));
+    if (h != 0) return h;
+    return a.port.compareTo(b.port);
+  });
+  return out;
+}
+
+/// 早停判定：已精测确认的四国达标节点够手动选（≥8）立即停；
+/// ≥3 个且最优达标也停（继续全扫收益低、耗时大）；其余继续扩扫。
+bool warpProbeEarlyExit({
+  required int qualifiedCount,
+  required int? bestQualifiedMs,
+  required int targetMs,
+}) {
+  if (qualifiedCount >= 8) return true;
+  return qualifiedCount >= 3 &&
+      bestQualifiedMs != null &&
+      bestQualifiedMs <= targetMs;
+}

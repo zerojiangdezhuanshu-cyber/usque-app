@@ -153,4 +153,18 @@ void main() {
     expect(ovpnBuffPreset('antiblock', const OvpnBuffSettings()).preferProto, 'tcp');
     expect(ovpnBuffPreset('china', const OvpnBuffSettings()).preset, 'antiblock');
   });
+
+  test('v2.0.9 fast probe core order early exit', () {
+    final all = warpEndpointCandidatesExpanded();
+    final core = all.where((c) => warpIsCoreCandidate(c, const {})).toList();
+    expect(core.length, lessThan(800)); // 核心集先测，不全扫 4600
+    expect(core.length, greaterThan(500));
+    final cached = {all.last.key};
+    expect(warpProbeOrder(all, cached).first.key, all.last.key); // 缓存优先
+    expect(warpProbeOrder(all, const {}).first.port, 443);
+    expect(warpProbeEarlyExit(qualifiedCount: 8, bestQualifiedMs: 49, targetMs: 50), isTrue);
+    expect(warpProbeEarlyExit(qualifiedCount: 3, bestQualifiedMs: 45, targetMs: 50), isTrue);
+    expect(warpProbeEarlyExit(qualifiedCount: 2, bestQualifiedMs: 45, targetMs: 50), isFalse);
+    expect(warpProbeEarlyExit(qualifiedCount: 0, bestQualifiedMs: null, targetMs: 50), isFalse);
+  });
 }

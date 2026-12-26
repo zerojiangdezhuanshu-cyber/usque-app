@@ -404,7 +404,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       sock.send(packet, InternetAddress(c.ipv4), c.port);
       final reply = await sock
           .firstWhere((e) => e == RawSocketEvent.read)
-          .timeout(const Duration(milliseconds: 900),
+          .timeout(const Duration(milliseconds: 450),
               onTimeout: () => RawSocketEvent.closed);
       return reply == RawSocketEvent.read && sock.receive() != null;
     } on Object {
@@ -435,13 +435,16 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   Future<String?> _traceColo(WarpEndpointCandidate c) async {
     SecureSocket? sock;
     try {
+      // 短超时：达标节点 RTT≤50ms，trace 两趟约 150ms；1.2s 足够，
+      // 旧版 3s+3s 让每个慢候选拖住整批。
       sock = await SecureSocket.connect(InternetAddress(c.probeHost), c.port,
-          timeout: const Duration(seconds: 3),
+          timeout: const Duration(milliseconds: 1200),
           onBadCertificate: (_) => true);
       sock.write('GET /cdn-cgi/trace HTTP/1.1\r\n'
           'Host: www.cloudflare.com\r\nConnection: close\r\n\r\n');
       final buf = StringBuffer();
-      await for (final chunk in sock.timeout(const Duration(seconds: 3))) {
+      await for (final chunk
+          in sock.timeout(const Duration(milliseconds: 1200))) {
         buf.write(utf8.decode(chunk, allowMalformed: true));
         if (buf.toString().contains('colo=')) break;
         if (buf.length > 4096) break;
@@ -455,98 +458,187 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     }
   }
 
-  /// 穷举低延迟扫描：198/199 全段 443 + 备用端口子集（~620 候选）
-  /// 并行快筛 -> 低延迟入围者 trace 实测机房 -> 精测 5 次。
-  /// 默认只留日本 colo（NRT/KIX/NGO/FUK/OKA/HND），其余折叠单独显示，
-  /// 绝不拿 ipinfo 美国注册地冒充。排名严格延迟+抖动+丢包。
+  /// 连续工作池：工人做完立刻领下一个，不等整批最慢者（旧版批屏障
+  /// 是探测慢的主因）。[stop] 为 true 时不再领新任务。
+  Future<void> _pool<T>(List<T> items, int concurrency,
+      Future<void> Function(T item) work,
+      {bool Function()? stop}) async {
+    var next = 0;
+    Future<void> worker() async {
+      while (next < items.length && !(stop?.call() ?? false)) {
+        final item = items[next++];
+        await work(item);
+      }
+    }
+    final n = concurrency.clamp(1, items.isEmpty ? 1 : items.length);
+    await Future.wait(List<Future<void>>.generate(n, (_) => worker()));
+  }
+
+  /// 精测一个候选（准确度层）：顺序采样丢首样本，5 样本计延迟；
+  /// 明显慢（3 样本最低 >120ms）提前收工不浪费时间。UDP/IPv6 并行。
+  Future<WarpEndpointProbe> _preciseWarp(WarpEndpointCandidate c) async {
+    final udpFuture = c.h3 ? _udpQuicProbe(c) : Future<bool?>.value(null);
+    final v6Future = (_warpBuff.ipv6Prefer && !c.ipv6Only)
+        ? _tcpOnce(c.ipv6, c.port, const Duration(milliseconds: 500))
+        : Future<int?>.value(null);
+    await _tcpOnce(c.probeHost, c.port, const Duration(milliseconds: 600));
+    final samples = <int>[];
+    var attempts = 0;
+    for (var i = 0; i < _warpProbeSamples; i++) {
+      attempts++;
+      final ms = await _tcpOnce(
+          c.probeHost, c.port, const Duration(milliseconds: 600));
+      if (ms != null) samples.add(ms);
+      if (attempts >= 3 &&
+          samples.isNotEmpty &&
+          samples.reduce((a, b) => a < b ? a : b) > 120) {
+        break;
+      }
+    }
+    return WarpEndpointProbe(
+      candidate: c, samplesMs: samples, attempts: attempts,
+      udpResponded: await udpFuture,
+      ipv6Ms: await v6Future,
+    );
+  }
+
+  /// v2.0.9 极速探测：核心集（缓存+443全段+备用代表 ~650）64 并发
+  /// 300ms 超时竞速 → 入围者 trace+精测流水线渐进显示 → 猎到足够
+  /// 四国 ≤50ms 早停；不够才扩扫剩余 4600（带时间预算）；全无达标
+  /// 再精测最快一批如实显示最优。快筛只找候选，达标只认精测+trace。
   Future<List<WarpEndpointProbe>> _probeWarp({bool silent = false}) async {
     if (_warpProbing || !mounted) return _warpProbes;
     if (!silent) setState(() => _warpProbing = true);
     _warpProbing = true;
+    final sw = Stopwatch()..start();
     try {
       final candidates = warpEndpointCandidatesExpanded(
           lowLatencyHunt: _warpBuff.lowLatencyHunt);
-      final conc = _warpBuff.parallel.clamp(8, 32); // 高并发自造排队延迟
+      final cachedKeys = _warpProbes.map((p) => p.candidate.key).toSet();
+      final ordered = warpProbeOrder(candidates, cachedKeys);
+      final core = ordered
+          .where((c) => warpIsCoreCandidate(c, cachedKeys)).toList();
+      final rest = ordered
+          .where((c) => !warpIsCoreCandidate(c, cachedKeys)).toList();
+      final colo = Map<String, String>.of(_warpCountry); // 缓存机房复用
       final quick = <WarpEndpointCandidate, int>{};
-      for (var i = 0; i < candidates.length; i += conc) {
-        final batch = candidates.skip(i).take(conc);
-        final rs = await Future.wait(batch.map((c) async => (
-              c,
-              await _tcpOnce(c.probeHost, c.port, const Duration(milliseconds: 700))
-            )));
-        for (final (c, ms) in rs) {
+      final byKey = <String, WarpEndpointProbe>{};
+      var scanned = 0;
+      var lastUiMs = -1000;
+
+      List<WarpEndpointProbe> sortedResults() {
+        final rs = byKey.values.toList();
+        rs.sort((a, b) {
+          final ja = warpIsTargetColo(colo[a.candidate.key]) ? 0 : 1;
+          final jb = warpIsTargetColo(colo[b.candidate.key]) ? 0 : 1;
+          if (ja != jb) return ja - jb;
+          return warpLatencyScore(a).compareTo(warpLatencyScore(b));
+        });
+        return rs;
+      }
+
+      int qualifiedCount() => byKey.values.where((p) =>
+          warpIsTargetColo(colo[p.candidate.key]) &&
+          (p.minMs ?? 9999) <= _warpBuff.targetMs &&
+          p.lossPercent <= 20).length;
+      int? bestQualifiedMs() {
+        int? best;
+        for (final p in byKey.values) {
+          if (warpIsTargetColo(colo[p.candidate.key]) &&
+              p.minMs != null &&
+              (best == null || p.minMs! < best)) {
+            best = p.minMs;
+          }
+        }
+        return best;
+      }
+
+      // 渐进显示：边测边出结果，不等全部测完。
+      void publish({bool force = false}) {
+        if (!mounted || silent) return;
+        final now = sw.elapsedMilliseconds;
+        if (!force && now - lastUiMs < 300) return;
+        lastUiMs = now;
+        setState(() {
+          _warpProbes = sortedResults();
+          _warpCountry = Map<String, String>.of(colo);
+        });
+        _setNotice('⚡ 极速探测中…已测 $scanned/${candidates.length} · '
+            '已确认四国 ≤${_warpBuff.targetMs}ms ${qualifiedCount()} 个 · '
+            '${(now / 1000).toStringAsFixed(1)}s');
+      }
+
+      Future<void> quickScan(List<WarpEndpointCandidate> items,
+          {required int timeoutMs, int? budgetMs}) async {
+        await _pool<WarpEndpointCandidate>(items, 64, (c) async {
+          final ms = await _tcpOnce(
+              c.probeHost, c.port, Duration(milliseconds: timeoutMs));
+          scanned++;
           if (ms != null) quick[c] = ms;
-        }
+          publish();
+        }, stop: () =>
+            budgetMs != null && sw.elapsedMilliseconds > budgetMs);
       }
-      final sortedQuick = quick.entries.toList()
-        ..sort((a, b) => a.value.compareTo(b.value));
-      // 入围：最快 48 + 所有 <120ms（日本路由大概率在此）+ H3/备用端口保底
-      // 入围 trace 验机房：所有 ≤120ms + 最快 128 + 每端口最快 8
-      // （备用端口落点不同，低延迟组合不能被 443 挤掉）。
-      final finalistSet = <WarpEndpointCandidate>{
-        ...sortedQuick.take(128).map((e) => e.key),
-        ...sortedQuick.where((e) => e.value <= 120).map((e) => e.key),
-      };
-      for (final port in <int>[443, 8443, 4443, 2053, 2083, 2087, 2096]) {
-        finalistSet.addAll(sortedQuick
-            .where((e) => e.key.port == port)
-            .take(8)
-            .map((e) => e.key));
-      }
-      final finalists = finalistSet.take(256).toList();
-      // trace 实测机房（并行 24）
-      final colo = <String, String>{};
-      for (var i = 0; i < finalists.length; i += 16) {
-        final batch = finalists.skip(i).take(16);
-        final rs = await Future.wait(
-            batch.map((c) async => (c, await _traceColo(c))));
-        for (final (c, co) in rs) {
+
+      // 入围流水线：trace（未知机房或快候选复核）+ 精测，12 并发。
+      Future<void> verify(List<WarpEndpointCandidate> items) async {
+        final todo = items
+            .where((c) => !byKey.containsKey(c.key)).toList()
+          ..sort((a, b) => (quick[a] ?? 9999).compareTo(quick[b] ?? 9999));
+        await _pool<WarpEndpointCandidate>(todo.take(96).toList(), 12,
+            (c) async {
+          final needTrace = !colo.containsKey(c.key) ||
+              (quick[c] ?? 9999) <= _warpBuff.targetMs + 40;
+          final traceFuture =
+              needTrace ? _traceColo(c) : Future<String?>.value(null);
+          final probe = await _preciseWarp(c);
+          final co = await traceFuture;
           if (co != null) colo[c.key] = co;
+          byKey[c.key] = probe;
+          publish(force: true);
+        }, stop: () => warpProbeEarlyExit(
+            qualifiedCount: qualifiedCount(),
+            bestQualifiedMs: bestQualifiedMs(),
+            targetMs: _warpBuff.targetMs));
+      }
+
+      List<WarpEndpointCandidate> promising() {
+        final sorted = quick.entries.toList()
+          ..sort((a, b) => a.value.compareTo(b.value));
+        final set = <WarpEndpointCandidate>{
+          ...sorted
+              .where((e) => e.value <= max(120, _warpBuff.targetMs * 2))
+              .map((e) => e.key),
+          ...sorted.take(48).map((e) => e.key),
+        };
+        for (final port in <int>[443, 8443, 4443, 2053, 2083, 2087, 2096]) {
+          set.addAll(sorted
+              .where((e) => e.key.port == port).take(4).map((e) => e.key));
         }
+        return set.toList();
       }
-      // 精测：日本优先，其次低延迟；最多 40 个
-      finalists.sort((a, b) {
-        final ja = warpIsTargetColo(colo[a.key]) ? 0 : 1;
-        final jb = warpIsTargetColo(colo[b.key]) ? 0 : 1;
-        if (ja != jb) return ja - jb;
-        return (quick[a] ?? 9999).compareTo(quick[b] ?? 9999);
-      });
-      final measured = finalists.take(64).toList();
-      final results = <WarpEndpointProbe>[];
-      for (var i = 0; i < measured.length; i += conc) {
-        final batch = measured.skip(i).take(conc);
-        results.addAll(await Future.wait(batch.map((c) async {
-          // 样本并行发（间隔错峰防同瞬突发误判），UDP 同步测，IPv6 按需测，
-          // 去掉旧版逐个串行等待的拖后腿开销。
-          // 6 次采样丢弃第 1 次（冷启动/ARP/NAT 建表虚高），余 5 次计延迟。
-          final sampleFutures = List<Future<int?>>.generate(
-              _warpProbeSamples + 1,
-              (j) => Future<int?>.delayed(
-                  Duration(milliseconds: j * 40),
-                  () => _tcpOnce(c.probeHost, c.port,
-                      const Duration(milliseconds: 1200))));
-          final udpFuture =
-              c.h3 ? _udpQuicProbe(c) : Future<bool?>.value(null);
-          final v6Future = (_warpBuff.ipv6Prefer && !c.ipv6Only)
-              ? _tcpOnce(c.ipv6, c.port, const Duration(milliseconds: 1000))
-              : Future<int?>.value(c.ipv6Only ? 0 : null);
-          final rawSamples = await Future.wait(sampleFutures);
-          final samples = rawSamples.skip(1).whereType<int>().toList();
-          return WarpEndpointProbe(
-            candidate: c, samplesMs: samples,
-            attempts: _warpProbeSamples,
-            udpResponded: await udpFuture,
-            ipv6Ms: await v6Future.then((v) => v == 0 ? null : v),
-          );
-        })));
+
+      // 阶段一：核心集竞速。
+      await quickScan(core, timeoutMs: 300);
+      await verify(promising());
+      // 阶段二：不够达标才扩扫剩余（总预算 9s，有达标即提前收）。
+      if (!warpProbeEarlyExit(
+          qualifiedCount: qualifiedCount(),
+          bestQualifiedMs: bestQualifiedMs(),
+          targetMs: _warpBuff.targetMs)) {
+        await quickScan(rest,
+            timeoutMs: 250,
+            budgetMs: qualifiedCount() > 0 ? 6000 : 9000);
+        await verify(promising());
       }
-      // 严格低延迟排名，日本 colo 置顶组
-      results.sort((a, b) {
-        final ja = warpIsTargetColo(colo[a.candidate.key]) ? 0 : 1;
-        final jb = warpIsTargetColo(colo[b.candidate.key]) ? 0 : 1;
-        if (ja != jb) return ja - jb;
-        return warpLatencyScore(a).compareTo(warpLatencyScore(b));
-      });
+      // 线路整体慢（快筛几乎全超时）：放宽超时补扫核心集保底，
+      // 保证有最优结果如实显示，不空白。
+      if (quick.length < 20) {
+        await quickScan(core, timeoutMs: 900);
+        await verify(promising());
+      }
+
+      final results = sortedResults();
       final japan = rankWarpTarget(results, colo);
       if (mounted) {
         setState(() { _warpProbes = results; _warpCountry = colo; });
@@ -561,29 +653,31 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
               'colo': colo[r.candidate.key],
             },
         ]));
-      }
-      if (japan.isNotEmpty && _warpBuff.cacheResults) {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_kWarpBestJapan, jsonEncode(<String, Object?>{
-          'key': japan.first.candidate.key,
-          'colo': colo[japan.first.candidate.key],
-          'minMs': japan.first.minMs,
-          'at': DateTime.now().millisecondsSinceEpoch,
-        }));
+        if (japan.isNotEmpty) {
+          await prefs.setString(_kWarpBestJapan, jsonEncode(<String, Object?>{
+            'key': japan.first.candidate.key,
+            'colo': colo[japan.first.candidate.key],
+            'minMs': japan.first.minMs,
+            'at': DateTime.now().millisecondsSinceEpoch,
+          }));
+        }
       }
       if (silent) return results;
+      final secs = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
       if (japan.isEmpty) {
-        _setNotice('本轮穷举 ${candidates.length} 候选，trace 实测无日韩台港机房落点'
+        _setNotice('本轮极速探测 ${secs}s（已测 $scanned/${candidates.length}），'
+            'trace 实测无日韩台港机房落点'
             '（当前线路 anycast 被路由到 ${colo.values.toSet().take(4).join('/')}），'
             '已折叠显示其他/未确认；换网络/时段再扫。绝不假标。'
             '${widget.controller.snapshot.isConnected ? '注意：当前隧道已连接，探测流量可能走隧道，延迟会虚高，断开后重测更准。' : ''}');
       } else {
         final bestMs = japan.first.minMs ?? 9999;
         _setNotice(bestMs <= _warpBuff.targetMs
-            ? '⚡ 猎到四国 ≤${_warpBuff.targetMs}ms：'
+            ? '⚡ ${secs}s 猎到四国 ≤${_warpBuff.targetMs}ms：'
                 '${warpColoLabel(colo[japan.first.candidate.key])} '
-                '${japan.first.candidate.key} 最低 ${bestMs}ms（日本共 ${japan.length} 个）'
-            : '日韩台港机房 ${japan.length} 个，最优 '
+                '${japan.first.candidate.key} 最低 ${bestMs}ms'
+                '（达标 ${qualifiedCount()} 个，四国共 ${japan.length} 个）'
+            : '日韩台港机房 ${japan.length} 个（${secs}s），最优 '
                 '${warpColoLabel(colo[japan.first.candidate.key])} '
                 '${japan.first.candidate.key} 最低 ${bestMs}ms，'
                 '本轮未达 ≤${_warpBuff.targetMs}ms（线路路由决定，不假标）；'
@@ -1658,7 +1752,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                     _switch('缓存探测结果', '打开页面秒显上次结果，不用等探测。',
                         _warpBuff.cacheResults,
                         (v) => _applyWarpBuff(_warpBuff.copyWith(cacheResults: v))),
-                    _chips<int>('并行探测', '并发过高自造排队延迟虚高（旧版 96 并发测出 200+）；24 为实测平衡。',
+                    _chips<int>('并行探测', '快筛 64 并发竞速只找候选，达标只认低并发精测+机房实测；此项为精测参考并发。',
                         const <(int, String)>[(8, '8'), (16, '16'), (24, '24'), (32, '32')],
                         _warpBuff.parallel,
                         (v) => _applyWarpBuff(_warpBuff.copyWith(parallel: v))),
