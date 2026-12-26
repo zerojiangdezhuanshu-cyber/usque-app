@@ -3782,29 +3782,90 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn physical_resolver_retries_truncated_udp_over_tcp() {
-        // TCP and UDP reservations differ on Windows. Retain both successful
-        // binds, retrying only port conflicts/restrictions with a finite bound.
-        // If the host blocks all candidates this still fails, never skips.
+        // TCP and UDP reservations differ on Windows (excluded port ranges
+        // can reject one protocol on a port the other just took), so a
+        // single shared-port attempt is flaky. Allocate robustly: alternate
+        // which protocol binds first on ephemeral ports, then fall back to
+        // scanning high ports. Both successful binds are retained; only
+        // conflict/restriction errors retry, anything else still fails.
+        fn retryable(error: &std::io::Error) -> bool {
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::AddrInUse
+                    | std::io::ErrorKind::AddrNotAvailable
+                    | std::io::ErrorKind::PermissionDenied
+            )
+        }
         let mut pair = None;
-        for _ in 0..32 {
-            let tcp = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-                .await
-                .unwrap();
-            let port = tcp.local_addr().unwrap().port();
-            match tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).await {
-                Ok(udp) => {
-                    pair = Some((tcp, udp, port));
-                    break;
+        let mut last_error = None;
+        for attempt in 0..256_u32 {
+            if attempt % 2 == 0 {
+                match tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await {
+                    Ok(tcp) => {
+                        let port = tcp.local_addr().unwrap().port();
+                        match tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).await {
+                            Ok(udp) => {
+                                pair = Some((tcp, udp, port));
+                                break;
+                            }
+                            Err(error) if retryable(&error) => last_error = Some(error),
+                            Err(error) => panic!("loopback UDP bind failed: {error}"),
+                        }
+                    }
+                    Err(error) if retryable(&error) => last_error = Some(error),
+                    Err(error) => panic!("loopback TCP bind failed: {error}"),
                 }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
-                    ) => {}
-                Err(error) => panic!("loopback UDP bind failed: {error}"),
+            } else {
+                match tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await {
+                    Ok(udp) => {
+                        let port = udp.local_addr().unwrap().port();
+                        match tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+                            Ok(tcp) => {
+                                pair = Some((tcp, udp, port));
+                                break;
+                            }
+                            Err(error) if retryable(&error) => last_error = Some(error),
+                            Err(error) => panic!("loopback TCP bind failed: {error}"),
+                        }
+                    }
+                    Err(error) if retryable(&error) => last_error = Some(error),
+                    Err(error) => panic!("loopback UDP bind failed: {error}"),
+                }
             }
         }
-        let (tcp, udp, port) = pair.expect("no shared loopback TCP/UDP port available");
+        if pair.is_none() {
+            // Ephemeral allocation kept landing in excluded ranges; scan
+            // high ports with a prime step so consecutive tries spread out.
+            let mut port = 49_152_u32;
+            for _ in 0..4096 {
+                let candidate = port as u16;
+                port += 61;
+                if port > 65_535 {
+                    port -= 65_535 - 49_152;
+                }
+                match tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, candidate)).await {
+                    Ok(udp) => {
+                        match tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, candidate))
+                            .await
+                        {
+                            Ok(tcp) => {
+                                pair = Some((tcp, udp, candidate));
+                                break;
+                            }
+                            Err(error) if retryable(&error) => last_error = Some(error),
+                            Err(error) => panic!("loopback TCP bind failed: {error}"),
+                        }
+                    }
+                    Err(error) if retryable(&error) => last_error = Some(error),
+                    Err(error) => panic!("loopback UDP bind failed: {error}"),
+                }
+            }
+        }
+        let (tcp, udp, port) = pair.unwrap_or_else(|| {
+            panic!(
+                "no shared loopback TCP/UDP port available (last error: {last_error:?})"
+            )
+        });
         let udp_task = tokio::spawn(async move {
             let mut packet = [0_u8; 512];
             for _ in 0..2 {

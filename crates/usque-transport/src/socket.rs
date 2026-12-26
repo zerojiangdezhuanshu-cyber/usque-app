@@ -924,13 +924,35 @@ mod tests {
 
     #[tokio::test]
     async fn ipv6_loopback_first_does_not_steal_ipv4_loopback() {
-        let v6 = bind_tcp_listener(SocketAddr::new(Ipv6Addr::LOCALHOST.into(), 0));
-        let Ok(v6) = v6 else {
-            return;
-        };
-        let port = v6.local_addr().expect("IPv6 local addr").port();
-        bind_tcp_listener(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
-            .expect("IPv4 loopback must bind after V6-only IPv6 on the same port");
+        // The IPv6 ephemeral port may be excluded/in use for IPv4 on some
+        // hosts (Windows reservations), so retry with fresh ports instead
+        // of failing on the first collision; a genuine V6-steals-V4 bug
+        // fails every attempt.
+        let mut last_error = None;
+        for _ in 0..64 {
+            let v6 = bind_tcp_listener(SocketAddr::new(Ipv6Addr::LOCALHOST.into(), 0));
+            let Ok(v6) = v6 else {
+                return;
+            };
+            let port = v6.local_addr().expect("IPv6 local addr").port();
+            match bind_tcp_listener(SocketAddr::from((Ipv4Addr::LOCALHOST, port))) {
+                Ok(_v4) => return,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::AddrInUse
+                            | std::io::ErrorKind::AddrNotAvailable
+                            | std::io::ErrorKind::PermissionDenied
+                    ) =>
+                {
+                    last_error = Some(error);
+                }
+                Err(error) => panic!("IPv4 loopback bind failed: {error}"),
+            }
+        }
+        panic!(
+            "IPv4 loopback must bind after V6-only IPv6 on the same port (last error: {last_error:?})"
+        );
     }
 
     #[tokio::test]
