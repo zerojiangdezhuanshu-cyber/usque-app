@@ -11360,7 +11360,9 @@ mod tests {
         );
 
         let mut cold = attached.clone();
-        cold.mtu = 1400;
+        // Default MTU is 1400; use a genuinely different value so this is a
+        // cold-reconnect change rather than a no-op persist.
+        cold.mtu = 1500;
         let cold_response = service
             .handle(request(
                 "cold-mtu",
