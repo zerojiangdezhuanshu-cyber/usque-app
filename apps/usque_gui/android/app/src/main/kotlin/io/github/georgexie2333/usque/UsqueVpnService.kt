@@ -569,7 +569,7 @@ class UsqueVpnService : VpnService() {
             // state so tile/boot/always-on starts honour it too, and
             // only hold the lock while a connection is wanted.
             val enabled = intent.getBooleanExtra(EXTRA_WAKE_LOCK_ENABLED, false)
-            runCatching {
+            val _ = runCatching {
                 recoveryPreferences.edit().putBoolean(WAKE_LOCK_DESIRED, enabled).commit()
             }
             syncWakeLock()
