@@ -103,6 +103,14 @@ const ACTOR_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 // delayed tick; 30s exactly races mapping expiry on idle tunnels.
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const MAX_IDLE_TIMEOUT_MS: u64 = 90_000;
+/// Advertised `max_ack_delay`. quiche has no delayed-ACK timer: an ACK
+/// is packed on the next send once ack-eliciting data arrives, and this
+/// actor drives sends promptly, so real ACK delay is normally far below
+/// this bound. The RFC default of 25 ms only inflates the peer's probe
+/// timeout (PTO adds the peer's max_ack_delay) and lets the peer
+/// discount up to 25 ms from every RTT sample. 8 ms keeps headroom for
+/// actor scheduling jitter under load while tightening both.
+const MAX_ACK_DELAY_MS: u64 = 8;
 const DATAGRAM_SEND_QUEUE_CAPACITY: usize = 1_024;
 const DATAGRAM_RECV_QUEUE_CAPACITY: usize = MAX_PACKET_BATCH_PACKETS;
 const INBOUND_PACKET_CAPACITY: usize = 1_024;
@@ -582,6 +590,15 @@ async fn connect_h3_application(
     let features = quality.features();
     let (mut quic_config, pin_state) =
         quic_config_with_features(identity, family_ceiling, features, congestion_control)?;
+    // Seed loss detection/pacing from a previously measured RTT to this
+    // exact endpoint on this network generation (an earlier probe, lane,
+    // or connection), instead of quiche's fixed 333 ms. No measurement,
+    // no seed: the default stands.
+    if let Some(seed) =
+        crate::endpoint_rtt::seeded_initial_rtt(endpoint, protector.network_generation())
+    {
+        quic_config.set_initial_rtt(seed);
+    }
     if let Some(actor) = &l4 {
         crate::l4::Limits::platform().configure_connections(&mut quic_config, actor.connections);
     }
@@ -755,6 +772,7 @@ fn quic_config_with_features(
         .set_application_protos(quiche::h3::APPLICATION_PROTOCOL)
         .map_err(|error| TransportError::Http3(format!("configure H3 ALPN: {error:?}")))?;
     config.set_max_idle_timeout(MAX_IDLE_TIMEOUT_MS);
+    config.set_max_ack_delay(MAX_ACK_DELAY_MS);
     config.set_max_recv_udp_payload_size(family_ceiling);
     config.set_max_send_udp_payload_size(if features.automatic_pmtu {
         family_ceiling
@@ -974,6 +992,9 @@ async fn drive_h3_actor(
         pmtu.set_reliable_stream_mode();
     }
     let migration_platform_supported = protector.network_generation().is_some();
+    // Kept for reading the current network generation when recording
+    // measured RTT samples; the migration actor owns the original.
+    let generation_protector = Arc::clone(&protector);
     let mut migration = MigrationActor::new(
         protector,
         quality.clone(),
@@ -1367,6 +1388,7 @@ async fn drive_h3_actor(
                     request_stream_id,
                     profile_inner_mtu,
                     inbound_queue_drop_count,
+                    generation_protector.network_generation(),
                 )?;
             }
         }
@@ -1973,11 +1995,19 @@ fn observe_h3_metrics(
     request_stream_id: Option<u64>,
     profile_inner_mtu: usize,
     datagram_receive_drops: u64,
+    network_generation: Option<u64>,
 ) -> Result<(), TransportError> {
     check_pmtu_blackhole(connection, pmtu, attempt, quality, StdInstant::now());
     let Some(path) = connection.path_stats().find(|path| path.active) else {
         return Ok(());
     };
+    // Feed the initial-RTT seed cache for the next connection/lane to
+    // this endpoint. `min_rtt` is present only after a real RTT sample,
+    // so the configured initial RTT can never echo back as a
+    // "measurement".
+    if path.min_rtt.is_some() {
+        crate::endpoint_rtt::record_measured_rtt(path.peer_addr, path.rtt, network_generation);
+    }
     let effective_payload = request_stream_id
         .map(|stream_id| connect_ip_payload_limit(connection, stream_id, profile_inner_mtu))
         .transpose()?

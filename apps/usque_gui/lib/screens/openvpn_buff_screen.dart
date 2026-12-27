@@ -176,6 +176,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
             attempts: attempts < samples.length ? samples.length : attempts,
             udpResponded: m['udp'] is bool ? m['udp'] as bool : null,
             ipv6Ms: v6 != null && v6 >= 0 && v6 <= 10000 ? v6 : null,
+            // masqueVerified 永不从 Dart 缓存恢复：Dart 探测没做过
+            // MASQUE 握手，缓存里就算有该字段也不认，徽标保持未验证。
+            probedViaTunnel: m['tun'] == true,
           );
         }).whereType<WarpEndpointProbe>().toList();
         _warpCountry = <String, String>{
@@ -572,9 +575,18 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     await Future.wait(List<Future<void>>.generate(n, (_) => worker()));
   }
 
+  /// 本轮探测是否可能走隧道（连接/连接中且 Dart socket 无物理绑定）。
+  bool get _probeViaTunnel =>
+      warpProbeGuard(
+        tunnelConnected: widget.controller.snapshot.isConnected,
+        tunnelTransitional: widget.controller.snapshot.isTransitional,
+      ) ==
+      WarpProbeGuard.warnTunnel;
+
   /// 精测一个候选（准确度层）：顺序采样丢首样本，5 样本计延迟；
   /// 明显慢（3 样本最低 >120ms）提前收工不浪费时间。UDP/IPv6 并行。
-  Future<WarpEndpointProbe> _preciseWarp(WarpEndpointCandidate c) async {
+  Future<WarpEndpointProbe> _preciseWarp(WarpEndpointCandidate c,
+      {bool? viaTunnel}) async {
     final udpFuture = c.h3 ? _udpQuicProbe(c) : Future<bool?>.value(null);
     final v6Future = (_warpBuff.ipv6Prefer && !c.ipv6Only)
         ? _tcpOnce(c.ipv6, c.port, const Duration(milliseconds: 500))
@@ -599,6 +611,8 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       candidate: c, samplesMs: samples, attempts: attempts,
       udpResponded: await udpFuture,
       ipv6Ms: await v6Future,
+      // TCP+trace+QUIC Initial 不是 MASQUE 握手，masqueVerified 恒 false。
+      probedViaTunnel: viaTunnel ?? _probeViaTunnel,
     );
   }
 
@@ -609,6 +623,10 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   /// 扩扫剩余（带时间预算）。达标只认精测（最低/平均/丢包）+trace。
   Future<List<WarpEndpointProbe>> _probeWarp({bool silent = false}) async {
     if (_warpProbing || !mounted) return _warpProbes;
+    // 护栏：隧道连接/连接中手动探测先警告（不拦截，用户明确要测）；
+    // 结果逐节点打「隧道内探测」标，不算达标、不自动切换。静默后台
+    // 探测不弹警告，但同样打标（_preciseWarp 按当时状态判定）。
+    if (!silent && _probeViaTunnel) _setNotice(warpProbeTunnelWarning);
     if (!silent) setState(() => _warpProbing = true);
     _warpProbing = true;
     final sw = Stopwatch()..start();
@@ -629,23 +647,28 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       var scanned = 0;
       var lastUiMs = -1000;
 
-      Map<String, int> qualifiedByCountry() {
+      // 早停计数 ignoreTunnel：隧道内扫描也别拖满预算；这只是停扫
+      // 时机，不产生达标宣称（展示/自动切换仍走严格 warpIsQualified）。
+      Map<String, int> qualifiedByCountry({bool ignoreTunnel = false}) {
         final out = <String, int>{};
         for (final p in byKey.values) {
           final country = warpCountryOfColo(colo[p.candidate.key]);
-          if (country != null && warpIsQualified(p, _warpBuff.targetMs)) {
+          if (country != null &&
+              warpIsQualified(p, _warpBuff.targetMs,
+                  ignoreTunnel: ignoreTunnel)) {
             out[country] = (out[country] ?? 0) + 1;
           }
         }
         return out;
       }
 
-      Map<String, int> bestMsByCountry() {
+      Map<String, int> bestMsByCountry({bool ignoreTunnel = false}) {
         final out = <String, int>{};
         for (final p in byKey.values) {
           final country = warpCountryOfColo(colo[p.candidate.key]);
           if (country != null &&
-              warpIsQualified(p, _warpBuff.targetMs) &&
+              warpIsQualified(p, _warpBuff.targetMs,
+                  ignoreTunnel: ignoreTunnel) &&
               p.minMs != null &&
               (out[country] == null || p.minMs! < out[country]!)) {
             out[country] = p.minMs!;
@@ -655,8 +678,8 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       }
 
       bool earlyExit() {
-        final byCountry = qualifiedByCountry();
-        final bestByCountry = bestMsByCountry();
+        final byCountry = qualifiedByCountry(ignoreTunnel: true);
+        final bestByCountry = bestMsByCountry(ignoreTunnel: true);
         return warpProbeEarlyExit(
           qualifiedCount: byCountry.values.fold(0, (a, b) => a + b),
           bestQualifiedMs: bestByCountry.values.isEmpty
@@ -826,6 +849,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
             <String, Object?>{
               'key': r.candidate.key, 'samples': r.samplesMs,
               'attempts': r.attempts, 'udp': r.udpResponded, 'v6': r.ipv6Ms,
+              'tun': r.probedViaTunnel,
               'colo': colo[r.candidate.key], 'at': nowMs,
             },
         ]));
@@ -834,6 +858,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
             'key': japan.first.candidate.key,
             'colo': colo[japan.first.candidate.key],
             'minMs': japan.first.minMs,
+            'tun': japan.first.probedViaTunnel,
             'at': nowMs,
           }));
         }
@@ -842,25 +867,32 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       final secs = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
       final scope =
           _warpBuff.sameCountry.isEmpty ? '日韩台港' : _warpBuff.sameCountry;
+      // 本轮任一节点隧道内探测（或结束时隧道已连）都要把警告带到
+      // 结果通知里，不能只在开始时闪一下就宣称达标。
+      final viaTunnel =
+          _probeViaTunnel || results.any((p) => p.probedViaTunnel);
+      final suffix = viaTunnel
+          ? ' $warpProbeTunnelWarning'
+          : ' $warpProbeUnverifiedNote';
       if (japan.isEmpty) {
         _setNotice('本轮极速探测 ${secs}s（已测 $scanned/${candidates.length}），'
             'trace 实测无$scope机房落点'
             '（当前线路 anycast 被路由到 ${colo.values.toSet().take(4).join('/')}），'
-            '已折叠显示其他/未确认；换网络/时段再扫。绝不假标。'
-            '${widget.controller.snapshot.isConnected ? '注意：当前隧道已连接，探测流量可能走隧道，延迟会虚高，断开后重测更准。' : ''}');
+            '已折叠显示其他/未确认；换网络/时段再扫。绝不假标。$suffix');
       } else {
         final best = japan.first;
-        _setNotice(warpIsQualified(best, _warpBuff.targetMs)
-            ? '⚡ ${secs}s 猎到$scope ≤${_warpBuff.targetMs}ms 达标：'
-                '${warpColoLabel(colo[best.candidate.key])} '
-                '${best.candidate.key} 最低 ${best.minMs}ms 平均 ${best.avgMs}ms'
-                '（达标 ${qualifiedCount()} 个，$scope共 ${japan.length} 个）'
-            : '$scope机房 ${japan.length} 个（${secs}s），最优 '
-                '${warpColoLabel(colo[best.candidate.key])} '
-                '${best.candidate.key} 最低 ${best.minMs}ms 平均 ${best.avgMs}ms '
-                '丢包 ${best.lossPercent}%，'
-                '本轮未达标 ≤${_warpBuff.targetMs}ms（最低/平均/丢包三项，线路路由决定，不假标）；'
-                '持续猎取中，猎到自动切换。');
+        _setNotice((warpIsQualified(best, _warpBuff.targetMs)
+                ? '⚡ ${secs}s 猎到$scope ≤${_warpBuff.targetMs}ms 达标：'
+                    '${warpColoLabel(colo[best.candidate.key])} '
+                    '${best.candidate.key} 最低 ${best.minMs}ms 平均 ${best.avgMs}ms'
+                    '（达标 ${qualifiedCount()} 个，$scope共 ${japan.length} 个）'
+                : '$scope机房 ${japan.length} 个（${secs}s），最优 '
+                    '${warpColoLabel(colo[best.candidate.key])} '
+                    '${best.candidate.key} 最低 ${best.minMs}ms 平均 ${best.avgMs}ms '
+                    '丢包 ${best.lossPercent}%，'
+                    '本轮未达标 ≤${_warpBuff.targetMs}ms（最低/平均/丢包三项，线路路由决定，不假标）；'
+                    '${viaTunnel ? '隧道内结果不触发自动切换，断开后重测。' : '持续猎取中，猎到自动切换。'}') +
+            suffix);
       }
       return results;
     } finally {
@@ -1906,7 +1938,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                       ),
                       Text(
                         '点节点手动选择。只认日韩台港机房（trace 实测 colo），按国家分组、延迟升序；'
-                        '达标 ≤50ms 置顶，未达标如实分开，其他机房折叠。',
+                        '达标 ≤50ms 置顶，未达标如实分开，其他机房折叠。'
+                        '$warpProbeUnverifiedNote'
+                        '${_warpProbes.any((p) => p.probedViaTunnel) ? '含隧道内探测结果（已逐行标注，不算达标）。' : ''}',
                         style: theme.textTheme.bodySmall,
                       ),
                       // 国家分组（日韩台港）+ 延迟升序，达标 ≤50ms 单独置顶区
@@ -1944,6 +1978,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                               subtitle: Text(
                                   '延迟 最低 ${probe.minMs ?? '-'}ms · 平均 ${probe.avgMs ?? '-'}ms · '
                                   '抖动 ${probe.jitterMs}ms · 丢包 ${probe.lossPercent}%'
+                                  ' · ${probe.verificationBadge}'
                                   '${_warpSpeed[probe.candidate.key] != null ? ' · 实测 ${_warpSpeed[probe.candidate.key]!.label}' : ''}'),
                               trailing: const Icon(LucideIcons.chevronRight, size: 16),
                               onTap: () => _applyWarpCandidate(probe),

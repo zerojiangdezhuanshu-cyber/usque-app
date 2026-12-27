@@ -85,7 +85,7 @@ struct ActiveProbeInfo {
 }
 
 enum SubscriptionFetchRoute {
-    Protected(usque_transport::InternalNetwork),
+    Protected(Box<usque_transport::InternalNetwork>),
     Physical {
         _permit: tokio::sync::OwnedRwLockReadGuard<()>,
         disconnected: CancellationToken,
@@ -612,7 +612,7 @@ impl ControlService {
                     )
                 })
                 .and_then(|active| active.runtime.internal_networks())
-                .map(|(_, warp)| SubscriptionFetchRoute::Protected(warp))
+                .map(|(_, warp)| SubscriptionFetchRoute::Protected(Box::new(warp)))
                 .ok_or(SubscriptionError::ProtectedPathUnavailable),
             ConnectionPhase::Disconnected => {
                 let Some((Ok(permit), disconnected)) = direct else {

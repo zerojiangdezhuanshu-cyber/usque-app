@@ -1,7 +1,7 @@
 name: usque
 description: "ゼロ — a native, unofficial Consumer WARP client powered by Rust."
 publish_to: 'none'
-version: 2.3.1+76
+version: 2.4.0+77
 
 environment:
   sdk: ^3.12.2

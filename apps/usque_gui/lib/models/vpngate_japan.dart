@@ -1,3 +1,4 @@
+import 'chain_exit_reputation.dart';
 import 'vpngate_models.dart';
 
 /// Japan-first helpers for the VPN Gate editor: quick presets, probe
@@ -307,14 +308,20 @@ bool vpnGateFourCountry(VpnGateServer s) =>
 /// ping — otherwise dedupe could discard the measured winner before
 /// the final ranking ever sees it.
 List<VpnGateServer> dedupeVpnGate(Iterable<VpnGateServer> servers,
-    {required bool l4, Map<String, int?> measuredRttMs = const {}}) {
+    {required bool l4,
+    Map<String, int?> measuredRttMs = const {},
+    ChainExitReputationBook? reputation,
+    int? reputationNowMs}) {
   final byKey = <String, VpnGateServer>{};
   for (final s in servers) {
     final key = '${s.ip}|${s.protocol ?? '?'}';
     final old = byKey[key];
     if (old == null ||
         compareVpnGateComposite(s, old,
-                l4: l4, measuredRttMs: measuredRttMs) <
+                l4: l4,
+                measuredRttMs: measuredRttMs,
+                reputation: reputation,
+                reputationNowMs: reputationNowMs) <
             0) {
       byKey[key] = s;
     }
@@ -356,7 +363,20 @@ int compareVpnGateComposite(
   VpnGateServer b, {
   required bool l4,
   Map<String, int?> measuredRttMs = const {},
+
+  /// Local reputation learning: proven exits win near-ties, repeat
+  /// failures sink, cooled-down nodes rank below every non-cooled one.
+  /// All terms are per-node constants, keeping the order transitive.
+  ChainExitReputationBook? reputation,
+  int? reputationNowMs,
 }) {
+  final repNow =
+      reputationNowMs ?? DateTime.now().millisecondsSinceEpoch;
+  ChainExitReputation? repOf(VpnGateServer s) =>
+      reputation?.of(s.ip, s.protocol);
+  final coolA = repOf(a)?.inCooldown(repNow) ?? false;
+  final coolB = repOf(b)?.inCooldown(repNow) ?? false;
+  if (coolA != coolB) return coolA ? 1 : -1;
   // With a measured map, measured beats unmeasured outright: reported
   // ping is a different vantage and must not win dedupe or ranking
   // against a local measurement (or discard the measured duplicate).
@@ -379,13 +399,17 @@ int compareVpnGateComposite(
   if ((la == null) != (lb == null)) return la == null ? 1 : -1;
   if (la != null && lb != null) {
     double score(VpnGateServer s, int ms) =>
-        ms - vpnGateStability(s) * 15;
+        ms -
+        vpnGateStability(s) * 15 +
+        (repOf(s)?.adjustmentMs(repNow) ?? 0);
     r = score(a, la).compareTo(score(b, lb));
     if (r != 0) return r;
     r = la.compareTo(lb);
     if (r != 0) return r;
   } else {
-    r = vpnGateStability(b).compareTo(vpnGateStability(a));
+    double repScore(VpnGateServer s) =>
+        vpnGateStability(s) * 15 - (repOf(s)?.adjustmentMs(repNow) ?? 0);
+    r = repScore(b).compareTo(repScore(a));
     if (r != 0) return r;
   }
   r = (b.speedBps ?? -1).compareTo(a.speedBps ?? -1);
@@ -400,13 +424,20 @@ List<VpnGateServer> vpnGateFailoverChain(
   Map<String, int?> measuredRttMs = const {},
   Set<String> excludeIds = const {},
   int limit = 5,
+  ChainExitReputationBook? reputation,
+  int? reputationNowMs,
 }) {
+  final repNow =
+      reputationNowMs ?? DateTime.now().millisecondsSinceEpoch;
   // Final ranking with a measured map ranks ONLY measured nodes:
   // an unmeasured node's reported ping (different vantage, possibly
   // stale) must not outrank a locally measured RTT. Measured-but-
   // timed-out (null) stays in, sinking below measured successes.
   final eligible = dedupeVpnGate(servers,
-          l4: l4, measuredRttMs: measuredRttMs)
+          l4: l4,
+          measuredRttMs: measuredRttMs,
+          reputation: reputation,
+          reputationNowMs: repNow)
       .where((s) =>
           (measuredRttMs.isEmpty || measuredRttMs.containsKey(s.id)) &&
           vpnGateFourCountry(s) &&
@@ -417,9 +448,20 @@ List<VpnGateServer> vpnGateFailoverChain(
           !(l4 && s.requiresUdp) &&
           !excludeIds.contains(s.id))
       .toList()
-    ..sort((a, b) =>
-        compareVpnGateComposite(a, b, l4: l4, measuredRttMs: measuredRttMs));
-  return eligible.take(limit).toList();
+    ..sort((a, b) => compareVpnGateComposite(a, b,
+        l4: l4,
+        measuredRttMs: measuredRttMs,
+        reputation: reputation,
+        reputationNowMs: repNow));
+  // Cooled-down nodes (repeat local failures) are skipped while any
+  // alternative exists; if every candidate is cooling down they stay
+  // available in rank order rather than reporting an honest-but-useless
+  // empty chain.
+  final fresh = eligible
+      .where((s) =>
+          !(reputation?.of(s.ip, s.protocol)?.inCooldown(repNow) ?? false))
+      .toList();
+  return (fresh.isEmpty ? eligible : fresh).take(limit).toList();
 }
 
 /// Country groups (JP/KR/TW/HK first, then others by count), each group

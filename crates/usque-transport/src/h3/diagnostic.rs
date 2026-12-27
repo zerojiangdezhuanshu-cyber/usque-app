@@ -25,6 +25,11 @@ pub(crate) async fn handshake(
         let (mut config, pin) = quic_config(identity, INITIAL_SAFE_UDP_PAYLOAD)
             .map_err(|_| H3ProbeOutcome::Terminal(H3ProbeTerminal::Identity))?;
         config.discover_pmtu(false);
+        if let Some(seed) =
+            crate::endpoint_rtt::seeded_initial_rtt(endpoint, protector.network_generation())
+        {
+            config.set_initial_rtt(seed);
+        }
         config.set_disable_active_migration(true);
         config.set_initial_max_data(0);
         config.set_initial_max_streams_bidi(0);
@@ -78,6 +83,18 @@ pub(crate) async fn handshake(
             if connection.is_established() {
                 // Flush the client's Finished before reporting a successful
                 // bidirectional handshake. There are still no HTTP streams.
+                // Record the measured smoothed RTT so the real connection
+                // that follows endpoint selection seeds its initial RTT
+                // from this probe instead of the 333 ms default.
+                if let Some(path) = connection.path_stats().find(|path| path.active)
+                    && path.min_rtt.is_some()
+                {
+                    crate::endpoint_rtt::record_measured_rtt(
+                        endpoint,
+                        path.rtt,
+                        protector.network_generation(),
+                    );
+                }
                 return Ok(ResultCode::Passed {
                     milliseconds: elapsed_ms(started),
                 });

@@ -2,7 +2,9 @@
 //! the set to the survivors (flows re-pin only off the dead lane); the
 //! supervisor owns recovery only when the last member is gone. With the
 //! default of eight members, all-or-nothing made pool survival the
-//! product of eight independent survivals.
+//! product of eight independent survivals. Routing adaptively
+//! activates 2..=members of the surviving lanes by offered load (see
+//! `LaneScaler`); inactive members stay connected.
 use std::collections::HashMap;
 use std::future::poll_fn;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -37,6 +39,120 @@ const FRAGMENT_IDLE: Duration = Duration::from_secs(60);
 /// not converted into a whole-tunnel reconnect by an unrelated death.
 const MEMBER_DEATH_SEND_GRACE: Duration = Duration::from_secs(5);
 const MAX_LANES: usize = usque_core::MAX_MASQUE_CONNECTIONS as usize;
+
+/// Adaptive lane activation bounds. The configured member count stays
+/// the ceiling and every member stays connected; the scaler only
+/// chooses how many surviving lanes new batches may route over.
+/// Concentrating light traffic on two lanes keeps their congestion
+/// windows and pacing warm instead of spreading a trickle across eight
+/// cold ones, while sustained load opens lanes up to the configured
+/// count for aggregate window. Two is the floor so one lane's stall
+/// never serializes the pool.
+const MIN_ACTIVE_LANES: usize = 2;
+/// Offered-load window for a scale decision.
+const LANE_SCALE_WINDOW: Duration = Duration::from_millis(250);
+/// A window gap longer than this is idle time, not low-load evidence:
+/// it resets the window without scaling down, so the first burst after
+/// idle keeps the lanes it had and is judged on its own window.
+const LANE_IDLE_GAP: Duration = Duration::from_secs(2);
+/// Per-lane offered-load targets. Either signal can open lanes: bytes
+/// for bulk upload, packets for download-heavy traffic whose uplink is
+/// mostly small inner ACKs (packet rate tracks the returning flow
+/// count better than byte rate there).
+const LANE_TARGET_BYTES_PER_SECOND: u64 = 2_500_000;
+const LANE_TARGET_PACKETS_PER_SECOND: u64 = 1_500;
+/// Sustained low load required before retiring one lane. Scale-down
+/// re-pins the retired lane's flows, so it is deliberately slow and
+/// one lane at a time; scale-up is immediate because load is already
+/// queueing against the current lanes.
+const LANE_SCALE_DOWN_AFTER: Duration = Duration::from_secs(3);
+
+/// Chooses how many surviving lanes batches may route over, from the
+/// offered uplink load the manager actually sees. Pure state machine:
+/// the manager feeds it batch sizes and reads `active`.
+struct LaneScaler {
+    active: usize,
+    window_start: Instant,
+    window_bytes: u64,
+    window_packets: u64,
+    low_since: Option<Instant>,
+}
+
+impl LaneScaler {
+    fn new(now: Instant) -> Self {
+        Self {
+            active: MIN_ACTIVE_LANES,
+            window_start: now,
+            window_bytes: 0,
+            window_packets: 0,
+            low_since: None,
+        }
+    }
+
+    /// Records one offered batch and re-evaluates at window boundaries.
+    /// `ceiling` is the surviving member count (never above the
+    /// configured count, which bounds `members`).
+    fn observe(&mut self, bytes: usize, packets: usize, ceiling: usize, now: Instant) {
+        let ceiling = ceiling.max(1);
+        self.active = self.active.clamp(MIN_ACTIVE_LANES.min(ceiling), ceiling);
+        let elapsed = now.saturating_duration_since(self.window_start);
+        if elapsed > LANE_IDLE_GAP {
+            self.window_start = now;
+            self.window_bytes = 0;
+            self.window_packets = 0;
+            self.low_since = None;
+        }
+        self.window_bytes = self.window_bytes.saturating_add(bytes as u64);
+        self.window_packets = self.window_packets.saturating_add(packets as u64);
+        let elapsed = now.saturating_duration_since(self.window_start);
+        if elapsed < LANE_SCALE_WINDOW {
+            return;
+        }
+        let seconds = elapsed.as_secs_f64();
+        let load_lanes = (self.window_bytes as f64 / seconds / LANE_TARGET_BYTES_PER_SECOND as f64)
+            .max(self.window_packets as f64 / seconds / LANE_TARGET_PACKETS_PER_SECOND as f64);
+        let desired = (load_lanes.ceil() as usize).clamp(MIN_ACTIVE_LANES.min(ceiling), ceiling);
+        self.window_start = now;
+        self.window_bytes = 0;
+        self.window_packets = 0;
+        if desired > self.active {
+            self.active = desired;
+            self.low_since = None;
+        } else if desired < self.active {
+            // Hysteresis: only retire a lane when load fits the
+            // smaller set with headroom, sustained. Without the
+            // headroom factor, load hovering at a boundary would flap
+            // a lane (and re-pin its flows) every few seconds.
+            if load_lanes <= 0.6 * (self.active - 1) as f64 {
+                let low_since = *self.low_since.get_or_insert(now);
+                if now.saturating_duration_since(low_since) >= LANE_SCALE_DOWN_AFTER {
+                    self.active -= 1;
+                    self.low_since = None;
+                }
+            } else {
+                self.low_since = None;
+            }
+        } else {
+            self.low_since = None;
+        }
+    }
+
+    /// Routing mask: the first `active` surviving lanes. Dead lanes
+    /// stay unroutable regardless; survivors beyond the active count
+    /// keep their connections (and receive path) but take no new
+    /// batches until load opens them.
+    fn routable(&self, alive: &[bool]) -> [bool; MAX_LANES] {
+        let mut mask = [false; MAX_LANES];
+        let mut remaining = self.active;
+        for (lane, alive) in alive.iter().enumerate() {
+            if *alive && remaining > 0 {
+                mask[lane] = true;
+                remaining -= 1;
+            }
+        }
+        mask
+    }
+}
 
 struct FlowRouter {
     count: usize,
@@ -364,6 +480,7 @@ impl ParallelTunnel {
             let mut router = FlowRouter::new(sends.len());
             let mut commands = commands;
             let mut alive = vec![true; sends.len()];
+            let mut lane_scaler = LaneScaler::new(Instant::now());
             let mut first_failure: Option<TransportError> = None;
             let mut published_path: Option<RuntimePath> = None;
             let result = loop {
@@ -414,8 +531,25 @@ impl ParallelTunnel {
                         let Some(SendRequest { batch, completion }) = request else { break Ok(()); };
                         let path =
                             survivor_path(&controls, &alive, transport, self.family, self.addresses);
+                        // Adaptive activation: judge offered load, then
+                        // route this batch over the first `active`
+                        // surviving lanes. Control/budget above stay
+                        // conservative over every survivor.
+                        lane_scaler.observe(
+                            batch.bytes(),
+                            batch.len(),
+                            alive.iter().filter(|alive| **alive).count(),
+                            Instant::now(),
+                        );
+                        let routable = lane_scaler.routable(&alive);
                         let (mut outcome, terminal, died) = {
-                        let send = send_batch(&sends, &mut router, &alive, batch, path);
+                        let send = send_batch(
+                            &sends,
+                            &mut router,
+                            &routable[..alive.len()],
+                            batch,
+                            path,
+                        );
                         tokio::pin!(send);
                         let mut terminal = None;
                         // Deaths are recorded, not applied, while the send
@@ -687,7 +821,9 @@ impl SendBatchOutcome {
 async fn send_batch(
     sends: &[MasqueSendHalf],
     router: &mut FlowRouter,
-    alive: &[bool],
+    // Routable lanes: surviving *and* adaptively active. The router's
+    // dead-lane re-pin logic applies unchanged to inactive lanes.
+    routable: &[bool],
     mut batch: PacketBatch,
     path: RuntimePath,
 ) -> SendBatchOutcome {
@@ -707,7 +843,7 @@ async fn send_batch(
         if crate::h2::validate_ip_packet(&packet).is_err() {
             continue;
         }
-        if let Some(lane) = router.lane(&packet, now, alive) {
+        if let Some(lane) = router.lane(&packet, now, routable) {
             // A lane sub-batch is bounded by the input batch, so this
             // cannot fill in practice; dropping the packet (inner
             // protocols retransmit) still beats retiring a healthy lane.

@@ -130,4 +130,81 @@ class VpnGateHostProbe {
     await Future.wait(List<Future<void>>.generate(workers, (_) => worker()));
     return {for (final s in servers) s.id: byIp[s.ip]};
   }
+
+  /// Hedged dialing for the pre-ranked candidate list: launch the
+  /// first few probes at once, then hedge one more every [hedgeDelay]
+  /// until [want] hosts have answered, everything launched has
+  /// finished, or [deadline] passes. The old all-of-24 barrier made
+  /// one-tap wait out every 1.5 s timeout even when five good exits
+  /// answered in 80 ms. Only completed probes are returned; absent =
+  /// unmeasured (never a fake RTT), and ranking over a measured map
+  /// already excludes the absent. Probes still in flight keep their
+  /// cache/inflight entry, so a follow-up [probeAll] reuses them
+  /// instead of re-dialing. This hedges host probing only: the engine
+  /// runs a single chain session, so OpenVPN applies stay sequential
+  /// failover, never parallel sessions.
+  Future<Map<String, int?>> probeHedged(
+    List<VpnGateServer> servers, {
+    int want = 5,
+    Duration hedgeDelay = const Duration(milliseconds: 250),
+    Duration deadline = const Duration(milliseconds: 2500),
+    int initialBurst = 4,
+  }) async {
+    final idsByIp = <String, List<String>>{};
+    for (final s in servers) {
+      idsByIp.putIfAbsent(s.ip, () => []).add(s.id);
+    }
+    final ips = idsByIp.keys.toList();
+    if (ips.isEmpty) return const {};
+    final done = <String, int?>{};
+    var launched = 0, successes = 0, finished = false;
+    final completer = Completer<Map<String, int?>>();
+    Timer? hedgeTimer, deadlineTimer;
+
+    void finish() {
+      if (finished) return;
+      finished = true;
+      hedgeTimer?.cancel();
+      deadlineTimer?.cancel();
+      completer.complete({
+        for (final e in done.entries)
+          for (final id in idsByIp[e.key]!) id: e.value,
+      });
+    }
+
+    void launch() {
+      if (finished || launched >= ips.length) return;
+      final ip = ips[launched++];
+      unawaited(
+        _one(ip).then(
+          (rtt) {
+            done[ip] = rtt;
+            if (rtt != null) successes++;
+            if (successes >= want ||
+                (launched >= ips.length && done.length >= ips.length)) {
+              finish();
+            }
+          },
+          onError: (Object _) {
+            done[ip] = null;
+            if (launched >= ips.length && done.length >= ips.length) {
+              finish();
+            }
+          },
+        ),
+      );
+    }
+
+    for (var i = 0; i < initialBurst && i < ips.length; i++) {
+      launch();
+    }
+    if (launched < ips.length) {
+      hedgeTimer = Timer.periodic(hedgeDelay, (_) {
+        launch();
+        if (launched >= ips.length) hedgeTimer?.cancel();
+      });
+    }
+    deadlineTimer = Timer(deadline, finish);
+    return completer.future;
+  }
 }

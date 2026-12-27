@@ -56,6 +56,28 @@ String warpProbeHostForProfile(
         {required String ipv4, required String ipv6}) =>
     _profileIsIpv6Only(ipv4, ipv6) ? ipv6 : ipv4;
 
+/// 探测路径护栏（纯函数）：Dart socket 没有物理网络绑定 API（引擎的
+/// protector 只管引擎 socket），隧道连接/连接中时探测流量可能走隧道。
+/// 手动探测：放行但必须警告且结果打「隧道内探测」标；后台静默探测
+/// （持续猎取/看门狗复测）：同样打标，且不许据此宣称达标或自动切换
+/// （见 warpIsQualified / warpShouldAutoSwitchTarget）。
+enum WarpProbeGuard { clear, warnTunnel }
+
+WarpProbeGuard warpProbeGuard(
+        {required bool tunnelConnected, required bool tunnelTransitional}) =>
+    (tunnelConnected || tunnelTransitional)
+        ? WarpProbeGuard.warnTunnel
+        : WarpProbeGuard.clear;
+
+const String warpProbeTunnelWarning =
+    '⚠️ 当前隧道已连接/连接中，Dart 探测无物理网络绑定，流量可能走隧道：'
+    '延迟含隧道开销、trace 机房可能是隧道出口，结果只作参考、'
+    '不算达标、不会自动切换；断开隧道后重测才是直连实测。'
+    '且本探测为 TCP+trace 筛选，未做 MASQUE 握手验证。';
+
+const String warpProbeUnverifiedNote =
+    '节点为 TCP+trace 筛选结果，未做 MASQUE 握手验证（连接时引擎握手为准）。';
+
 /// Cloudflare trace 响应严格解析：证书为探测而放行，内容必须自证——
 /// 状态行 HTTP 200、body 内整行 `h=www.cloudflare.com`、整行锚定
 /// `colo=XXX`（且以换行结尾，防截断/头部注入/子串冒充）。任一不符
@@ -116,6 +138,8 @@ class WarpEndpointProbe {
     required this.attempts,
     this.udpResponded,
     this.ipv6Ms,
+    this.masqueVerified = false,
+    this.probedViaTunnel = false,
   });
   final WarpEndpointCandidate candidate;
 
@@ -129,6 +153,24 @@ class WarpEndpointProbe {
 
   /// IPv6 TCP 延迟（ms），null=不可达/未测。
   final int? ipv6Ms;
+
+  /// 真 MASQUE 握手（QUIC/TLS+SPKI pin）验证是否通过。Dart 层探测
+  /// 只有 TCP 连接+trace colo+QUIC Initial 响应，拿不到引擎身份与
+  /// 物理网络绑定的 socket，永远不许把自己标成已验证；此字段只为
+  /// 将来原生握手探针回填预留，默认 false 即「未验证」徽标。
+  final bool masqueVerified;
+
+  /// 探测时隧道已连接/连接中：Dart socket 无物理网络绑定，流量可能
+  /// 走隧道，延迟含隧道开销、trace colo 可能是隧道出口机房。此类
+  /// 结果只作参考，不算达标、不触发自动切换（手动选仍可）。
+  final bool probedViaTunnel;
+
+  /// 诚实徽标：未做 MASQUE 握手验证就明说，隧道内探测再加一层。
+  String get verificationBadge => masqueVerified
+      ? 'MASQUE握手已验证'
+      : probedViaTunnel
+          ? '隧道内探测·MASQUE未验证'
+          : 'MASQUE未验证';
 
   int get lossPercent => attempts <= 0
       ? 100
@@ -200,7 +242,8 @@ class WarpEndpointProbe {
         '${candidate.h3 ? ' · QUIC${quicOk ? '通' : '未响应'}' : ' · 仅H2'}'
         '${ipv6Ms != null ? ' · IPv6 ${ipv6Ms}ms' : ''}'
         ' · 分 ${score(ovpnMs, china: china).round()}'
-        '${ovpnMs != null ? ' · 全路径估 ${(avg + ovpnMs)}ms' : ''}';
+        '${ovpnMs != null ? ' · 全路径估 ${(avg + ovpnMs)}ms' : ''}'
+        ' · $verificationBadge';
   }
 }
 
@@ -714,12 +757,16 @@ Map<String, List<WarpEndpointProbe>> warpCountryGroups(
 /// 达标判定：最低、中位数、平均、丢包都过才算（最低偶发 30 但
 /// 中位数/平均 70 的节点不是 ≤50ms 节点，不许混进达标区压过稳定
 /// ≤50）。中位数与平均上限 target+20%（至少 +5ms），丢包 ≤20%。
-bool warpIsQualified(WarpEndpointProbe p, int targetMs) {
+/// 隧道内探测不算达标（延迟/机房都可能是隧道的，不是直连实测）；
+/// [ignoreTunnel] 只供扫描早停计数保速度，不产生达标宣称/自动切换。
+bool warpIsQualified(WarpEndpointProbe p, int targetMs,
+    {bool ignoreTunnel = false}) {
   final min = p.minMs;
   final median = p.medianMs;
   final avg = p.avgMs;
   if (min == null || median == null || avg == null) return false;
   if (!p.endpointSelectable) return false;
+  if (p.probedViaTunnel && !ignoreTunnel) return false;
   final cap = targetMs + (targetMs ~/ 5 > 5 ? targetMs ~/ 5 : 5);
   return min <= targetMs &&
       median <= cap &&

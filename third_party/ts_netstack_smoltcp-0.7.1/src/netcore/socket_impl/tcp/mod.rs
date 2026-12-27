@@ -29,12 +29,28 @@ impl Netstack {
         tcp::SocketBuffer::new(vec![0; self.config.tcp_buffer_size])
     }
 
+    /// Apply the configured Nagle and delayed-ACK settings to a newly
+    /// created TCP socket, whichever path created it. Takes the config
+    /// rather than `&self` so the accept pump can call it while iterating
+    /// the listener table.
+    pub(crate) fn configure_tcp_socket(
+        config: &crate::netcore::Config,
+        socket: &mut tcp::Socket<'_>,
+    ) {
+        socket.set_nagle_enabled(config.tcp_nagle_enabled);
+        socket.set_ack_delay(config.tcp_ack_delay.map(|delay| {
+            smoltcp::time::Duration::from_micros(
+                u64::try_from(delay.as_micros()).unwrap_or(u64::MAX),
+            )
+        }));
+    }
+
     pub(crate) fn new_outbound_tcp_socket(
         &mut self,
     ) -> Result<(tcp::Socket<'static>, TcpBufferAllocation), Error> {
         let Some(policy) = self.config.tcp_buffer_policy else {
             let mut socket = tcp::Socket::new(self.tcp_buffer(), self.tcp_buffer());
-            socket.set_nagle_enabled(self.config.tcp_nagle_enabled);
+            Self::configure_tcp_socket(&self.config, &mut socket);
             return Ok((
                 socket,
                 TcpBufferAllocation {
@@ -106,7 +122,7 @@ impl Netstack {
             tcp::SocketBuffer::new(vec![0; tier.receive]),
             tcp::SocketBuffer::new(vec![0; tier.transmit]),
         );
-        socket.set_nagle_enabled(self.config.tcp_nagle_enabled);
+        Self::configure_tcp_socket(&self.config, &mut socket);
         Ok((socket, TcpBufferAllocation { bytes, preferred }))
     }
 
@@ -224,5 +240,34 @@ mod tests {
         let (socket, _) = stack.new_outbound_tcp_socket().unwrap();
         assert!(!socket.nagle_enabled());
         assert_eq!(socket.congestion_control(), CongestionControl::Cubic);
+    }
+
+    #[test]
+    fn configured_ack_delay_is_applied_to_new_sockets() {
+        // Default config preserves smoltcp's 10ms delayed ACK.
+        let mut stack = Netstack::new(bounded_config(), smoltcp::time::Instant::from_millis(0));
+        let (socket, _) = stack.new_outbound_tcp_socket().unwrap();
+        assert_eq!(
+            socket.ack_delay(),
+            Some(smoltcp::time::Duration::from_millis(10))
+        );
+
+        // Opting out disables delayed ACKs on both the budgeted and the
+        // unbudgeted creation paths.
+        let config = Config {
+            tcp_ack_delay: None,
+            ..bounded_config()
+        };
+        let mut stack = Netstack::new(config, smoltcp::time::Instant::from_millis(0));
+        let (socket, _) = stack.new_outbound_tcp_socket().unwrap();
+        assert_eq!(socket.ack_delay(), None);
+
+        let config = Config {
+            tcp_ack_delay: None,
+            ..Config::default()
+        };
+        let mut stack = Netstack::new(config, smoltcp::time::Instant::from_millis(0));
+        let (socket, _) = stack.new_outbound_tcp_socket().unwrap();
+        assert_eq!(socket.ack_delay(), None);
     }
 }

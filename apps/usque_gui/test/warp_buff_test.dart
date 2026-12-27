@@ -566,6 +566,50 @@ void main() {
     expect('data-ciphers-fallback'.allMatches(external).length, 1);
   });
 
+  test('probe guardrails: tunnel results never qualify or auto-switch', () {
+    WarpEndpointProbe p({bool viaTunnel = false, bool masque = false}) =>
+        WarpEndpointProbe(
+          candidate: const WarpEndpointCandidate(
+              '162.159.199.2', '2606:4700:104::2', 443, '199.2', h3: true),
+          samplesMs: const [30, 32, 31, 33, 30],
+          attempts: 5,
+          udpResponded: true,
+          masqueVerified: masque,
+          probedViaTunnel: viaTunnel,
+        );
+    // Dart TCP+trace probe is unverified by default, badge says so.
+    expect(p().masqueVerified, isFalse);
+    expect(p().verificationBadge, 'MASQUE未验证');
+    expect(p().detail(null), contains('MASQUE未验证'));
+    expect(warpIsQualified(p(), 50), isTrue);
+    // Same numbers probed through the tunnel: not qualified, no
+    // auto-switch, badge carries both warnings. ignoreTunnel is only
+    // for scan early-exit timing.
+    final tun = p(viaTunnel: true);
+    expect(tun.verificationBadge, '隧道内探测·MASQUE未验证');
+    expect(warpIsQualified(tun, 50), isFalse);
+    expect(warpIsQualified(tun, 50, ignoreTunnel: true), isTrue);
+    expect(
+        warpShouldAutoSwitchTarget(
+            current: null, bestJapan: tun, targetMs: 50),
+        isFalse);
+    expect(
+        warpShouldAutoSwitchTarget(
+            current: null, bestJapan: p(), targetMs: 50),
+        isTrue);
+    // Guard decision: connected or transitional both warn.
+    expect(
+        warpProbeGuard(tunnelConnected: false, tunnelTransitional: false),
+        WarpProbeGuard.clear);
+    expect(
+        warpProbeGuard(tunnelConnected: true, tunnelTransitional: false),
+        WarpProbeGuard.warnTunnel);
+    expect(
+        warpProbeGuard(tunnelConnected: false, tunnelTransitional: true),
+        WarpProbeGuard.warnTunnel);
+    expect(warpProbeTunnelWarning, contains('未做 MASQUE 握手验证'));
+  });
+
   test('speed result freshness shares probe ttl', () {
     const now = 1000000000000;
     WarpSpeedResult at(int atMs) => WarpSpeedResult(

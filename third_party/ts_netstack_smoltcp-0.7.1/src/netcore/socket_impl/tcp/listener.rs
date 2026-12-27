@@ -218,6 +218,11 @@ impl Netstack {
                 } else {
                     (tcp::Socket::new(self.tcp_buffer(), self.tcp_buffer()), None)
                 };
+                // The budgeted path already configured the socket; applying
+                // the same settings again is idempotent and covers the
+                // unbudgeted listener, whose accepted connection inherits
+                // this socket.
+                Self::configure_tcp_socket(&self.config, &mut listener);
 
                 if let Err(e) = listener.listen(local_endpoint) {
                     if let Some(allocation) = allocation {
@@ -497,6 +502,7 @@ impl Netstack {
                 tcp::SocketBuffer::new(vec![0; self.config.tcp_buffer_size]),
                 tcp::SocketBuffer::new(vec![0; self.config.tcp_buffer_size]),
             );
+            Self::configure_tcp_socket(&self.config, &mut new_listener);
 
             if let Err(e) = new_listener.listen(listener.local_endpoint) {
                 // invariant failure: the only variants for ListenError are

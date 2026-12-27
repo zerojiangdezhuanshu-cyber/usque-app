@@ -200,6 +200,14 @@ impl HttpProxyFrontend {
             Ok(credentials) => credentials.map(Arc::new),
             Err(error) => return Err(TransportError::HttpProxy(error.to_string())),
         };
+        // System-proxy guardrail, fail-closed at activation (profile
+        // validation is not the only entry point).
+        let bound_addresses = bound
+            .iter()
+            .filter_map(|listener| listener.local_addr().ok())
+            .collect::<Vec<_>>();
+        system_proxy_guardrail(profile.proxy.system_proxy, auth.is_some(), &bound_addresses)
+            .map_err(TransportError::HttpProxy)?;
         let cancellation = services.cancellation.child_token();
         let (failure_tx, failure) = watch::channel(None);
         let performance = Arc::new(HttpPoolCounters::default());
@@ -319,15 +327,60 @@ impl HttpPoolCounters {
     }
 }
 
+/// OS system-proxy clients are never given the listener credentials, so
+/// combining system proxy with listener auth would silently 407 all system
+/// traffic (or tempt an auth bypass for loopback). Require an explicit
+/// choice instead. The system proxy must also point at a loopback listener
+/// that actually bound.
+fn system_proxy_guardrail(
+    system_proxy: bool,
+    auth_configured: bool,
+    bound: &[SocketAddr],
+) -> Result<(), String> {
+    if !system_proxy {
+        return Ok(());
+    }
+    if auth_configured {
+        return Err(
+            "system proxy cannot be combined with proxy authentication: \
+             system clients are not given the listener credentials; \
+             disable one of them"
+                .to_owned(),
+        );
+    }
+    if !bound
+        .iter()
+        .any(|address| address.ip().to_canonical().is_loopback())
+    {
+        return Err("system proxy requires a bound loopback HTTP listener".to_owned());
+    }
+    Ok(())
+}
+
 async fn run_listener(listener: TcpListener, context: Arc<HttpContext>) {
+    let mut accept_backoff = crate::tcp::AcceptBackoff::default();
     loop {
         let accepted = tokio::select! {
             _ = context.cancellation.cancelled() => break,
             accepted = listener.accept() => accepted,
         };
         let (stream, peer) = match accepted {
-            Ok(value) => value,
+            Ok(value) => {
+                accept_backoff.reset();
+                value
+            }
             Err(error) => {
+                // Transient accept failures (aborted queued connection,
+                // temporary fd/buffer exhaustion) must not kill the
+                // listener; back off briefly and keep serving.
+                if let Some(delay) = accept_backoff.delay(&error) {
+                    tracing::warn!(%error, ?delay, "HTTP proxy accept failed transiently; retrying");
+                    tokio::select! {
+                        _ = context.cancellation.cancelled() => break,
+                        _ = tokio::time::sleep(delay) => {}
+                    }
+                    continue;
+                }
                 tracing::error!(%error, "HTTP proxy listener stopped");
                 if !context.cancellation.is_cancelled() && context.failure.borrow().is_none() {
                     let _ = context
@@ -340,16 +393,16 @@ async fn run_listener(listener: TcpListener, context: Arc<HttpContext>) {
         if let Err(error) = stream.set_nodelay(true) {
             tracing::debug!(%peer, %error, "could not disable Nagle on HTTP proxy client socket");
         }
-        if !peer.ip().is_loopback()
-            && stream
-                .local_addr()
-                .is_ok_and(|address| address.ip().is_loopback())
-        {
-            tracing::warn!(%peer, "rejected non-loopback peer on a loopback HTTP proxy listener");
+        if !crate::tcp::inbound_peer_allowed(
+            peer.ip(),
+            stream.local_addr().ok().map(|address| address.ip()),
+            context.auth.is_some(),
+        ) {
+            tracing::warn!(%peer, "rejected inbound peer outside the HTTP proxy listener policy");
             continue;
         }
         let permit = if let Some(admission) = &context.admission {
-            let Some(permit) = admission.acquire() else {
+            let Some(permit) = admission.acquire(peer.ip()) else {
                 continue;
             };
             Some(permit)
@@ -1156,6 +1209,18 @@ mod tests {
         );
         assert!(authenticate_http_proxy(&headers, Some(&credentials)).is_none());
         assert!(authenticate_http_proxy(&HeaderMap::new(), None).is_none());
+    }
+
+    #[test]
+    fn system_proxy_guardrail_fails_closed() {
+        let loopback: SocketAddr = "127.0.0.1:8080".parse().unwrap();
+        let lan: SocketAddr = "0.0.0.0:8080".parse().unwrap();
+        assert!(system_proxy_guardrail(false, true, &[lan]).is_ok());
+        assert!(system_proxy_guardrail(true, false, &[loopback]).is_ok());
+        assert!(system_proxy_guardrail(true, false, &[lan, loopback]).is_ok());
+        assert!(system_proxy_guardrail(true, true, &[loopback]).is_err());
+        assert!(system_proxy_guardrail(true, false, &[lan]).is_err());
+        assert!(system_proxy_guardrail(true, false, &[]).is_err());
     }
 
     #[test]

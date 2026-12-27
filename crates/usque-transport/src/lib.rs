@@ -21,6 +21,7 @@ mod dns_stream;
 mod encrypted_dns;
 mod endpoint_preset;
 mod endpoint_race;
+mod endpoint_rtt;
 mod endpoint_subscription;
 mod feature_flags;
 mod final_dns;

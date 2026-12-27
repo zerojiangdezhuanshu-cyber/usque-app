@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 use ts_netstack_smoltcp::Netstack;
 use ts_netstack_smoltcp::netcore::{
     Channel, Config, HasChannel, NetstackControl, TcpBufferMetrics, TcpBufferPolicy, TcpBufferTier,
+    UdpBufferPolicy,
 };
 use usque_core::{
     AddressFamily, IpPolicy, Profile, Transport, TransportFailure, TransportFailureCode,
@@ -88,6 +89,16 @@ const DIRECT_FALLBACK_TCP_BUFFER: TcpBufferTier = TcpBufferTier {
     receive: 64 * 1024,
     transmit: 256 * 1024,
 };
+/// Inner UDP socket buffers, per direction. The preferred tier holds roughly
+/// 200 full-MTU datagrams (or 512 small ones) so a burst arriving while the
+/// relay task is busy is absorbed instead of dropped; the fallback tier is
+/// the previous fixed size. The aggregate budget in
+/// [`udp_buffer_budgets`] bounds the total, so the larger tier cannot grow
+/// memory without limit as socket count rises.
+const UDP_PREFERRED_BUFFER_SIZE: usize = 256 * 1024;
+const UDP_PREFERRED_MESSAGE_COUNT: usize = 512;
+const UDP_FALLBACK_BUFFER_SIZE: usize = 64 * 1024;
+const UDP_FALLBACK_MESSAGE_COUNT: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimePath {
@@ -533,6 +544,7 @@ impl PacketStack {
 
 pub(crate) fn proxy_netstack_config(profile: &Profile) -> (Config, TcpBufferMetrics) {
     let (preferred_budget, total_budget) = tcp_buffer_budgets();
+    let (udp_preferred_budget, udp_total_budget) = udp_buffer_budgets();
     let metrics = TcpBufferMetrics::default();
     let config = Config {
         command_channel_capacity: Some(STACK_COMMAND_CAPACITY),
@@ -554,8 +566,19 @@ pub(crate) fn proxy_netstack_config(profile: &Profile) -> (Config, TcpBufferMetr
         }),
         tcp_buffer_metrics: Some(metrics.clone()),
         tcp_nagle_enabled: false,
-        udp_buffer_size: 64 * 1024,
-        udp_message_count: 128,
+        // Inner sockets terminate the local application's connection, so an
+        // ACK only travels the TUN-to-engine leg. Delaying it by smoltcp's
+        // default 10ms just paces the application's send window (and any
+        // chain client behind it) for no bandwidth saving on the tunnel.
+        tcp_ack_delay: None,
+        udp_buffer_size: UDP_PREFERRED_BUFFER_SIZE,
+        udp_message_count: UDP_PREFERRED_MESSAGE_COUNT,
+        udp_buffer_policy: Some(UdpBufferPolicy {
+            fallback_buffer_size: UDP_FALLBACK_BUFFER_SIZE,
+            fallback_message_count: UDP_FALLBACK_MESSAGE_COUNT,
+            preferred_budget: udp_preferred_budget,
+            total_budget: udp_total_budget,
+        }),
         raw_buffer_size: 64 * 1024,
         raw_message_count: 128,
         ..Config::default()
@@ -610,6 +633,16 @@ const fn tcp_buffer_budgets() -> (usize, usize) {
     {
         (192 * 1024 * 1024, 256 * 1024 * 1024)
     }
+}
+
+/// Aggregate inner UDP buffer budget: a quarter of the platform TCP total
+/// (12/32/64 MiB), with half reserved so preferred-tier sockets cannot
+/// starve later sockets of even the fallback tier. At the preferred
+/// 512 KiB per socket that admits 12/32/64 preferred sockets, then
+/// 48/128/256 fallback sockets at 128 KiB each.
+const fn udp_buffer_budgets() -> (usize, usize) {
+    let total = tcp_buffer_budgets().1 / 4;
+    (total / 2, total)
 }
 
 impl Drop for PacketStack {
@@ -4038,6 +4071,34 @@ fn ipv4_header_checksum(header: &[u8]) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inner_netstack_config_disables_ack_delay_and_bounds_udp_buffers() {
+        for (config, _metrics) in [
+            proxy_netstack_config(&Profile::default()),
+            direct_netstack_config(&Profile::default()),
+        ] {
+            assert_eq!(config.tcp_ack_delay, None);
+            assert!(!config.tcp_nagle_enabled);
+            assert_eq!(config.udp_buffer_size, 256 * 1024);
+            assert_eq!(config.udp_message_count, 512);
+            let policy = config.udp_buffer_policy.expect("UDP budget policy");
+            assert_eq!(policy.fallback_buffer_size, 64 * 1024);
+            assert_eq!(policy.fallback_message_count, 128);
+            // A quarter of the platform TCP total, half of it preferred.
+            assert_eq!(policy.total_budget, tcp_buffer_budgets().1 / 4);
+            assert_eq!(policy.preferred_budget * 2, policy.total_budget);
+            // The preferred budget admits whole preferred sockets and the
+            // reserved half admits strictly more fallback sockets.
+            let preferred_socket = 2 * config.udp_buffer_size;
+            let fallback_socket = 2 * policy.fallback_buffer_size;
+            assert!(policy.preferred_budget >= preferred_socket);
+            assert!(
+                (policy.total_budget - policy.preferred_budget) / fallback_socket
+                    > policy.preferred_budget / preferred_socket
+            );
+        }
+    }
 
     #[test]
     fn mtu_candidate_cannot_mask_trust_or_generation_failures() {

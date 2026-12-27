@@ -109,3 +109,14 @@ order, and an abandoned public receive waiter.
 The new bind participates in the same cancelled-creation reclamation as the
 original bind. Invalid dimensions are rejected before allocation. This changes
 bounded in-memory buffering, with no physical socket, routing or platform change.
+
+`Config::tcp_ack_delay` optionally overrides smoltcp's 10ms delayed ACK on
+every newly created TCP socket (outbound, listener and replacement listener);
+the default preserves upstream behavior and Usque's inner stack disables it.
+`Config::udp_buffer_policy` optionally bounds aggregate UDP buffer memory the
+same way the TCP policy does: configured sizes are the preferred tier, a
+smaller fallback tier serves sockets under pressure, and binds are rejected
+only when even a fallback socket exceeds the total budget. Receive overrides
+count toward the budget and only their transmit side downshifts. Closing a
+socket (including cancelled-creation reclaim) releases its reservation.
+Without a policy, UDP allocation is unchanged.

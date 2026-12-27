@@ -6,7 +6,9 @@ import '../core/app_strings.dart';
 import '../core/chain_strings.dart';
 import '../core/user_facing_errors.dart';
 import '../models/app_models.dart';
+import '../models/chain_exit_reputation.dart';
 import '../state/app_controller.dart';
+import '../services/chain_exit_reputation_store.dart';
 import '../services/vpngate_probe.dart';
 import '../state/scenario_gate_leases.dart';
 import '../widgets/chain_editor_layout.dart';
@@ -125,6 +127,18 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
   Map<String,int?> _measuredRtt = const {};
   String? _japanNotice;
 
+  /// Local reputation learning (what actually worked on this device)
+  /// plus the last ranked failover candidates for the runtime
+  /// watchdog. The engine runs one chain session, so failover is
+  /// sequential apply+verify, never parallel dual sessions.
+  ChainExitReputationBook _reputation = ChainExitReputationBook();
+  List<VpnGateServer> _failoverCandidates = const [];
+  Timer? _watchdog;
+  int _watchdogBad = 0;
+  bool _watchdogBusy = false;
+  DateTime? _watchdogCooldownUntil;
+  final List<DateTime> _watchdogSwitches = [];
+
   /// Rows actually shown: the loaded page, narrowed by the preset filter.
   List<VpnGateServer> get _visibleServers => _japanTcpVerifiedOnly
       ? _directory.servers.where(vpnGateIsVerifiedTcp).toList()
@@ -200,6 +214,19 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
         _baseline.copyWith(enabled: widget.initialEnabled);
     _draftServer = widget.initialServer;
     _controller.addListener(_settingsChanged);
+    unawaited(
+      ChainExitReputationStore.load().then((book) {
+        if (mounted && _reputation.entries.isEmpty) _reputation = book;
+      }),
+    );
+    // Runtime watchdog: sustained chain-exit failure while this page
+    // is mounted/foreground switches to the next ranked candidate.
+    // It cannot run in the background — that would need engine-side
+    // session control, which this layer deliberately does not fake.
+    _watchdog = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => unawaited(_watchdogTick()),
+    );
     unawaited(_load(refreshIfOld: true));
     _hourly = Timer.periodic(const Duration(hours: 1), (_) {
       if (_foreground) unawaited(_refresh());
@@ -275,6 +302,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
     _hourly?.cancel();
     _poll?.cancel();
     _ageTick?.cancel();
+    _watchdog?.cancel();
     _agePulse.dispose();
     if (_nodeOperation != null) unawaited(_cancelNode(rebuild: false));
     if (_scenePreparedDraft case final prepared?
@@ -798,6 +826,206 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
     return '刷新未在 60 秒内完成，已用现有列表扫描；';
   }
 
+
+  void _recordReputation(
+    VpnGateServer server, {
+    required bool success,
+    double weight = 1,
+  }) {
+    _reputation.record(
+      server.ip,
+      server.protocol,
+      success: success,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+      weight: weight,
+    );
+    unawaited(ChainExitReputationStore.save(_reputation));
+  }
+
+  /// Exit verification gate: after applying [server], wait until the
+  /// engine reports that exact node connected through the chain.
+  /// Applying while disconnected only stores the selection, so the
+  /// gate is skipped (and the node is not penalised). A hard engine
+  /// error fails fast; a full-budget timeout is soft evidence because
+  /// the WARP front hop may be the slow part.
+  Future<ChainExitVerify> _verifyExit(
+    VpnGateServer server, {
+    required bool expectConnecting,
+    Duration budget = const Duration(seconds: 45),
+  }) async {
+    final intent = _controller.connectionIntent;
+    final started = DateTime.now();
+    while (mounted && _foreground) {
+      if (intent != _controller.connectionIntent) {
+        return ChainExitVerify.skipped;
+      }
+      final snapshot = _controller.snapshot;
+      final elapsed = DateTime.now().difference(started);
+      final verdict = chainExitVerifyDecide(
+        enabled: _baseline.enabled,
+        expectConnecting: expectConnecting,
+        phaseConnected: snapshot.isConnected,
+        phaseError: snapshot.phase == ConnectionPhase.error,
+        phaseTransitional: snapshot.isTransitional,
+        chainStage: snapshot.chainExit.stage,
+        gateStage: snapshot.vpnGate.stage,
+        gateServerMatches: snapshot.vpnGate.server?.id == server.id,
+        graceElapsed: elapsed > const Duration(seconds: 8),
+        budgetElapsed: elapsed >= budget,
+      );
+      if (verdict != ChainExitVerify.pending) return verdict;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    return ChainExitVerify.skipped;
+  }
+
+  /// Sequential hedged failover over ranked [chain]: apply, verify the
+  /// exit, record local reputation, and move to the next candidate on
+  /// save/verify failure. One engine session only — candidates are
+  /// never dialed in parallel. Returns the last node tried and its
+  /// verdict (verified / skipped-unverified / failed / timedOut).
+  Future<(VpnGateServer, ChainExitVerify)> _applyChainWithFailover(
+    List<VpnGateServer> chain, {
+    int maxAttempts = 4,
+  }) async {
+    // Error counts as expecting: applying a new exit is the reconnect
+    // attempt, so the gate must wait for it (watchdog path). Only a
+    // plain disconnected apply skips verification.
+    final expectConnecting =
+        _controller.snapshot.isConnected ||
+        _controller.snapshot.isTransitional ||
+        _controller.snapshot.phase == ConnectionPhase.error;
+    var node = chain.first;
+    var verdict = ChainExitVerify.failed;
+    for (var attempt = 0;
+        attempt < chain.length && attempt < maxAttempts;
+        attempt++) {
+      node = chain[attempt];
+      _selectServer(node);
+      await _save();
+      if (!mounted || !_foreground) return (node, ChainExitVerify.skipped);
+      final applied = _saveError == null && node.matches(_baseline);
+      if (!applied) {
+        // Stale selection / prepare failure: soft evidence only.
+        _recordReputation(node, success: false, weight: 0.5);
+        verdict = ChainExitVerify.failed;
+        continue;
+      }
+      verdict = await _verifyExit(node, expectConnecting: expectConnecting);
+      switch (verdict) {
+        case ChainExitVerify.verified:
+          _recordReputation(node, success: true);
+          return (node, verdict);
+        case ChainExitVerify.skipped:
+          return (node, verdict);
+        case ChainExitVerify.failed:
+          _recordReputation(node, success: false);
+        case ChainExitVerify.timedOut:
+          _recordReputation(node, success: false, weight: 0.5);
+        case ChainExitVerify.pending:
+          return (node, verdict);
+      }
+    }
+    return (node, verdict);
+  }
+
+  /// Runtime watchdog tick (15 s, foreground page only): sustained
+  /// chain-exit error switches to the next ranked candidate through
+  /// the same apply+verify failover, with cooldown and an hourly cap
+  /// so a flapping front hop cannot churn exits. Never touches a
+  /// dirty draft or an in-flight operation.
+  Future<void> _watchdogTick() async {
+    if (!mounted ||
+        !_foreground ||
+        _sceneDraft ||
+        _watchdogBusy ||
+        _japanBusy ||
+        _saving ||
+        _dirty ||
+        _nodeOperation != null ||
+        !_baseline.enabled ||
+        !_baseline.hasSelection ||
+        _profile.chainSource != ChainSource.vpnGate) {
+      return;
+    }
+    final snapshot = _controller.snapshot;
+    final healthy =
+        snapshot.isConnected &&
+        snapshot.vpnGate.stage == 'connected' &&
+        snapshot.chainExit.stage == 'connected';
+    final hardBad =
+        snapshot.phase == ConnectionPhase.error ||
+        snapshot.chainExit.stage == 'error' ||
+        snapshot.vpnGate.stage == 'error';
+    if (healthy) {
+      _watchdogBad = 0;
+      return;
+    }
+    // Transitional = engine is already reconnecting; do not fight it.
+    if (!hardBad) return;
+    _watchdogBad++;
+    final now = DateTime.now();
+    _watchdogSwitches.removeWhere(
+      (t) => now.difference(t) > const Duration(hours: 1),
+    );
+    var candidates = _failoverCandidates
+        .where((c) => c.id != _baseline.serverId)
+        .toList();
+    if (candidates.isEmpty) {
+      candidates = vpnGateFailoverChain(
+        _directory.servers,
+        l4: _profile.dataPlane == DataPlaneMode.l4Proxy,
+        excludeIds: {_baseline.serverId},
+        reputation: _reputation,
+      );
+    }
+    final action = chainExitWatchdogDecide(
+      enabled: _baseline.enabled,
+      expectConnected: true,
+      healthy: healthy,
+      consecutiveBad: _watchdogBad,
+      inCooldown:
+          _watchdogCooldownUntil != null &&
+          now.isBefore(_watchdogCooldownUntil!),
+      switchesLastHour: _watchdogSwitches.length,
+      hasCandidate: candidates.isNotEmpty,
+      busyOrDirty: false,
+    );
+    if (action != ChainExitWatchdog.switchNode) return;
+    _watchdogBusy = true;
+    _watchdogBad = 0;
+    _watchdogSwitches.add(now);
+    _watchdogCooldownUntil = now.add(const Duration(minutes: 5));
+    final dead = _directory.servers
+        .where((c) => c.matches(_baseline))
+        .firstOrNull;
+    if (dead != null) _recordReputation(dead, success: false);
+    try {
+      if (mounted) {
+        setState(
+          () => _japanNotice = '链式出口持续异常，看门狗自动切换备选节点并验证出口…',
+        );
+      }
+      final (node, verdict) = await _applyChainWithFailover(
+        candidates,
+        maxAttempts: 3,
+      );
+      if (!mounted) return;
+      setState(
+        () => _japanNotice = switch (verdict) {
+          ChainExitVerify.verified =>
+            '看门狗已自动切换链式出口：${node.countryCode ?? ''} · ${node.ip}，出口已验证连接。',
+          ChainExitVerify.skipped =>
+            '看门狗已切换链式出口：${node.countryCode ?? ''} · ${node.ip}（当前未连接，未验证出口）。',
+          _ =>
+            '看门狗切换后出口未确认（${node.countryCode ?? ''} · ${node.ip}），已记录本地信誉，冷却 5 分钟后可再切。',
+        },
+      );
+    } finally {
+      _watchdogBusy = false;
+    }
+  }
+
   /// 一键日本链式: refresh if needed, scan the Japanese pool (up to 500
   /// nodes), pick the best (verified first, TCP under L4, lowest ping,
   /// speed tiebreak, residential-hint bonus), then select + enable +
@@ -853,13 +1081,25 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
       await Future.wait(
           vpnGateFourCountries.keys.map(scanCountry));
       if (!mounted || !_foreground) return;
-      // Real local RTT for the pre-ranked top 24, then composite rank.
+      // Real local RTT for the pre-ranked top 24, then composite rank
+      // (pool stability + local reputation). Hedged probing: stagger
+      // launches and stop once 5 hosts answered instead of waiting
+      // out every timeout; only if too few answered do we fall back
+      // to probing the rest (cache/inflight make that cheap).
       final preRanked = vpnGateFailoverChain(scanned.values,
-          l4: l4, limit: 24);
-      _measuredRtt = await _hostProbe.probeAll(preRanked);
+          l4: l4, limit: 24, reputation: _reputation);
+      _measuredRtt = await _hostProbe.probeHedged(preRanked);
       if (!mounted || !_foreground) return;
+      if (_measuredRtt.values.whereType<int>().length < 3) {
+        _measuredRtt = await _hostProbe.probeAll(preRanked);
+        if (!mounted || !_foreground) return;
+      }
       final chain = vpnGateFailoverChain(scanned.values,
-          l4: l4, measuredRttMs: _measuredRtt, limit: 5);
+          l4: l4,
+          measuredRttMs: _measuredRtt,
+          limit: 5,
+          reputation: _reputation);
+      _failoverCandidates = chain;
       final best = chain.firstOrNull;
       if (best == null) {
         setState(() {
@@ -890,7 +1130,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
         return '${node.countryCode ?? ''} · ${node.ip} · ${node.protocol?.toUpperCase() ?? '协议未报告'} · '
             '${node.pingMs == null ? 'ping 未报告' : '${node.pingMs} ms'} · '
             '${vpnGateResidentialLabel(node)} · $probeText'
-            '（已扫描 ${scanned.length}/$total 个四国节点，实测主机RTT ${_measuredRtt[node.id]?.toString() ?? '超时'}ms）';
+            '（已扫描 ${scanned.length}/$total 个四国节点，实测主机RTT ${_measuredRtt.containsKey(node.id) ? (_measuredRtt[node.id]?.toString() ?? '超时') : '竞速未测'}ms）';
       }
 
       final summary = summaryOf(best);
@@ -901,26 +1141,31 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
         );
         return;
       }
-      await _save();
-      // Auto-failover: dead/rejected node -> next in chain (max 3 tries).
+      // Apply + exit-verification gate + sequential failover (scene
+      // drafts only store the selection, so they keep the single
+      // save). Save/verify failure records local reputation and moves
+      // to the next ranked candidate, up to 4 attempts.
       var appliedNode = best;
-      for (var attempt = 1;
-          attempt < chain.length && attempt < 3 && !_sceneDraft;
-          attempt++) {
-        final ok = _saveError == null && appliedNode.matches(_baseline);
-        if (ok || !mounted || !_foreground) break;
-        appliedNode = chain[attempt];
-        _selectServer(appliedNode);
+      var verdict = ChainExitVerify.skipped;
+      if (_sceneDraft) {
         await _save();
+      } else {
+        (appliedNode, verdict) = await _applyChainWithFailover(chain);
       }
       if (!mounted) return;
       final applied =
           _sceneDraft ? _accepted : _saveError == null && appliedNode.matches(_baseline);
+      final verdictText = switch (verdict) {
+        ChainExitVerify.verified => '出口已验证连接',
+        ChainExitVerify.skipped => '当前未连接，未验证出口，连接后看门狗会盯着',
+        ChainExitVerify.timedOut => '出口验证超时，已记录本地信誉',
+        _ => '出口未确认，已记录本地信誉',
+      };
       setState(() {
         // Name the node actually applied: after a failover that is a
         // backup, not the originally picked best in [summary].
         _japanNotice = applied
-            ? '${refreshNote ?? ''}已一键应用四国最优链式：${summaryOf(appliedNode)}（失败自动转移备选 ${chain.length - 1} 个）。'
+            ? '${refreshNote ?? ''}已一键应用四国最优链式：${summaryOf(appliedNode)}（$verdictText；备选 ${chain.length - 1} 个，失败自动转移）。'
             : '一键四国链式未确认应用（已选 ${summaryOf(appliedNode)}），请看下方错误后重试。';
       });
     } on Object catch (error) {

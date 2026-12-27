@@ -119,6 +119,27 @@ impl Hash for TcpBufferMetrics {
     }
 }
 
+/// Bounded UDP buffer allocation policy.
+///
+/// The preferred tier is [`Config::udp_buffer_size`] /
+/// [`Config::udp_message_count`] per direction. New sockets use it while both
+/// the preferred budget and the total budget allow; under pressure they
+/// transparently fall back to the smaller tier below. Once even a fallback
+/// socket no longer fits the total budget, creating another socket fails
+/// without disturbing existing sockets. Budgets count payload buffer bytes
+/// in both directions, mirroring the TCP policy's accounting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct UdpBufferPolicy {
+    /// Fallback per-direction buffer size in bytes.
+    pub fallback_buffer_size: usize,
+    /// Fallback per-direction pending-message count.
+    pub fallback_message_count: usize,
+    /// Maximum bytes assigned to preferred-tier sockets.
+    pub preferred_budget: usize,
+    /// Maximum bytes assigned to all UDP sockets.
+    pub total_budget: usize,
+}
+
 /// Netstack configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Config {
@@ -138,6 +159,11 @@ pub struct Config {
     /// The default number of pending messages supported for each UDP socket created.
     pub udp_message_count: usize,
 
+    /// Optional bounded UDP buffer policy. The sizes above are its preferred
+    /// tier. When absent, every UDP socket gets those sizes with no explicit
+    /// per-stack budget, preserving upstream behavior.
+    pub udp_buffer_policy: Option<UdpBufferPolicy>,
+
     /// The default size of buffer allocated for each TCP socket created.
     pub tcp_buffer_size: usize,
 
@@ -152,6 +178,9 @@ pub struct Config {
 
     /// Whether Nagle's algorithm is enabled on newly created TCP sockets.
     pub tcp_nagle_enabled: bool,
+    /// Delayed-ACK duration for newly created TCP sockets. `None` disables
+    /// delayed ACKs, so ACKs are sent as soon as the stack is polled.
+    pub tcp_ack_delay: Option<core::time::Duration>,
     /// Apply the TCP allocation policy and a bounded accept backlog to listeners.
     /// Opt-in so existing upstream listener behavior remains unchanged.
     pub tcp_listener_budgeted: bool,
@@ -173,11 +202,14 @@ impl Default for Config {
 
             udp_buffer_size: 1024 * 4,
             udp_message_count: 32,
+            udp_buffer_policy: None,
 
             tcp_buffer_size: 1024 * 16,
             tcp_buffer_policy: None,
             tcp_buffer_metrics: None,
             tcp_nagle_enabled: true,
+            // smoltcp's own default; opt-in stacks may lower or disable it.
+            tcp_ack_delay: Some(core::time::Duration::from_millis(10)),
             tcp_listener_budgeted: false,
 
             raw_buffer_size: 1024 * 4,

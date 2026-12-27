@@ -35,6 +35,7 @@ pub use command::{
 };
 pub use config::{
     Config, TcpBufferMetrics, TcpBufferMetricsSnapshot, TcpBufferPolicy, TcpBufferTier,
+    UdpBufferPolicy,
 };
 pub use pipe::{Pipe, PipeDev};
 pub use socket_impl::tcp::ListenerHandle as TcpListenerHandle;
@@ -72,6 +73,12 @@ pub struct Netstack {
 
     /// Current bounded TCP buffer usage.
     tcp_buffer_usage: socket_impl::tcp::TcpBufferUsage,
+
+    /// Buffer reservations associated with live UDP sockets.
+    udp_buffer_allocations: Vec<(SocketHandle, socket_impl::udp::UdpBufferAllocation)>,
+
+    /// Current bounded UDP buffer usage.
+    udp_buffer_usage: socket_impl::udp::UdpBufferUsage,
 
     /// Active TCP listeners.
     ///
@@ -127,6 +134,8 @@ impl Netstack {
             pending_tcp_closes: Default::default(),
             tcp_buffer_allocations: Default::default(),
             tcp_buffer_usage: Default::default(),
+            udp_buffer_allocations: Default::default(),
+            udp_buffer_usage: Default::default(),
             tcp_listeners: Default::default(),
             next_tcp_listener_id: 0,
         }

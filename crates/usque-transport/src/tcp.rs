@@ -1,4 +1,5 @@
 //! Stream-level proxy boundary. No platform mutations or implicit fallbacks.
+use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
@@ -461,15 +462,161 @@ impl ProxyServices {
     }
 }
 
+/// Bounded backoff for transient `accept()` failures.
+///
+/// A queued connection that aborts before `accept()` (ECONNABORTED), an
+/// interrupted syscall, or temporary fd/buffer exhaustion (EMFILE/ENFILE/
+/// ENOBUFS/ENOMEM) must not kill an otherwise healthy local proxy listener:
+/// existing sessions keep running and typically free the resource. Callers
+/// sleep for the returned delay (cancellation-aware) and retry; `None`
+/// means the error is fatal and the listener should stop as before.
+#[derive(Debug)]
+pub(crate) struct AcceptBackoff {
+    next: std::time::Duration,
+}
+
+impl Default for AcceptBackoff {
+    fn default() -> Self {
+        Self {
+            next: std::time::Duration::from_millis(25),
+        }
+    }
+}
+
+impl AcceptBackoff {
+    pub(crate) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Delay before the next accept attempt, or `None` for a fatal error.
+    pub(crate) fn delay(&mut self, error: &io::Error) -> Option<std::time::Duration> {
+        if !accept_error_is_transient(error) {
+            return None;
+        }
+        let delay = self.next;
+        self.next = (self.next * 2).min(std::time::Duration::from_secs(1));
+        Some(delay)
+    }
+}
+
+fn accept_error_is_transient(error: &io::Error) -> bool {
+    use io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted, TimedOut, WouldBlock};
+    if matches!(
+        error.kind(),
+        Interrupted | WouldBlock | ConnectionAborted | ConnectionReset | TimedOut
+    ) {
+        return true;
+    }
+    // EMFILE/ENFILE/ENOMEM/ENOBUFS (Linux 105, macOS 55) and the Winsock
+    // equivalents WSAEINTR/WSAEMFILE/WSAECONNRESET/WSAENOBUFS. These kinds
+    // surface as Uncategorized on some platforms, so match the raw code.
+    matches!(
+        error.raw_os_error(),
+        Some(12 | 23 | 24 | 105 | 10004 | 10024 | 10054 | 10055)
+    ) || cfg!(target_os = "macos") && error.raw_os_error() == Some(55)
+}
+
+/// Inbound peer policy for a local proxy listener, fail-closed.
+///
+/// Loopback peers are always local clients. A non-loopback peer is only
+/// served when the listener is not loopback-bound (unknown local address
+/// also fails closed) and the peer is on the LAN (RFC1918/ULA/link-local/
+/// CGNAT, canonicalising IPv4-mapped peers) or listener authentication is
+/// configured — an unauthenticated listener bound to `0.0.0.0`/`::` must
+/// not become an open proxy for internet-routed peers via port forwarding
+/// or a public bind address. Invalid sources (unspecified/multicast/
+/// broadcast) are never served.
+pub(crate) fn inbound_peer_allowed(
+    peer: IpAddr,
+    local: Option<IpAddr>,
+    auth_configured: bool,
+) -> bool {
+    let peer = peer.to_canonical();
+    let invalid_source =
+        peer.is_unspecified() || peer.is_multicast() || peer == IpAddr::V4(Ipv4Addr::BROADCAST);
+    if invalid_source {
+        return false;
+    }
+    if peer.is_loopback() {
+        return true;
+    }
+    match local.map(|address| address.to_canonical()) {
+        Some(address) if !address.is_loopback() => is_lan_peer(peer) || auth_configured,
+        _ => false,
+    }
+}
+
+fn is_lan_peer(peer: IpAddr) -> bool {
+    match peer {
+        IpAddr::V4(address) => {
+            let [first, second, ..] = address.octets();
+            address.is_private()
+                || address.is_link_local()
+                // CGNAT 100.64.0.0/10 (e.g. Tailscale peers).
+                || first == 100 && (64..=127).contains(&second)
+        }
+        IpAddr::V6(address) => {
+            let [first, second, ..] = address.octets();
+            // ULA fc00::/7 or link-local fe80::/10.
+            first & 0xfe == 0xfc || first == 0xfe && second & 0xc0 == 0x80
+        }
+    }
+}
+
 /// Admission before parsing/authentication; shared by both L4 frontends.
+///
+/// Isolation: non-loopback (LAN/remote) clients may use at most
+/// `capacity - loopback_reserve` slots in aggregate and `per_ip_cap` slots
+/// per source IP, so one LAN host — or the whole LAN — cannot starve local
+/// system-proxy/loopback clients of every frontend slot. Loopback clients
+/// are exempt from the per-IP cap but still bounded by the global capacity.
+/// The shared buffer budget is not partitioned here (it also serves L4
+/// internals); the permit reserve is the frontend-level isolation.
 pub(crate) struct FrontendAdmission {
     permits: Arc<tokio::sync::Semaphore>,
     budget: Arc<crate::l4::BufferBudget>,
+    capacity: usize,
+    loopback_reserve: usize,
+    per_ip_cap: usize,
+    state: std::sync::Mutex<AdmissionState>,
+}
+
+#[derive(Default)]
+struct AdmissionState {
+    in_use: usize,
+    non_loopback_in_use: usize,
+    /// Live non-loopback connections per canonical source IP.
+    per_ip: HashMap<IpAddr, usize>,
 }
 
 pub(crate) struct FrontendPermit {
     _permit: tokio::sync::OwnedSemaphorePermit,
     _buffers: crate::l4::stream::BufferLease,
+    admission: Arc<FrontendAdmission>,
+    /// Canonical source IP for non-loopback clients; `None` for loopback.
+    peer: Option<IpAddr>,
+}
+
+impl Drop for FrontendPermit {
+    fn drop(&mut self) {
+        let mut state = self
+            .admission
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        state.in_use = state.in_use.saturating_sub(1);
+        if self.peer.is_some() {
+            state.non_loopback_in_use = state.non_loopback_in_use.saturating_sub(1);
+        }
+        if let Some(peer) = self.peer
+            && let Some(count) = state.per_ip.get_mut(&peer)
+        {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                state.per_ip.remove(&peer);
+            }
+        }
+    }
 }
 
 impl FrontendAdmission {
@@ -489,16 +636,48 @@ impl FrontendAdmission {
         Self {
             permits: Arc::new(tokio::sync::Semaphore::new(capacity)),
             budget,
+            capacity,
+            // A quarter of the slots stay reachable only from loopback.
+            // Tiny capacities keep the old shared behaviour rather than
+            // reserving a slot that would halve usable LAN capacity.
+            loopback_reserve: if capacity >= 8 { capacity / 4 } else { 0 },
+            per_ip_cap: (capacity / 4).clamp(2, 64),
+            state: std::sync::Mutex::default(),
         }
     }
 
-    pub(crate) fn acquire(&self) -> Option<FrontendPermit> {
+    pub(crate) fn acquire(self: &Arc<Self>, peer: IpAddr) -> Option<FrontendPermit> {
+        // IPv4-mapped peers (dual-stack listeners) follow IPv4 policy.
+        let peer = peer.to_canonical();
+        let loopback = peer.is_loopback();
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let isolated_out = state.in_use >= self.capacity
+            || !loopback
+                && (state.non_loopback_in_use
+                    >= self.capacity.saturating_sub(self.loopback_reserve)
+                    || state.per_ip.get(&peer).copied().unwrap_or(0) >= self.per_ip_cap);
+        if isolated_out {
+            self.budget.metrics.update(|m| m.budget_rejections += 1);
+            return None;
+        }
         let permit = self.permits.clone().try_acquire_owned().ok();
         let buffers = self
             .budget
             .reserve_admission(2 * crate::relay::RELAY_BUFFER_SIZE);
         match (permit, buffers) {
-            (Some(_permit), Some(_buffers)) => Some(FrontendPermit { _permit, _buffers }),
+            (Some(_permit), Some(_buffers)) => {
+                state.in_use += 1;
+                if !loopback {
+                    state.non_loopback_in_use += 1;
+                    *state.per_ip.entry(peer).or_default() += 1;
+                }
+                Some(FrontendPermit {
+                    _permit,
+                    _buffers,
+                    admission: Arc::clone(self),
+                    peer: (!loopback).then_some(peer),
+                })
+            }
             _ => {
                 self.budget.metrics.update(|m| m.budget_rejections += 1);
                 None
@@ -603,5 +782,133 @@ mod tests {
             TcpTarget::new("example.com", 0),
             Err(DialError::InvalidTarget)
         );
+    }
+
+    #[test]
+    fn accept_backoff_tolerates_transient_errors_and_caps_delay() {
+        use std::time::Duration;
+        let mut backoff = AcceptBackoff::default();
+        for kind in [
+            io::ErrorKind::Interrupted,
+            io::ErrorKind::WouldBlock,
+            io::ErrorKind::ConnectionAborted,
+            io::ErrorKind::ConnectionReset,
+        ] {
+            assert!(backoff.delay(&io::Error::from(kind)).is_some(), "{kind:?}");
+        }
+        // EMFILE surfaces as Uncategorized on some platforms.
+        assert!(backoff.delay(&io::Error::from_raw_os_error(24)).is_some());
+        let mut last = Duration::ZERO;
+        for _ in 0..16 {
+            last = backoff
+                .delay(&io::Error::from(io::ErrorKind::ConnectionAborted))
+                .unwrap();
+        }
+        assert_eq!(last, Duration::from_secs(1));
+        backoff.reset();
+        assert_eq!(
+            backoff.delay(&io::Error::from(io::ErrorKind::ConnectionAborted)),
+            Some(Duration::from_millis(25))
+        );
+        for kind in [
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::AddrInUse,
+            io::ErrorKind::InvalidInput,
+        ] {
+            assert!(backoff.delay(&io::Error::from(kind)).is_none(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn inbound_peer_policy_is_fail_closed() {
+        let ip = |value: &str| value.parse::<IpAddr>().unwrap();
+        // Loopback clients, including IPv4-mapped, always count as local.
+        assert!(inbound_peer_allowed(
+            ip("127.0.0.1"),
+            Some(ip("127.0.0.1")),
+            false
+        ));
+        assert!(inbound_peer_allowed(
+            ip("::ffff:127.0.0.1"),
+            Some(ip("::1")),
+            false
+        ));
+        assert!(inbound_peer_allowed(
+            ip("127.0.0.1"),
+            Some(ip("192.168.1.5")),
+            false
+        ));
+        // Non-loopback peer on a loopback listener, or unknown local: reject.
+        assert!(!inbound_peer_allowed(
+            ip("192.168.1.9"),
+            Some(ip("127.0.0.1")),
+            true
+        ));
+        assert!(!inbound_peer_allowed(ip("192.168.1.9"), None, true));
+        // LAN peers on a LAN/unspecified listener need no auth.
+        for peer in [
+            "192.168.1.9",
+            "10.0.0.9",
+            "172.16.0.9",
+            "169.254.1.9",
+            "100.100.1.9",
+            "fd00::9",
+            "fe80::9",
+            "::ffff:192.168.1.9",
+        ] {
+            assert!(
+                inbound_peer_allowed(ip(peer), Some(ip("0.0.0.0")), false),
+                "{peer}"
+            );
+        }
+        // Internet-routed peers require authentication.
+        for peer in ["203.0.113.9", "2001:db8::9", "::ffff:203.0.113.9"] {
+            assert!(
+                !inbound_peer_allowed(ip(peer), Some(ip("0.0.0.0")), false),
+                "{peer}"
+            );
+            assert!(
+                inbound_peer_allowed(ip(peer), Some(ip("0.0.0.0")), true),
+                "{peer}"
+            );
+        }
+        // Invalid sources are never served, even with auth.
+        for peer in ["0.0.0.0", "224.0.0.1", "255.255.255.255", "::", "ff02::1"] {
+            assert!(
+                !inbound_peer_allowed(ip(peer), Some(ip("0.0.0.0")), true),
+                "{peer}"
+            );
+        }
+    }
+
+    #[test]
+    fn admission_reserves_loopback_slots_and_caps_each_lan_ip() {
+        // Capacity 8: loopback reserve 2, per-IP cap 2.
+        let admission = Arc::new(FrontendAdmission::new(
+            Arc::new(crate::l4::BufferBudget::new(
+                64 << 20,
+                Arc::default(),
+                Arc::default(),
+            )),
+            8,
+        ));
+        let ip = |value: &str| value.parse::<IpAddr>().unwrap();
+        let mut held = Vec::new();
+        // One LAN host (v4 and v4-mapped forms share the cap) stops at 2.
+        held.push(admission.acquire(ip("192.168.1.2")).unwrap());
+        held.push(admission.acquire(ip("::ffff:192.168.1.2")).unwrap());
+        assert!(admission.acquire(ip("192.168.1.2")).is_none());
+        // Other LAN hosts fill only up to capacity - reserve (6 total).
+        for host in ["192.168.1.3", "192.168.1.3", "192.168.1.4", "192.168.1.4"] {
+            held.push(admission.acquire(ip(host)).unwrap());
+        }
+        assert!(admission.acquire(ip("192.168.1.5")).is_none());
+        // The reserved slots remain available to loopback, then global cap.
+        held.push(admission.acquire(ip("127.0.0.1")).unwrap());
+        held.push(admission.acquire(ip("::ffff:127.0.0.1")).unwrap());
+        assert!(admission.acquire(ip("127.0.0.1")).is_none());
+        // Releasing a LAN slot re-admits LAN clients.
+        held.remove(0);
+        assert!(admission.acquire(ip("192.168.1.5")).is_some());
     }
 }

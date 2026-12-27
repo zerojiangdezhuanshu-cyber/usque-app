@@ -314,14 +314,29 @@ struct SocksContext {
 }
 
 async fn run_listener(listener: TcpListener, context: Arc<SocksContext>) {
+    let mut accept_backoff = crate::tcp::AcceptBackoff::default();
     loop {
         let accepted = tokio::select! {
             _ = context.cancellation.cancelled() => break,
             accepted = listener.accept() => accepted,
         };
         let (stream, peer) = match accepted {
-            Ok(value) => value,
+            Ok(value) => {
+                accept_backoff.reset();
+                value
+            }
             Err(error) => {
+                // Transient accept failures (aborted queued connection,
+                // temporary fd/buffer exhaustion) must not kill the
+                // listener; back off briefly and keep serving.
+                if let Some(delay) = accept_backoff.delay(&error) {
+                    tracing::warn!(%error, ?delay, "SOCKS5 accept failed transiently; retrying");
+                    tokio::select! {
+                        _ = context.cancellation.cancelled() => break,
+                        _ = tokio::time::sleep(delay) => {}
+                    }
+                    continue;
+                }
                 tracing::error!(%error, "SOCKS5 listener stopped");
                 if !context.cancellation.is_cancelled() && context.failure.borrow().is_none() {
                     let _ = context
@@ -334,16 +349,16 @@ async fn run_listener(listener: TcpListener, context: Arc<SocksContext>) {
         if let Err(error) = stream.set_nodelay(true) {
             tracing::debug!(%peer, %error, "could not disable Nagle on SOCKS5 client socket");
         }
-        if !peer.ip().is_loopback()
-            && stream
-                .local_addr()
-                .is_ok_and(|addr| addr.ip().is_loopback())
-        {
-            tracing::warn!(%peer, "rejected non-loopback peer on a loopback SOCKS5 listener");
+        if !crate::tcp::inbound_peer_allowed(
+            peer.ip(),
+            stream.local_addr().ok().map(|address| address.ip()),
+            context.auth.is_some(),
+        ) {
+            tracing::warn!(%peer, "rejected inbound peer outside the SOCKS5 listener policy");
             continue;
         }
         let permit = if let Some(admission) = &context.admission {
-            let Some(permit) = admission.acquire() else {
+            let Some(permit) = admission.acquire(peer.ip()) else {
                 continue;
             };
             Some(permit)
@@ -2440,10 +2455,21 @@ mod tests {
     }
 
     fn test_geo_policy() -> Arc<GeoDirectPolicy> {
-        Arc::new(GeoDirectPolicy::with_classifier(
-            Arc::new(TestGeoClassifier),
-            [usque_geo::CountryCode::parse("CN").unwrap()],
-        ))
+        // Strict-LAN rejects hostnames resolving to loopback unless the
+        // address is explicitly configured direct; the geo-direct tests
+        // resolve direct.test to a loopback server, so configure it.
+        let profile = usque_core::Profile {
+            split_exclusions: vec!["127.0.0.0/8".parse().unwrap()],
+            ..Default::default()
+        };
+        Arc::new(
+            GeoDirectPolicy::with_classifier(
+                Arc::new(TestGeoClassifier),
+                [usque_geo::CountryCode::parse("CN").unwrap()],
+            )
+            .with_custom_rules(&profile)
+            .unwrap(),
+        )
     }
 
     async fn test_socks_context(

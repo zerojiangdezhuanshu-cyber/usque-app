@@ -1,21 +1,162 @@
 //! Bounded candidate racing inside the selected tunnel or final chained exit.
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
+use std::hash::Hash;
+use std::sync::Mutex;
 use std::time::Duration;
 use tokio::time::{Instant, sleep_until, timeout_at};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Transport {
     Udp,
     Tcp,
 }
 
+/// Per-server health used only to order hedged candidates. A cooling-down
+/// server is tried later, never excluded: every configured server remains
+/// reachable within the shared deadline, so a stale health record (for
+/// example after a network change the owner did not scope) can cost
+/// ordering, not resolution. Owners call [`Self::sync_scope`] when the
+/// network generation changes to drop records from the previous network.
+pub(crate) struct DnsServerHealth<S> {
+    inner: Mutex<HealthInner<S>>,
+}
+
+struct HealthInner<S> {
+    scope: Option<u64>,
+    entries: HashMap<S, HealthEntry>,
+}
+
+#[derive(Clone, Copy)]
+struct HealthEntry {
+    ewma: Option<Duration>,
+    failures: u32,
+    cooldown_until: Option<Instant>,
+    last_seen: Instant,
+}
+
+const MAX_HEALTH_ENTRIES: usize = 256;
+const UNKNOWN_SERVER_SCORE: Duration = Duration::from_millis(200);
+const FAILURE_PENALTY: Duration = Duration::from_millis(250);
+
+impl<S: Copy + Eq + Hash> Default for DnsServerHealth<S> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<S: Copy + Eq + Hash> DnsServerHealth<S> {
+    pub(crate) fn new() -> Self {
+        Self {
+            inner: Mutex::new(HealthInner {
+                scope: None,
+                entries: HashMap::new(),
+            }),
+        }
+    }
+
+    /// Drop all records when the owner's network scope changes.
+    pub(crate) fn sync_scope(&self, scope: u64) {
+        let mut inner = self.lock();
+        if inner.scope != Some(scope) {
+            inner.scope = Some(scope);
+            inner.entries.clear();
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HealthInner<S>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Stable ordering: healthy servers by observed latency plus failure
+    /// penalty, then cooling-down servers by earliest cooldown expiry.
+    /// Configured order breaks ties.
+    pub(crate) fn order(&self, servers: &[S]) -> Vec<S> {
+        let now = Instant::now();
+        let inner = self.lock();
+        let mut ranked: Vec<(usize, S)> = servers.iter().copied().enumerate().collect();
+        ranked.sort_by(|(left_index, left), (right_index, right)| {
+            let key = |server: &S| {
+                let entry = inner.entries.get(server);
+                let cooling = entry
+                    .and_then(|entry| entry.cooldown_until)
+                    .filter(|until| *until > now);
+                let score = entry
+                    .and_then(|entry| entry.ewma)
+                    .unwrap_or(UNKNOWN_SERVER_SCORE)
+                    + FAILURE_PENALTY * entry.map_or(0, |entry| entry.failures.min(8));
+                (cooling.is_some(), cooling, score)
+            };
+            key(left).cmp(&key(right)).then(left_index.cmp(right_index))
+        });
+        ranked.into_iter().map(|(_, server)| server).collect()
+    }
+
+    fn entry(&self, server: S) -> std::sync::MutexGuard<'_, HealthInner<S>> {
+        let mut inner = self.lock();
+        let now = Instant::now();
+        if inner.entries.len() >= MAX_HEALTH_ENTRIES && !inner.entries.contains_key(&server) {
+            inner
+                .entries
+                .retain(|_, entry| now.duration_since(entry.last_seen) < Duration::from_secs(600));
+            while inner.entries.len() >= MAX_HEALTH_ENTRIES {
+                let Some(oldest) = inner
+                    .entries
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.last_seen)
+                    .map(|(server, _)| *server)
+                else {
+                    break;
+                };
+                inner.entries.remove(&oldest);
+            }
+        }
+        inner.entries.entry(server).or_insert(HealthEntry {
+            ewma: None,
+            failures: 0,
+            cooldown_until: None,
+            last_seen: now,
+        });
+        inner
+    }
+
+    pub(crate) fn record_success(&self, server: S, elapsed: Duration) {
+        let mut inner = self.entry(server);
+        let entry = inner.entries.get_mut(&server).expect("entry inserted");
+        let sample = elapsed.min(Duration::from_secs(4));
+        entry.ewma = Some(match entry.ewma {
+            Some(previous) => previous * 3 / 4 + sample / 4,
+            None => sample,
+        });
+        entry.failures = 0;
+        entry.cooldown_until = None;
+        entry.last_seen = Instant::now();
+    }
+
+    pub(crate) fn record_failure(&self, server: S) {
+        let mut inner = self.entry(server);
+        let entry = inner.entries.get_mut(&server).expect("entry inserted");
+        entry.failures = entry.failures.saturating_add(1);
+        entry.last_seen = Instant::now();
+        if entry.failures >= 2 {
+            // 5s, 10s, 20s, 40s, then capped at 60s. Ordering only: a
+            // cooling server is still tried if healthier ones fail.
+            let shift = (entry.failures - 2).min(4);
+            let cooldown = Duration::from_secs((5u64 << shift).min(60));
+            entry.cooldown_until = Some(entry.last_seen + cooldown);
+        }
+    }
+}
+
 /// All servers and protocols share the same two active slots and deadline.
 /// Preserve the 250 ms backup-server start. A single resolver gets a TCP
 /// hedge after 250 ms; with two UDP requests active, TCP waits for capacity.
-pub(crate) async fn query_auto<S: Copy, T, F, Fut>(
+pub(crate) async fn query_auto<S: Copy + Eq + Hash, T, F, Fut>(
     servers: &[S],
     deadline: Instant,
+    health: Option<&DnsServerHealth<(S, Transport)>>,
     mut attempt: F,
 ) -> Result<T, String>
 where
@@ -40,14 +181,16 @@ where
         &candidates,
         deadline,
         limit,
+        health,
         |(server, transport), deadline| attempt(server, transport, deadline),
     )
     .await
 }
 
-pub(crate) async fn query<S: Copy, T, F, Fut>(
+pub(crate) async fn query<S: Copy + Eq + Hash, T, F, Fut>(
     servers: &[S],
     deadline: Instant,
+    health: Option<&DnsServerHealth<S>>,
     query: F,
 ) -> Result<T, String>
 where
@@ -60,22 +203,23 @@ where
         .saturating_duration_since(Instant::now())
         .min(Duration::from_secs(4));
     let limit = budget * 2 / servers.len().max(1) as u32;
-    query_with_limit(servers, deadline, limit, query).await
+    query_with_limit(servers, deadline, limit, health, query).await
 }
 
 /// Stream exits include bounded queueing, proxy authentication and CONNECT
 /// before the DNS exchange. Both candidates share the remaining four-second
 /// question budget rather than a shorter limit that discards viable streams.
-pub(crate) async fn query_tcp<S: Copy, T, F, Fut>(
+pub(crate) async fn query_tcp<S: Copy + Eq + Hash, T, F, Fut>(
     servers: &[S],
     deadline: Instant,
+    health: Option<&DnsServerHealth<S>>,
     query: F,
 ) -> Result<T, String>
 where
     F: FnMut(S, Instant) -> Fut,
     Fut: Future<Output = Result<T, String>>,
 {
-    query_with_limit(servers, deadline, Duration::from_secs(4), query).await
+    query_with_limit(servers, deadline, Duration::from_secs(4), health, query).await
 }
 
 /// Encrypted DNS over a private packet stack: TCP, TLS and the HTTP exchange.
@@ -88,10 +232,11 @@ pub(crate) const STREAM_EXIT_DOH_CANDIDATE_LIMIT: Duration = Duration::from_secs
 
 /// Encrypted DNS includes TLS setup in its per-candidate budget. A pending
 /// bootstrap family joins the same two slots without delaying a usable peer.
-pub(crate) async fn query_doh<S: Copy, T, F, Fut, R>(
+pub(crate) async fn query_doh<S: Copy + Eq + Hash, T, F, Fut, R>(
     servers: &[S],
     deadline: Instant,
     limit: Duration,
+    health: Option<&DnsServerHealth<S>>,
     additional: R,
     query: F,
 ) -> Result<T, String>
@@ -104,6 +249,7 @@ where
         servers,
         deadline,
         limit,
+        health,
         usque_core::config::MAX_DIRECT_DNS_BOOTSTRAP_IPS,
         additional,
         query,
@@ -111,10 +257,11 @@ where
     .await
 }
 
-async fn query_with_limit<S: Copy, T, F, Fut>(
+async fn query_with_limit<S: Copy + Eq + Hash, T, F, Fut>(
     servers: &[S],
     deadline: Instant,
     limit: Duration,
+    health: Option<&DnsServerHealth<S>>,
     query: F,
 ) -> Result<T, String>
 where
@@ -125,6 +272,7 @@ where
         servers,
         deadline,
         limit,
+        health,
         servers.len(),
         std::future::ready(Vec::new()),
         query,
@@ -132,10 +280,15 @@ where
     .await
 }
 
-async fn query_with_pending<S: Copy, T, F, Fut, R>(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "candidate set, deadline, limit, health and pending family are explicit"
+)]
+async fn query_with_pending<S: Copy + Eq + Hash, T, F, Fut, R>(
     servers: &[S],
     deadline: Instant,
     limit: Duration,
+    health: Option<&DnsServerHealth<S>>,
     max_per_batch: usize,
     additional: R,
     mut query: F,
@@ -146,15 +299,27 @@ where
     R: Future<Output = Vec<S>>,
 {
     let deadline = deadline.min(Instant::now() + Duration::from_secs(4));
-    let mut first = None;
-    let mut second = None;
-    let mut remaining: VecDeque<_> = servers.iter().copied().take(max_per_batch).collect();
+    // Slots carry the candidate identity and start time so health records
+    // the server that actually answered or failed. A hedged loser dropped
+    // because a peer won records nothing.
+    let mut first: Option<CandidateSlot<S, Fut>> = None;
+    let mut second: Option<CandidateSlot<S, Fut>> = None;
+    let ordered = match health {
+        Some(health) => health.order(servers),
+        None => servers.to_vec(),
+    };
+    let mut remaining: VecDeque<_> = ordered.into_iter().take(max_per_batch).collect();
     tokio::pin!(additional);
     let mut resolved = false;
     let mut next_start = Instant::now();
     let mut last = "no usable DNS servers".to_owned();
     loop {
         if Instant::now() >= deadline {
+            if let Some(health) = health {
+                for (server, _, _) in [&first, &second].into_iter().flatten() {
+                    health.record_failure(*server);
+                }
+            }
             return Err("DNS query timed out".into());
         }
         let active = usize::from(first.is_some()) + usize::from(second.is_some());
@@ -164,15 +329,12 @@ where
         {
             let candidate_deadline = deadline.min(Instant::now() + limit);
             let future = query(server, candidate_deadline);
-            let future = Box::pin(async move {
-                timeout_at(candidate_deadline, future)
-                    .await
-                    .unwrap_or_else(|_| Err("DNS candidate timed out".into()))
-            });
+            let future = Box::pin(timeout_at(candidate_deadline, future));
+            let slot = (server, Instant::now(), future);
             if first.is_none() {
-                first = Some(future);
+                first = Some(slot);
             } else {
-                second = Some(future);
+                second = Some(slot);
             }
             next_start = Instant::now() + Duration::from_millis(250);
         }
@@ -180,12 +342,23 @@ where
             return Err(last);
         }
         let result = tokio::select! {
-            _ = sleep_until(deadline) => return Err("DNS query timed out".into()),
+            _ = sleep_until(deadline) => {
+                if let Some(health) = health {
+                    for (server, _, _) in [&first, &second].into_iter().flatten() {
+                        health.record_failure(*server);
+                    }
+                }
+                return Err("DNS query timed out".into());
+            },
             servers = &mut additional, if !resolved => {
                 resolved = true;
                 // Prefer the newly resolved family for the next hedge, then
                 // alternate with untried peers. Each family contributes at most
                 // eight addresses; exhausting the first cannot discard the other.
+                let servers = match health {
+                    Some(health) => health.order(&servers),
+                    None => servers,
+                };
                 let mut servers = servers.into_iter().take(max_per_batch);
                 let mut merged = VecDeque::new();
                 loop {
@@ -198,21 +371,37 @@ where
                 continue;
             },
             _ = sleep_until(next_start), if !remaining.is_empty() && (first.is_none() || second.is_none()) => continue,
-            result = wait(&mut first), if first.is_some() => { first.take(); result },
-            result = wait(&mut second), if second.is_some() => { second.take(); result },
+            result = wait_slot(&mut first), if first.is_some() => { let (server, started, _) = first.take().expect("slot checked"); (server, started, result) },
+            result = wait_slot(&mut second), if second.is_some() => { let (server, started, _) = second.take().expect("slot checked"); (server, started, result) },
         };
+        let (server, started, result) = result;
         match result {
-            Ok(value) => return Ok(value),
+            Ok(value) => {
+                if let Some(health) = health {
+                    health.record_success(server, started.elapsed());
+                }
+                return Ok(value);
+            }
             Err(error) => {
+                if let Some(health) = health {
+                    health.record_failure(server);
+                }
                 last = error;
                 next_start = Instant::now();
             }
         }
     }
 }
-async fn wait<F: Future + Unpin>(slot: &mut Option<F>) -> F::Output {
+type CandidateSlot<S, Fut> = (S, Instant, std::pin::Pin<Box<tokio::time::Timeout<Fut>>>);
+
+async fn wait_slot<S, T, Fut>(slot: &mut Option<CandidateSlot<S, Fut>>) -> Result<T, String>
+where
+    Fut: Future<Output = Result<T, String>>,
+{
     match slot {
-        Some(future) => future.await,
+        Some((_, _, future)) => future
+            .await
+            .unwrap_or_else(|_| Err("DNS candidate timed out".into())),
         None => std::future::pending().await,
     }
 }
@@ -230,6 +419,7 @@ mod tests {
         let result = query_auto(
             &[1],
             start + Duration::from_secs(4),
+            None,
             |server, _, _| async move {
                 tokio::time::sleep(Duration::from_millis(1500)).await;
                 Ok::<_, String>(server)
@@ -248,6 +438,7 @@ mod tests {
                 &[1],
                 start + Duration::from_secs(4),
                 DOH_CANDIDATE_LIMIT,
+                None,
                 std::future::pending(),
                 |server, _| async move { Ok(server) }
             )
@@ -270,6 +461,7 @@ mod tests {
                 &[1],
                 start + Duration::from_secs(4),
                 DOH_CANDIDATE_LIMIT,
+                None,
                 additional,
                 |server, _| async move {
                     if server == 2 {
@@ -298,6 +490,7 @@ mod tests {
             &(1..=8).collect::<Vec<_>>(),
             start + Duration::from_secs(4),
             DOH_CANDIDATE_LIMIT,
+            None,
             async {
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 vec![9]
@@ -341,6 +534,7 @@ mod tests {
                 &(1..=8).collect::<Vec<_>>(),
                 start + Duration::from_secs(3),
                 DOH_CANDIDATE_LIMIT,
+                None,
                 additional,
                 |server, _| {
                     let active = &active;
@@ -392,6 +586,7 @@ mod tests {
         let result: Result<(), _> = query_tcp(
             &[0; 8],
             start + Duration::from_millis(2750),
+            None,
             |_, deadline| {
                 let active = &active;
                 let started = &started;
@@ -421,6 +616,7 @@ mod tests {
         let result = query_auto(
             &[1, 2, 3, 4, 5, 6, 7, 8],
             start + Duration::from_secs(4),
+            None,
             |server, transport, _| async move {
                 if server == 5 && transport == Transport::Udp {
                     Ok(5)
@@ -440,6 +636,7 @@ mod tests {
         let response = query_auto(
             &[1],
             start + Duration::from_secs(4),
+            None,
             |_, transport, _| async move {
                 match transport {
                     Transport::Udp => std::future::pending().await,
@@ -456,6 +653,7 @@ mod tests {
             query_auto(
                 &[1, 2],
                 start + Duration::from_secs(4),
+                None,
                 |server, transport, _| async move {
                     assert_eq!(transport, Transport::Udp);
                     if server == 1 {
@@ -475,6 +673,7 @@ mod tests {
             query_auto(
                 &[1],
                 start + Duration::from_secs(4),
+                None,
                 |_, transport, _| async move {
                     match transport {
                         Transport::Udp => {
@@ -507,6 +706,7 @@ mod tests {
         let result: Result<(), _> = query_auto(
             &[0; 8],
             start + Duration::from_secs(4),
+            None,
             |_, transport, _| {
                 let active = &active;
                 let tcp = &tcp;
@@ -535,14 +735,14 @@ mod tests {
             Ok::<(), String>(())
         };
         assert!(
-            query(&[], start + Duration::from_secs(4), no_io)
+            query(&[], start + Duration::from_secs(4), None, no_io)
                 .await
                 .is_err()
         );
-        assert!(query(&[1], start, no_io).await.is_err());
+        assert!(query(&[1], start, None, no_io).await.is_err());
         assert_eq!(start.elapsed(), Duration::ZERO);
         assert!(
-            query::<_, (), _, _>(&[1], start + Duration::from_secs(4), |_, _| {
+            query::<_, (), _, _>(&[1], start + Duration::from_secs(4), None, |_, _| {
                 std::future::pending()
             })
             .await
@@ -556,9 +756,12 @@ mod tests {
     async fn failed_candidates_are_replaced_immediately() {
         let start = Instant::now();
         assert_eq!(
-            query(&[1, 2], start + Duration::from_secs(4), |n, _| async move {
-                if n == 1 { Err("failed".into()) } else { Ok(7) }
-            })
+            query(
+                &[1, 2],
+                start + Duration::from_secs(4),
+                None,
+                |n, _| async move { if n == 1 { Err("failed".into()) } else { Ok(7) } }
+            )
             .await
             .unwrap(),
             7
@@ -571,6 +774,7 @@ mod tests {
         let answer = query(
             &[1, 2, 3],
             start + Duration::from_secs(4),
+            None,
             |server, _| async move {
                 if server == 1 {
                     std::future::pending().await
@@ -596,15 +800,85 @@ mod tests {
             }
         }
         let start = Instant::now();
-        let result: Result<(), _> = query(&[0; 16], start + Duration::from_secs(4), |_, _| async {
-            let count = active.fetch_add(1, Ordering::SeqCst) + 1;
-            let _guard = Guard(&active);
-            assert!(count <= 2);
-            std::future::pending().await
-        })
+        let result: Result<(), _> = query(
+            &[0; 16],
+            start + Duration::from_secs(4),
+            None,
+            |_, _| async {
+                let count = active.fetch_add(1, Ordering::SeqCst) + 1;
+                let _guard = Guard(&active);
+                assert!(count <= 2);
+                std::future::pending().await
+            },
+        )
         .await;
         assert!(result.is_err());
         assert_eq!(start.elapsed(), Duration::from_secs(4));
         assert_eq!(active.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn health_orders_by_latency_and_cools_down_repeat_failures() {
+        let health = DnsServerHealth::<u8>::new();
+        // Unknown servers keep configured order.
+        assert_eq!(health.order(&[1, 2, 3]), [1, 2, 3]);
+        health.record_success(1, Duration::from_millis(900));
+        health.record_success(2, Duration::from_millis(40));
+        assert_eq!(health.order(&[1, 2, 3]), [2, 3, 1]);
+        // One failure penalizes but does not cool down; the second does.
+        health.record_failure(2);
+        assert_eq!(health.order(&[1, 2, 3]), [3, 2, 1]);
+        health.record_failure(2);
+        assert_eq!(
+            health.order(&[1, 2, 3]),
+            [3, 1, 2],
+            "cooling server goes last"
+        );
+        // Cooling never excludes: it is still in the candidate list.
+        assert_eq!(health.order(&[2]), [2]);
+        // Success clears failures and cooldown immediately.
+        health.record_success(2, Duration::from_millis(30));
+        assert_eq!(health.order(&[1, 2, 3]), [2, 3, 1]);
+        // A scope change (new physical network) drops prior records.
+        health.sync_scope(7);
+        assert_eq!(health.order(&[1, 2, 3]), [1, 2, 3]);
+        health.record_failure(1);
+        health.record_failure(1);
+        health.sync_scope(7);
+        assert_eq!(health.order(&[1, 2]), [2, 1], "same scope keeps records");
+        health.sync_scope(8);
+        assert_eq!(health.order(&[1, 2]), [1, 2]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hedged_query_prefers_the_healthy_server_next_time() {
+        let health = DnsServerHealth::<u8>::new();
+        let started = std::sync::Mutex::new(Vec::new());
+        for round in 0..2 {
+            let result = query(
+                &[1, 2],
+                Instant::now() + Duration::from_secs(4),
+                Some(&health),
+                |server, _| {
+                    started.lock().unwrap().push(server);
+                    async move {
+                        if server == 1 {
+                            Err("refused".into())
+                        } else {
+                            Ok(2)
+                        }
+                    }
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(result, 2);
+            if round == 0 {
+                assert_eq!(*started.lock().unwrap(), [1, 2]);
+            }
+        }
+        // Server 1 failed once, so round two starts with server 2 and
+        // never needs the failing primary.
+        assert_eq!(*started.lock().unwrap(), [1, 2, 2]);
     }
 }

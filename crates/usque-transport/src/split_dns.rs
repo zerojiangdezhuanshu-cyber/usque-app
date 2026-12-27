@@ -78,7 +78,7 @@ enum QueryTransport {
     Tcp,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum QueryRoute {
     Direct,
     Tunnel,
@@ -301,6 +301,446 @@ impl DnsRouteCache {
     }
 }
 
+/// Bounded wire-answer cache for the split-DNS handler: positive answers
+/// by their minimum answer TTL, NXDOMAIN/NODATA by the SOA negative TTL
+/// (RFC 2308, bounded default when no SOA is present), identical
+/// concurrent questions coalesced into one upstream flight, and positive
+/// answers served stale only within a bounded window after a failed
+/// refresh (RFC 8767 style, stale TTL rewritten small). Entries are
+/// scoped by route, routing revision, network generation and upstream
+/// identity, so a policy/network/provider change cannot be served an
+/// answer fetched under the old scope. No DNSSEC validation and no
+/// Fake-IP: cached bytes are exactly a validated upstream response with
+/// ID, question case and TTLs rewritten for the current asker.
+const MAX_CACHED_ANSWERS: usize = 2048;
+const MAX_CACHE_TTL: Duration = Duration::from_secs(60 * 60);
+const MAX_NEGATIVE_TTL: Duration = Duration::from_secs(300);
+const DEFAULT_NEGATIVE_TTL: Duration = Duration::from_secs(30);
+const SERVE_STALE_WINDOW: Duration = Duration::from_secs(300);
+const STALE_ANSWER_TTL: u32 = 30;
+const TYPE_OPT: u16 = 41;
+const TYPE_SOA: u16 = 6;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum UpstreamKey {
+    DirectEncrypted(usize),
+    DirectPlain(Vec<SocketAddr>),
+    TunnelEncrypted(usize),
+    TunnelPlain(Vec<SocketAddr>, bool, bool),
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct AnswerKey {
+    route: QueryRoute,
+    name: String,
+    query_type: u16,
+    flags: u16,
+    dnssec_ok: bool,
+    routing_revision: u64,
+    network_generation: Option<u64>,
+    upstream: UpstreamKey,
+}
+
+struct CachedAnswer {
+    response: Arc<Vec<u8>>,
+    stored_at: Instant,
+    ttl: Duration,
+    negative: bool,
+}
+
+struct Flight {
+    state: Mutex<Option<Result<Arc<Vec<u8>>, String>>>,
+    done: tokio::sync::Notify,
+}
+
+impl Flight {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(None),
+            done: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn complete(&self, result: Result<Arc<Vec<u8>>, String>) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.is_none() {
+            *state = Some(result);
+        }
+        drop(state);
+        self.done.notify_waiters();
+    }
+
+    async fn wait(&self, deadline: tokio::time::Instant) -> Option<Result<Arc<Vec<u8>>, String>> {
+        loop {
+            if let Some(result) = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone()
+            {
+                return Some(result);
+            }
+            let notified = self.done.notified();
+            tokio::pin!(notified);
+            if notified.as_mut().enable() {
+                continue;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return None;
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct AnswerCache {
+    inner: Mutex<AnswerCacheInner>,
+}
+
+#[derive(Default)]
+struct AnswerCacheInner {
+    entries: HashMap<AnswerKey, CachedAnswer>,
+    flights: HashMap<AnswerKey, Arc<Flight>>,
+}
+
+/// Leader guard: if the fetching task is cancelled, waiters are released
+/// with an error instead of hanging until their own deadlines, and the
+/// flight slot is freed for a later retry.
+struct FlightLeader {
+    cache: Arc<AnswerCache>,
+    key: AnswerKey,
+    flight: Arc<Flight>,
+    finished: bool,
+}
+
+impl FlightLeader {
+    fn finish(mut self, result: Result<Arc<Vec<u8>>, String>, query: &ParsedQuery) {
+        self.cache
+            .finish_flight(&self.key, &self.flight, result, query);
+        self.finished = true;
+    }
+}
+
+impl Drop for FlightLeader {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.cache.abandon_flight(&self.key, &self.flight);
+        }
+    }
+}
+
+enum FlightRole {
+    Leader(FlightLeader),
+    Waiter(Arc<Flight>),
+}
+
+impl AnswerCache {
+    fn lock(&self) -> std::sync::MutexGuard<'_, AnswerCacheInner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn fresh(&self, key: &AnswerKey) -> Option<(Arc<Vec<u8>>, Duration)> {
+        let now = Instant::now();
+        let mut inner = self.lock();
+        let entry = inner.entries.get(key)?;
+        let age = now.duration_since(entry.stored_at);
+        if age < entry.ttl {
+            return Some((Arc::clone(&entry.response), age));
+        }
+        // Expired negative answers and answers past the stale window are
+        // dropped; a positive answer inside the stale window is kept so a
+        // failed refresh can still serve it.
+        if entry.negative || age >= entry.ttl + SERVE_STALE_WINDOW {
+            inner.entries.remove(key);
+        }
+        None
+    }
+
+    fn stale(&self, key: &AnswerKey) -> Option<(Arc<Vec<u8>>, Duration)> {
+        let now = Instant::now();
+        let mut inner = self.lock();
+        let entry = inner.entries.get(key)?;
+        let age = now.duration_since(entry.stored_at);
+        if !entry.negative && age >= entry.ttl && age < entry.ttl + SERVE_STALE_WINDOW {
+            return Some((Arc::clone(&entry.response), age));
+        }
+        if entry.negative || age >= entry.ttl + SERVE_STALE_WINDOW {
+            inner.entries.remove(key);
+        }
+        None
+    }
+
+    fn join(self: &Arc<Self>, key: &AnswerKey) -> FlightRole {
+        let mut inner = self.lock();
+        if let Some(flight) = inner.flights.get(key) {
+            return FlightRole::Waiter(Arc::clone(flight));
+        }
+        let flight = Arc::new(Flight::new());
+        inner.flights.insert(key.clone(), Arc::clone(&flight));
+        FlightRole::Leader(FlightLeader {
+            cache: Arc::clone(self),
+            key: key.clone(),
+            flight,
+            finished: false,
+        })
+    }
+
+    fn finish_flight(
+        &self,
+        key: &AnswerKey,
+        flight: &Arc<Flight>,
+        result: Result<Arc<Vec<u8>>, String>,
+        query: &ParsedQuery,
+    ) {
+        if let Ok(response) = &result
+            && let Some((ttl, negative)) = cache_ttl(response, query)
+        {
+            self.store(key.clone(), Arc::clone(response), ttl, negative);
+        }
+        {
+            let mut inner = self.lock();
+            if inner
+                .flights
+                .get(key)
+                .is_some_and(|current| Arc::ptr_eq(current, flight))
+            {
+                inner.flights.remove(key);
+            }
+        }
+        flight.complete(result);
+    }
+
+    fn abandon_flight(&self, key: &AnswerKey, flight: &Arc<Flight>) {
+        {
+            let mut inner = self.lock();
+            if inner
+                .flights
+                .get(key)
+                .is_some_and(|current| Arc::ptr_eq(current, flight))
+            {
+                inner.flights.remove(key);
+            }
+        }
+        flight.complete(Err("DNS flight cancelled".to_owned()));
+    }
+
+    fn store(&self, key: AnswerKey, response: Arc<Vec<u8>>, ttl: Duration, negative: bool) {
+        let now = Instant::now();
+        let mut inner = self.lock();
+        if inner.entries.len() >= MAX_CACHED_ANSWERS && !inner.entries.contains_key(&key) {
+            inner.entries.retain(|_, entry| {
+                now.duration_since(entry.stored_at)
+                    < entry.ttl
+                        + if entry.negative {
+                            Duration::ZERO
+                        } else {
+                            SERVE_STALE_WINDOW
+                        }
+            });
+            while inner.entries.len() >= MAX_CACHED_ANSWERS {
+                let Some(oldest) = inner
+                    .entries
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.stored_at)
+                    .map(|(key, _)| key.clone())
+                else {
+                    break;
+                };
+                inner.entries.remove(&oldest);
+            }
+        }
+        inner.entries.insert(
+            key,
+            CachedAnswer {
+                response,
+                stored_at: now,
+                ttl,
+                negative,
+            },
+        );
+    }
+}
+
+/// Cache lifetime for a validated upstream response, or `None` when the
+/// response must not be cached (truncated, error rcode, zero TTL).
+fn cache_ttl(response: &[u8], query: &ParsedQuery) -> Option<(Duration, bool)> {
+    let flags = read_u16(response, 2).ok()?;
+    if flags & 0x0200 != 0 {
+        return None;
+    }
+    let records = record_fields(response, query)?;
+    let answer_count = usize::from(read_u16(response, 6).ok()?);
+    match flags & 0x000f {
+        0 if answer_count > 0 => {
+            let min_ttl = records[..answer_count]
+                .iter()
+                .map(|(_, _, ttl)| *ttl)
+                .min()?;
+            if min_ttl == 0 {
+                return None;
+            }
+            Some((
+                Duration::from_secs(u64::from(min_ttl)).min(MAX_CACHE_TTL),
+                false,
+            ))
+        }
+        0 | 3 => {
+            // NODATA / NXDOMAIN: SOA in authority bounds the negative TTL.
+            let authority_count = usize::from(read_u16(response, 8).ok()?);
+            let authority = &records[answer_count..answer_count + authority_count];
+            for (offset, record_type, ttl) in authority {
+                if *record_type == TYPE_SOA
+                    && let Some(minimum) = soa_minimum(response, *offset)
+                {
+                    let negative = (*ttl).min(minimum);
+                    if negative == 0 {
+                        return None;
+                    }
+                    return Some((
+                        Duration::from_secs(u64::from(negative)).min(MAX_NEGATIVE_TTL),
+                        true,
+                    ));
+                }
+            }
+            Some((DEFAULT_NEGATIVE_TTL, true))
+        }
+        _ => None,
+    }
+}
+
+/// `(type-field offset, type, ttl)` for every record in answer, authority
+/// and additional order; `None` on any structural defect.
+fn record_fields(response: &[u8], query: &ParsedQuery) -> Option<Vec<(usize, u16, u32)>> {
+    let mut offset = validate_response(query, response).ok()?;
+    let total = usize::from(read_u16(response, 6).ok()?)
+        .saturating_add(usize::from(read_u16(response, 8).ok()?))
+        .saturating_add(usize::from(read_u16(response, 10).ok()?));
+    if total > MAX_RESOURCE_RECORDS {
+        return None;
+    }
+    let mut fields = Vec::with_capacity(total);
+    for _ in 0..total {
+        let name_end = skip_dns_name(response, offset).ok()?;
+        if name_end + 10 > response.len() {
+            return None;
+        }
+        fields.push((
+            name_end,
+            read_u16(response, name_end).ok()?,
+            read_u32(response, name_end + 4).ok()?,
+        ));
+        offset = skip_resource_record(response, offset).ok()?;
+    }
+    if offset != response.len() {
+        return None;
+    }
+    Some(fields)
+}
+
+fn soa_minimum(response: &[u8], type_offset: usize) -> Option<u32> {
+    let data_len = usize::from(read_u16(response, type_offset + 8).ok()?);
+    let data = type_offset + 10;
+    let end = data
+        .checked_add(data_len)
+        .filter(|end| *end <= response.len())?;
+    let mname_end = skip_dns_name(response, data).ok()?;
+    let rname_end = skip_dns_name(response, mname_end).ok()?;
+    // Serial, refresh, retry, expire, minimum: five u32s after RNAME.
+    if rname_end + 20 != end {
+        return None;
+    }
+    read_u32(response, rname_end + 16).ok()
+}
+
+/// Rewrite a cached/flight response for the current asker: transaction
+/// ID, question-section case, and TTLs aged by `age` (or the bounded
+/// stale TTL). OPT pseudo-records keep their flag field untouched.
+fn aged_response(
+    cached: &[u8],
+    query_bytes: &[u8],
+    query: &ParsedQuery,
+    age: Duration,
+    stale: bool,
+) -> Vec<u8> {
+    let mut response = cached.to_vec();
+    if response.len() < 12 {
+        return response;
+    }
+    response[0..2].copy_from_slice(&query.id.to_be_bytes());
+    if query.question_end <= response.len() && query.question_end <= query_bytes.len() {
+        response[12..query.question_end].copy_from_slice(&query_bytes[12..query.question_end]);
+    }
+    if let Some(records) = record_fields(&response, query) {
+        let age_secs = u32::try_from(age.as_secs()).unwrap_or(u32::MAX);
+        for (offset, record_type, ttl) in records {
+            if record_type == TYPE_OPT {
+                continue;
+            }
+            let aged = if stale {
+                STALE_ANSWER_TTL
+            } else {
+                ttl.saturating_sub(age_secs)
+            };
+            response[offset + 4..offset + 8].copy_from_slice(&aged.to_be_bytes());
+        }
+    }
+    response
+}
+
+/// EDNS parameters that change the answer, or `None` when the query shape
+/// is not cacheable (non-OPT records, EDNS version, ECS/cookie/other
+/// options). Padding is answer-neutral and allowed.
+fn cacheable_edns(query_bytes: &[u8], query: &ParsedQuery) -> Option<bool> {
+    let answers = read_u16(query_bytes, 6).ok()?;
+    let authority = read_u16(query_bytes, 8).ok()?;
+    let additional = read_u16(query_bytes, 10).ok()?;
+    if answers != 0 || authority != 0 {
+        return None;
+    }
+    if additional == 0 {
+        return Some(false);
+    }
+    if additional != 1 {
+        return None;
+    }
+    let offset = query.question_end;
+    // OPT owner name must be the root.
+    if query_bytes.get(offset) != Some(&0) {
+        return None;
+    }
+    let type_offset = offset + 1;
+    if read_u16(query_bytes, type_offset).ok()? != TYPE_OPT {
+        return None;
+    }
+    let ttl = read_u32(query_bytes, type_offset + 4).ok()?;
+    if (ttl >> 16) & 0xff != 0 {
+        return None; // EDNS version other than 0
+    }
+    let dnssec_ok = ttl & 0x8000 != 0;
+    let data_len = usize::from(read_u16(query_bytes, type_offset + 8).ok()?);
+    let mut option = type_offset + 10;
+    let end = option
+        .checked_add(data_len)
+        .filter(|end| *end <= query_bytes.len())?;
+    while option < end {
+        let code = read_u16(query_bytes, option).ok()?;
+        let length = usize::from(read_u16(query_bytes, option + 2).ok()?);
+        if code != 12 {
+            return None; // ECS, cookie, etc. can change the answer
+        }
+        option = option.checked_add(4 + length).filter(|next| *next <= end)?;
+    }
+    if option != end {
+        return None;
+    }
+    Some(dnssec_ok)
+}
+
 fn sync_generation(
     table: &mut HintTable,
     generation: Option<u64>,
@@ -356,6 +796,12 @@ pub(crate) struct SplitDnsResolver {
     service_tasks: Arc<Semaphore>,
     quality: NetworkQualityTelemetry,
     direct_queue: Option<Arc<QueueMetrics>>,
+    answers: Arc<AnswerCache>,
+    direct_health: Arc<crate::final_dns::DnsServerHealth<SocketAddr>>,
+    tunnel_health: Arc<crate::final_dns::DnsServerHealth<SocketAddr>>,
+    tunnel_tcp_health: Arc<crate::final_dns::DnsServerHealth<SocketAddr>>,
+    tunnel_auto_health:
+        Arc<crate::final_dns::DnsServerHealth<(SocketAddr, crate::final_dns::Transport)>>,
 }
 
 impl SplitDnsResolver {
@@ -382,6 +828,11 @@ impl SplitDnsResolver {
             service_tasks: Arc::new(Semaphore::new(80)),
             quality,
             direct_queue: None,
+            answers: Arc::default(),
+            direct_health: Arc::default(),
+            tunnel_health: Arc::default(),
+            tunnel_tcp_health: Arc::default(),
+            tunnel_auto_health: Arc::default(),
         }
     }
 
@@ -448,6 +899,60 @@ impl SplitDnsResolver {
             Ok(route) => route,
             Err(()) => return error_response(query_bytes, RCODE_SERVFAIL),
         };
+        let cache_key = self.answer_key(query_bytes, &query, route, &policy, network_generation);
+        if let Some(key) = &cache_key
+            && let Some((cached, age)) = self.answers.fresh(key)
+        {
+            let response = aged_response(&cached, query_bytes, &query, age, false);
+            return match self.finish_response(
+                query_bytes,
+                &query,
+                transport,
+                route,
+                &policy,
+                network_generation,
+                response,
+            ) {
+                Ok(response) => response,
+                Err((rcode, _)) => error_response(query_bytes, rcode),
+            };
+        }
+        // Identical concurrent questions share one upstream flight. Only
+        // the leader consumes a permit and records upstream quality;
+        // waiters neither queue behind permits nor double-count metrics.
+        let flight = cache_key.as_ref().map(|key| self.answers.join(key));
+        if let Some(FlightRole::Waiter(flight)) = &flight {
+            let deadline = tokio::time::Instant::now() + DNS_TIMEOUT;
+            if let Some(Ok(shared)) = flight.wait(deadline).await {
+                let response = aged_response(&shared, query_bytes, &query, Duration::ZERO, false);
+                return match self.finish_response(
+                    query_bytes,
+                    &query,
+                    transport,
+                    route,
+                    &policy,
+                    network_generation,
+                    response,
+                ) {
+                    Ok(response) => response,
+                    Err((rcode, _)) => error_response(query_bytes, rcode),
+                };
+            }
+            return self.stale_or_servfail(
+                query_bytes,
+                &query,
+                transport,
+                route,
+                &policy,
+                network_generation,
+                cache_key.as_ref(),
+            );
+        }
+        let leader = match flight {
+            Some(FlightRole::Leader(leader)) => Some(leader),
+            _ => None,
+        };
+
         let system_metrics = route == QueryRoute::Direct && self.direct_queue.is_some();
         let mut direct_queue_entry: Option<QueueEntry> = (route == QueryRoute::Direct)
             .then(|| {
@@ -461,7 +966,18 @@ impl SplitDnsResolver {
                 self.quality
                     .record_direct_dns_failure(DirectDnsReasonCode::QueryFailed, false);
             }
-            return error_response(query_bytes, RCODE_SERVFAIL);
+            if let Some(leader) = leader {
+                leader.finish(Err("DNS permits exhausted".to_owned()), &query);
+            }
+            return self.stale_or_servfail(
+                query_bytes,
+                &query,
+                transport,
+                route,
+                &policy,
+                network_generation,
+                cache_key.as_ref(),
+            );
         };
 
         let started = Instant::now();
@@ -491,64 +1007,43 @@ impl SplitDnsResolver {
             Ok(response) => (response, false),
             Err(_) => (Err("complete DNS query timed out".to_owned()), true),
         };
-        match response {
-            Ok(mut response) => {
-                let network_changed = self.protector.network_generation() != network_generation;
-                if network_changed || !policy.routing_is_current(policy.routing_revision()) {
-                    if route == QueryRoute::Direct {
-                        self.quality.record_direct_dns_failure(
-                            if network_changed {
-                                DirectDnsReasonCode::NetworkChanged
-                            } else {
-                                DirectDnsReasonCode::QueryFailed
-                            },
-                            false,
-                        );
-                    }
-                    complete_queue_entry(&mut direct_queue_entry);
-                    return error_response(query_bytes, RCODE_SERVFAIL);
-                }
-                let addresses = match response_hints_filtered(&response, &query, Some(&policy)) {
-                    Ok(addresses) => addresses,
-                    Err(error) => {
-                        return error_response(
-                            query_bytes,
-                            if error == "routing_rejected" {
-                                RCODE_REFUSED
-                            } else {
-                                RCODE_SERVFAIL
-                            },
-                        );
-                    }
-                };
-                if route == QueryRoute::Direct
-                    && !addresses.is_empty()
-                    && addresses.iter().all(|(ip, _)| {
-                        !crate::geo_direct::direct_family_available(
-                            self.protector.as_ref(),
-                            SocketAddr::new(*ip, 0),
-                        ) && query.questions.iter().all(|question| {
-                            policy.resolved_route(&question.name, *ip) == GeoRoute::Direct
-                        })
-                    })
-                {
-                    // NODATA lets applications try their other family. Inspect
-                    // the validated answer first: even without an Internet
-                    // route, a local address or PROXY exception can be usable.
-                    response = error_response(query_bytes, 0);
-                }
-                if !self
-                    .hints
-                    .observe_policy(&response, &query, route, network_generation, &policy)
-                {
-                    complete_queue_entry(&mut direct_queue_entry);
-                    return error_response(query_bytes, RCODE_SERVFAIL);
-                }
-                if system_metrics {
-                    self.quality.record_direct_dns_success(started.elapsed());
-                }
-                complete_queue_entry(&mut direct_queue_entry);
+        // Publish to waiters and the answer cache before per-asker
+        // finishing: routing/family transforms are re-run per asker, so
+        // the shared bytes stay the validated upstream response.
+        if let Some(leader) = leader {
+            leader.finish(
                 response
+                    .as_ref()
+                    .map(|response| Arc::new(response.clone()))
+                    .map_err(Clone::clone),
+                &query,
+            );
+        }
+        match response {
+            Ok(response) => {
+                match self.finish_response(
+                    query_bytes,
+                    &query,
+                    transport,
+                    route,
+                    &policy,
+                    network_generation,
+                    response,
+                ) {
+                    Ok(response) => {
+                        if system_metrics {
+                            self.quality.record_direct_dns_success(started.elapsed());
+                        }
+                        complete_queue_entry(&mut direct_queue_entry);
+                        response
+                    }
+                    Err((rcode, complete)) => {
+                        if complete {
+                            complete_queue_entry(&mut direct_queue_entry);
+                        }
+                        error_response(query_bytes, rcode)
+                    }
+                }
             }
             Err(_error) => {
                 if system_metrics {
@@ -567,9 +1062,175 @@ impl SplitDnsResolver {
                     ?route,
                     "Split DNS query failed"
                 );
-                error_response(query_bytes, RCODE_SERVFAIL)
+                self.stale_or_servfail(
+                    query_bytes,
+                    &query,
+                    transport,
+                    route,
+                    &policy,
+                    network_generation,
+                    cache_key.as_ref(),
+                )
             }
         }
+    }
+
+    fn answer_key(
+        &self,
+        query_bytes: &[u8],
+        query: &ParsedQuery,
+        route: QueryRoute,
+        policy: &GeoDirectPolicy,
+        network_generation: Option<u64>,
+    ) -> Option<AnswerKey> {
+        let [question] = query.questions.as_slice() else {
+            return None;
+        };
+        if question.query_class != 1 || question.query_type == 255 {
+            return None;
+        }
+        let dnssec_ok = cacheable_edns(query_bytes, query)?;
+        let upstream = match route {
+            QueryRoute::Direct => match self.protector.direct_dns_resolver() {
+                Some(resolver) => {
+                    UpstreamKey::DirectEncrypted(Arc::as_ptr(&resolver) as *const () as usize)
+                }
+                None => {
+                    let servers = self.protector.physical_dns_servers();
+                    if servers.is_empty() {
+                        return None;
+                    }
+                    UpstreamKey::DirectPlain(servers)
+                }
+            },
+            QueryRoute::Tunnel => match &self.final_doh {
+                Some(doh) => UpstreamKey::TunnelEncrypted(Arc::as_ptr(doh) as *const () as usize),
+                None => UpstreamKey::TunnelPlain(
+                    self.tunnel_servers.clone(),
+                    self.final_exit,
+                    self.stream_dns.is_some(),
+                ),
+            },
+        };
+        Some(AnswerKey {
+            route,
+            name: question.name.clone(),
+            query_type: question.query_type,
+            flags: query.flags,
+            dnssec_ok,
+            routing_revision: policy.routing_revision(),
+            network_generation,
+            upstream,
+        })
+    }
+
+    /// Bounded serve-stale: only a positive answer inside the stale
+    /// window, only after the refresh failed, and only if it still
+    /// passes the current routing/network finishing checks.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "stale serving carries the same per-asker context as finishing"
+    )]
+    fn stale_or_servfail(
+        &self,
+        query_bytes: &[u8],
+        query: &ParsedQuery,
+        transport: QueryTransport,
+        route: QueryRoute,
+        policy: &GeoDirectPolicy,
+        network_generation: Option<u64>,
+        cache_key: Option<&AnswerKey>,
+    ) -> Vec<u8> {
+        if let Some(key) = cache_key
+            && let Some((cached, age)) = self.answers.stale(key)
+        {
+            let response = aged_response(&cached, query_bytes, query, age, true);
+            if let Ok(response) = self.finish_response(
+                query_bytes,
+                query,
+                transport,
+                route,
+                policy,
+                network_generation,
+                response,
+            ) {
+                return response;
+            }
+        }
+        error_response(query_bytes, RCODE_SERVFAIL)
+    }
+
+    /// Per-asker finishing shared by upstream, cached, flight-shared and
+    /// stale responses: scope currency, routing inspection, direct
+    /// family suppression, route-hint observation and UDP size limit.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "finishing carries query, transport, route and scope explicitly"
+    )]
+    fn finish_response(
+        &self,
+        query_bytes: &[u8],
+        query: &ParsedQuery,
+        transport: QueryTransport,
+        route: QueryRoute,
+        policy: &GeoDirectPolicy,
+        network_generation: Option<u64>,
+        mut response: Vec<u8>,
+    ) -> Result<Vec<u8>, (u16, bool)> {
+        let network_changed = self.protector.network_generation() != network_generation;
+        if network_changed || !policy.routing_is_current(policy.routing_revision()) {
+            if route == QueryRoute::Direct {
+                self.quality.record_direct_dns_failure(
+                    if network_changed {
+                        DirectDnsReasonCode::NetworkChanged
+                    } else {
+                        DirectDnsReasonCode::QueryFailed
+                    },
+                    false,
+                );
+            }
+            return Err((RCODE_SERVFAIL, true));
+        }
+        // Hints inspection failure drops the queue entry (metrics mark
+        // it dropped), matching the pre-cache handler.
+        let addresses =
+            response_hints_filtered(&response, query, Some(policy)).map_err(|error| {
+                (
+                    if error == "routing_rejected" {
+                        RCODE_REFUSED
+                    } else {
+                        RCODE_SERVFAIL
+                    },
+                    false,
+                )
+            })?;
+        if route == QueryRoute::Direct
+            && !addresses.is_empty()
+            && addresses.iter().all(|(ip, _)| {
+                !crate::geo_direct::direct_family_available(
+                    self.protector.as_ref(),
+                    SocketAddr::new(*ip, 0),
+                ) && query
+                    .questions
+                    .iter()
+                    .all(|question| policy.resolved_route(&question.name, *ip) == GeoRoute::Direct)
+            })
+        {
+            // NODATA lets applications try their other family. Inspect
+            // the validated answer first: even without an Internet
+            // route, a local address or PROXY exception can be usable.
+            response = error_response(query_bytes, 0);
+        }
+        if !self
+            .hints
+            .observe_policy(&response, query, route, network_generation, policy)
+        {
+            return Err((RCODE_SERVFAIL, true));
+        }
+        if transport == QueryTransport::Udp && response.len() > MAX_UDP_MESSAGE {
+            return Ok(truncated_response(query_bytes));
+        }
+        Ok(response)
     }
 
     async fn query_direct(
@@ -586,20 +1247,15 @@ impl SplitDnsResolver {
                 .map_err(|error| error.to_string())?;
             validate_response(query, &response)?;
             response_hints(&response, query)?;
-            // This is only the application's UDP size limit, never a retry
-            // through physical UDP/TCP DNS after an encrypted response.
-            return Ok(
-                if transport == QueryTransport::Udp && response.len() > MAX_UDP_MESSAGE {
-                    truncated_response(query_bytes)
-                } else {
-                    response.to_vec()
-                },
-            );
+            // Full response: the UDP size limit is applied per asker in
+            // finish_response, never as a retry through physical DNS.
+            return Ok(response.to_vec());
         }
         let servers = self.protector.physical_dns_servers();
         if servers.is_empty() {
             return Err("physical network supplied no DNS server".to_owned());
         }
+        self.direct_health.sync_scope(context.network_generation);
         self.query_servers(
             query_bytes,
             query,
@@ -609,6 +1265,7 @@ impl SplitDnsResolver {
                 route: QueryRoute::Direct,
                 deadline: context.deadline,
             },
+            Some(&self.direct_health),
         )
         .await
     }
@@ -626,38 +1283,26 @@ impl SplitDnsResolver {
                 .await
                 .map_err(|error| error.to_string())?;
             validate_resolver_response(query_bytes, &response)?;
-            return Ok(
-                if transport == QueryTransport::Udp && response.len() > MAX_UDP_MESSAGE {
-                    truncated_response(query_bytes)
-                } else {
-                    response.to_vec()
-                },
-            );
+            return Ok(response.to_vec());
         }
         if self.stream_dns.is_some() {
             return crate::final_dns::query_tcp(
                 &self.tunnel_servers,
                 deadline,
+                Some(&self.tunnel_tcp_health),
                 |server, deadline| async move {
-                    let response = self
-                        .query_servers(
-                            query_bytes,
-                            query,
-                            QueryTransport::Tcp,
-                            &[server],
-                            QueryContext {
-                                route: QueryRoute::Tunnel,
-                                deadline,
-                            },
-                        )
-                        .await?;
-                    Ok(
-                        if transport == QueryTransport::Udp && response.len() > MAX_UDP_MESSAGE {
-                            truncated_response(query_bytes)
-                        } else {
-                            response
+                    self.query_servers(
+                        query_bytes,
+                        query,
+                        QueryTransport::Tcp,
+                        &[server],
+                        QueryContext {
+                            route: QueryRoute::Tunnel,
+                            deadline,
                         },
+                        None,
                     )
+                    .await
                 },
             )
             .await;
@@ -667,6 +1312,7 @@ impl SplitDnsResolver {
                 return crate::final_dns::query(
                     &self.tunnel_servers,
                     deadline,
+                    Some(&self.tunnel_tcp_health),
                     |server, deadline| async move {
                         self.query_servers(
                             query_bytes,
@@ -677,6 +1323,7 @@ impl SplitDnsResolver {
                                 route: QueryRoute::Tunnel,
                                 deadline,
                             },
+                            None,
                         )
                         .await
                     },
@@ -686,28 +1333,24 @@ impl SplitDnsResolver {
             crate::final_dns::query_auto(
                 &self.tunnel_servers,
                 deadline,
+                Some(&self.tunnel_auto_health),
                 |server, method, deadline| async move {
                     let method = match method {
                         crate::final_dns::Transport::Udp => QueryTransport::Udp,
                         crate::final_dns::Transport::Tcp => QueryTransport::Tcp,
                     };
-                    let response = self
-                        .query_servers(
-                            query_bytes,
-                            query,
-                            method,
-                            &[server],
-                            QueryContext {
-                                route: QueryRoute::Tunnel,
-                                deadline,
-                            },
-                        )
-                        .await?;
-                    Ok(if response.len() > MAX_UDP_MESSAGE {
-                        truncated_response(query_bytes)
-                    } else {
-                        response
-                    })
+                    self.query_servers(
+                        query_bytes,
+                        query,
+                        method,
+                        &[server],
+                        QueryContext {
+                            route: QueryRoute::Tunnel,
+                            deadline,
+                        },
+                        None,
+                    )
+                    .await
                 },
             )
             .await
@@ -721,11 +1364,21 @@ impl SplitDnsResolver {
                     route: QueryRoute::Tunnel,
                     deadline,
                 },
+                Some(&self.tunnel_health),
             )
             .await
         }
     }
 
+    /// Plain multi-server hedge: healthiest server first, backup after
+    /// 250 ms, at most two candidates, one shared deadline. A valid
+    /// answer (including negative) from any candidate wins. Callers that
+    /// already hedge outside pass `health: None` so each attempt is
+    /// recorded exactly once, by the outer layer.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "query, transport, servers, context and health are explicit"
+    )]
     async fn query_servers(
         &self,
         query_bytes: &[u8],
@@ -733,45 +1386,51 @@ impl SplitDnsResolver {
         transport: QueryTransport,
         servers: &[SocketAddr],
         context: QueryContext,
+        health: Option<&crate::final_dns::DnsServerHealth<SocketAddr>>,
     ) -> Result<Vec<u8>, String> {
         let QueryContext { route, deadline } = context;
-        let mut failures = Vec::new();
-        for (index, server) in servers.iter().enumerate() {
-            // Each attempt gets a bounded slice of the shared budget.
-            // Without it the first silent server's internal 4s timeout
-            // consumed the whole query budget and backups were never
-            // tried, even though the caller deadline is also 4s.
-            let now = tokio::time::Instant::now();
-            if now >= deadline {
-                failures.push(format!("{server}: DNS deadline exhausted"));
-                break;
-            }
-            let attempt_deadline =
-                now + dns_attempt_window(deadline - now, (servers.len() - index) as u32);
-            // The attempt window bounds the speculative first phase only.
-            // A truncated UDP answer proves this server is alive; cutting
-            // its TCP retry at the attempt window made every server fail
-            // the same way, so the retry runs to the overall deadline.
-            match self
-                .query_one_server(
-                    query_bytes,
-                    query,
-                    transport,
-                    *server,
-                    route,
-                    attempt_deadline,
-                    deadline,
-                )
-                .await
-            {
-                Ok(response) => return Ok(response),
-                Err(error) => failures.push(format!("{server}: {error}")),
-            }
+        if servers.is_empty() {
+            return Err("no DNS server matches an available address family".to_owned());
         }
-        Err(if failures.is_empty() {
-            "no DNS server matches an available address family".to_owned()
-        } else {
-            failures.join("; ")
+        let failures = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured = Arc::clone(&failures);
+        let result =
+            crate::final_dns::query(servers, deadline, health, |server, attempt_deadline| {
+                let captured = Arc::clone(&captured);
+                async move {
+                    // The candidate deadline bounds the speculative first
+                    // phase; a truncated UDP answer proves this server is
+                    // alive, so its TCP retry runs to the overall deadline
+                    // (the hedge wrapper still bounds the candidate).
+                    self.query_one_server(
+                        query_bytes,
+                        query,
+                        transport,
+                        server,
+                        route,
+                        attempt_deadline,
+                        deadline,
+                    )
+                    .await
+                    .map_err(|error| {
+                        captured
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .push(format!("{server}: {error}"));
+                        error
+                    })
+                }
+            })
+            .await;
+        result.map_err(|last| {
+            let failures = failures
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if failures.is_empty() {
+                last
+            } else {
+                failures.join("; ")
+            }
         })
     }
 
@@ -825,9 +1484,6 @@ impl SplitDnsResolver {
                 .map_err(|error| format!("TCP retry validation failed: {error}"))?;
         }
         validate_resolver_response(query_bytes, &response)?;
-        if transport == QueryTransport::Udp && response.len() > MAX_UDP_MESSAGE {
-            return Ok(truncated_response(query_bytes));
-        }
         Ok(response)
     }
 
@@ -1042,6 +1698,11 @@ impl SplitDnsRuntime {
             service_tasks: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             quality: config.quality,
             direct_queue,
+            answers: Arc::default(),
+            direct_health: Arc::default(),
+            tunnel_health: Arc::default(),
+            tunnel_tcp_health: Arc::default(),
+            tunnel_auto_health: Arc::default(),
         };
         let tasks = vec![
             tokio::spawn(run_udp_server(
@@ -1477,23 +2138,29 @@ pub(crate) async fn physical_wire_query(
     if protector.network_generation().unwrap_or_default() != expected_generation {
         return Err("network_changed".to_owned());
     }
-    for server in protector.physical_dns_servers() {
+    let servers = protector.physical_dns_servers();
+    if servers.is_empty() {
+        return Err("query_failed".to_owned());
+    }
+    // Hedged like the split-DNS plain path: backup after 250 ms, two
+    // candidates at most, one shared budget. No persistent health owner
+    // exists here, so ordering stays the platform's configured order.
+    let deadline = tokio::time::Instant::now() + DNS_TIMEOUT;
+    let result = crate::final_dns::query(&servers, deadline, None, |server, _| async move {
         let response = match direct_udp(protector, server, query).await {
             Ok(response) if response_is_truncated(&response) => {
                 direct_tcp(protector, server, query).await
             }
             response => response,
-        };
-        if protector.network_generation().unwrap_or_default() != expected_generation {
-            return Err("network_changed".to_owned());
-        }
-        if let Ok(response) = response
-            && validate_dns_exchange(query, &response).is_ok()
-        {
-            return Ok(response);
-        }
+        }?;
+        validate_dns_exchange(query, &response)?;
+        Ok(response)
+    })
+    .await;
+    if protector.network_generation().unwrap_or_default() != expected_generation {
+        return Err("network_changed".to_owned());
     }
-    Err("query_failed".to_owned())
+    result.map_err(|_| "query_failed".to_owned())
 }
 
 /// Resolve known direct traffic while checking observable CNAME answers before
@@ -1940,67 +2607,41 @@ pub async fn resolve_physical_host(
         let type_deadline = started + DNS_TIMEOUT * (type_index as u32 + 1) / 2;
         let query_bytes = build_host_query(host, query_type, next_udp_port())?;
         let query = parse_query(&query_bytes)?;
-        let mut answered = false;
-        for (index, server) in servers.iter().enumerate() {
-            let now = tokio::time::Instant::now();
-            if now >= type_deadline {
-                failures.push(format!("{server}: DNS deadline exhausted"));
-                break;
-            }
-            let attempt_deadline =
-                now + dns_attempt_window(type_deadline - now, (servers.len() - index) as u32);
-            let first = tokio::time::timeout_at(
-                attempt_deadline,
-                direct_udp(protector, *server, &query_bytes),
-            )
-            .await
-            .map_err(|_| "attempt timed out".to_owned())
-            .and_then(|result| result);
-            let response = match first {
-                Ok(response) if response_is_truncated(&response) => {
-                    // Alive server, truncated answer: TCP retry gets the
-                    // rest of this type's budget, not the attempt slice.
-                    tokio::time::timeout_at(
-                        type_deadline,
-                        direct_tcp(protector, *server, &query_bytes),
-                    )
-                    .await
-                    .map_err(|_| "TCP retry timed out".to_owned())
-                    .and_then(|result| result)
+        // Hedged within this family's slice of the shared budget.
+        let result = crate::final_dns::query(&servers, type_deadline, None, |server, _| {
+            let query_bytes = &query_bytes;
+            let query = &query;
+            async move {
+                let response = match direct_udp(protector, server, query_bytes).await {
+                    Ok(response) if response_is_truncated(&response) => {
+                        direct_tcp(protector, server, query_bytes).await
+                    }
+                    response => response,
                 }
-                result => result,
-            };
-            let response = match response {
-                Ok(response) => response,
-                Err(error) => {
-                    failures.push(format!("{server}: {error}"));
-                    continue;
+                .map_err(|error| format!("{server}: {error}"))?;
+                validate_response(query, &response)
+                    .map_err(|error| format!("{server}: {error}"))?;
+                let rcode = read_u16(&response, 2).unwrap_or_default() & 0x000f;
+                if !matches!(rcode, 0 | 3) {
+                    return Err(format!("{server}: DNS RCODE {rcode}"));
                 }
-            };
-            if protector.network_generation() != generation {
-                return Err("physical network changed during DNS resolution".to_owned());
+                response_hints(&response, query)
+                    .map(|values| {
+                        values
+                            .into_iter()
+                            .map(|(address, _)| SocketAddr::new(address, port))
+                            .collect::<Vec<_>>()
+                    })
+                    .map_err(|error| format!("{server}: {error}"))
             }
-            if let Err(error) = validate_response(&query, &response) {
-                failures.push(format!("{server}: {error}"));
-                continue;
-            }
-            let rcode = read_u16(&response, 2)? & 0x000f;
-            if !matches!(rcode, 0 | 3) {
-                failures.push(format!("{server}: DNS RCODE {rcode}"));
-                continue;
-            }
-            addresses.extend(
-                response_hints(&response, &query)?
-                    .into_iter()
-                    .map(|(address, _)| SocketAddr::new(address, port)),
-            );
-            answered = true;
-            break;
+        })
+        .await;
+        if protector.network_generation() != generation {
+            return Err("physical network changed during DNS resolution".to_owned());
         }
-        if !answered && failures.is_empty() {
-            failures.push(format!(
-                "no physical DNS server answered QTYPE {query_type}"
-            ));
+        match result {
+            Ok(values) => addresses.extend(values),
+            Err(error) => failures.push(error),
         }
     }
     addresses.retain(|address| !address.ip().is_unspecified() && !address.ip().is_multicast());
@@ -2527,6 +3168,11 @@ pub(crate) mod tests {
             service_tasks: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             quality: Default::default(),
             direct_queue: None,
+            answers: Arc::default(),
+            direct_health: Arc::default(),
+            tunnel_health: Arc::default(),
+            tunnel_tcp_health: Arc::default(),
+            tunnel_auto_health: Arc::default(),
         };
         let wire = query(61, "backup.test");
         let parsed = parse_query(&wire).unwrap();
@@ -2541,13 +3187,14 @@ pub(crate) mod tests {
                     route: QueryRoute::Direct,
                     deadline: tokio::time::Instant::now() + DNS_TIMEOUT,
                 },
+                Some(&resolver.direct_health),
             )
             .await
             .expect("backup server must be tried within the budget");
         assert_eq!(read_u16(&response, 6).unwrap(), 1);
         assert!(
-            started.elapsed() < Duration::from_millis(3500),
-            "failover took {:?}",
+            started.elapsed() < Duration::from_secs(1),
+            "hedged failover took {:?}",
             started.elapsed()
         );
         timeout(Duration::from_secs(2), server_task)
@@ -2637,6 +3284,11 @@ pub(crate) mod tests {
             service_tasks: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             quality: NetworkQualityTelemetry::default(),
             direct_queue: None,
+            answers: Arc::default(),
+            direct_health: Arc::default(),
+            tunnel_health: Arc::default(),
+            tunnel_tcp_health: Arc::default(),
+            tunnel_auto_health: Arc::default(),
         };
         for id in 1..=2 {
             let request = query(id, "memory.example");
@@ -2742,6 +3394,11 @@ pub(crate) mod tests {
             service_tasks: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             quality: NetworkQualityTelemetry::default(),
             direct_queue: None,
+            answers: Arc::default(),
+            direct_health: Arc::default(),
+            tunnel_health: Arc::default(),
+            tunnel_tcp_health: Arc::default(),
+            tunnel_auto_health: Arc::default(),
         };
         let server = tokio::spawn(run_udp_server(socket, resolver, cancel.clone()));
         let mut received = HashSet::new();
@@ -2779,6 +3436,11 @@ pub(crate) mod tests {
             service_tasks: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             quality: NetworkQualityTelemetry::default(),
             direct_queue: None,
+            answers: Arc::default(),
+            direct_health: Arc::default(),
+            tunnel_health: Arc::default(),
+            tunnel_tcp_health: Arc::default(),
+            tunnel_auto_health: Arc::default(),
         };
         let started = tokio::time::Instant::now();
         let response = resolver
@@ -2872,6 +3534,11 @@ pub(crate) mod tests {
                 service_tasks: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
                 quality: Default::default(),
                 direct_queue: None,
+                answers: Arc::default(),
+                direct_health: Arc::default(),
+                tunnel_health: Arc::default(),
+                tunnel_tcp_health: Arc::default(),
+                tunnel_auto_health: Arc::default(),
             };
             for explicit in [false, true] {
                 if explicit {
@@ -2949,6 +3616,11 @@ pub(crate) mod tests {
             service_tasks: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             quality: NetworkQualityTelemetry::default(),
             direct_queue: None,
+            answers: Arc::default(),
+            direct_health: Arc::default(),
+            tunnel_health: Arc::default(),
+            tunnel_tcp_health: Arc::default(),
+            tunnel_auto_health: Arc::default(),
         };
         resolver
             .handle(
@@ -3387,6 +4059,11 @@ pub(crate) mod tests {
             service_tasks: Arc::new(Semaphore::new(0)),
             quality: NetworkQualityTelemetry::default(),
             direct_queue: None,
+            answers: Arc::default(),
+            direct_health: Arc::default(),
+            tunnel_health: Arc::default(),
+            tunnel_tcp_health: Arc::default(),
+            tunnel_auto_health: Arc::default(),
         };
         for transport in [QueryTransport::Udp, QueryTransport::Tcp] {
             for request in [query(11, "example.com"), mixed_query()] {
@@ -3827,6 +4504,11 @@ pub(crate) mod tests {
                 service_tasks: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
                 quality: Default::default(),
                 direct_queue: None,
+                answers: Arc::default(),
+                direct_health: Arc::default(),
+                tunnel_health: Arc::default(),
+                tunnel_tcp_health: Arc::default(),
+                tunnel_auto_health: Arc::default(),
             };
             let pending_resolver = resolver.clone();
             let pending = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
@@ -3907,6 +4589,11 @@ pub(crate) mod tests {
             service_tasks: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             quality: Default::default(),
             direct_queue: None,
+            answers: Arc::default(),
+            direct_health: Arc::default(),
+            tunnel_health: Arc::default(),
+            tunnel_tcp_health: Arc::default(),
+            tunnel_auto_health: Arc::default(),
         };
         let query = build_host_query("direct.example.cn", 28, 39).unwrap();
         let response = resolver.handle(&query, QueryTransport::Udp).await;
@@ -4279,5 +4966,307 @@ pub(crate) mod tests {
         assert_eq!(active.load(Ordering::SeqCst), 1);
         drop(resolving);
         assert_eq!(active.load(Ordering::SeqCst), 0);
+    }
+
+    fn nxdomain_response(request: &[u8], soa_ttl: u32, minimum: u32) -> Vec<u8> {
+        let parsed = parse_query(request).unwrap();
+        let mut response = request[..parsed.question_end].to_vec();
+        response[2..4].copy_from_slice(&0x8183_u16.to_be_bytes());
+        response[8..10].copy_from_slice(&1_u16.to_be_bytes());
+        response.extend_from_slice(&[0xc0, 0x0c, 0, 6, 0, 1]);
+        response.extend_from_slice(&soa_ttl.to_be_bytes());
+        let mut rdata = Vec::new();
+        append_name(&mut rdata, "ns.example.cn");
+        append_name(&mut rdata, "hostmaster.example.cn");
+        for value in [1, 7200, 3600, 1_209_600, minimum] {
+            rdata.extend_from_slice(&value.to_be_bytes());
+        }
+        response.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+        response.extend_from_slice(&rdata);
+        response
+    }
+
+    #[test]
+    fn answer_cache_ttl_rules() {
+        let request = query(41, "direct.example.cn");
+        let parsed = parse_query(&request).unwrap();
+        assert_eq!(
+            cache_ttl(&a_response(&request, 120, [192, 0, 2, 1]), &parsed),
+            Some((Duration::from_secs(120), false))
+        );
+        assert_eq!(
+            cache_ttl(&a_response(&request, 0, [192, 0, 2, 1]), &parsed),
+            None,
+            "zero TTL is never cached"
+        );
+        assert_eq!(
+            cache_ttl(&a_response(&request, 999_999, [192, 0, 2, 1]), &parsed),
+            Some((MAX_CACHE_TTL, false)),
+            "positive TTL is capped"
+        );
+        assert_eq!(
+            cache_ttl(&nxdomain_response(&request, 600, 45), &parsed),
+            Some((Duration::from_secs(45), true)),
+            "negative TTL is min(SOA TTL, SOA MINIMUM)"
+        );
+        assert_eq!(
+            cache_ttl(&nxdomain_response(&request, 600, 9999), &parsed),
+            Some((MAX_NEGATIVE_TTL, true))
+        );
+        assert_eq!(
+            cache_ttl(&error_response(&request, 3), &parsed),
+            Some((DEFAULT_NEGATIVE_TTL, true)),
+            "NXDOMAIN without SOA gets the bounded default"
+        );
+        assert_eq!(
+            cache_ttl(&error_response(&request, RCODE_SERVFAIL), &parsed),
+            None
+        );
+        let mut truncated = a_response(&request, 120, [192, 0, 2, 1]);
+        truncated[2] |= 0x02;
+        assert_eq!(cache_ttl(&truncated, &parsed), None);
+    }
+
+    #[test]
+    fn aged_response_rewrites_id_case_and_ttls() {
+        let first = query(41, "direct.example.cn");
+        let cached = a_response(&first, 120, [192, 0, 2, 1]);
+        let second = query(42, "Direct.Example.CN");
+        let parsed = parse_query(&second).unwrap();
+        let aged = aged_response(&cached, &second, &parsed, Duration::from_secs(30), false);
+        assert_eq!(read_u16(&aged, 0).unwrap(), 42);
+        assert_eq!(
+            &aged[12..parsed.question_end],
+            &second[12..parsed.question_end]
+        );
+        let records = record_fields(&aged, &parsed).unwrap();
+        assert_eq!(records[0].2, 90);
+        let stale = aged_response(&cached, &second, &parsed, Duration::from_secs(500), true);
+        assert_eq!(
+            record_fields(&stale, &parsed).unwrap()[0].2,
+            STALE_ANSWER_TTL
+        );
+    }
+
+    #[test]
+    fn cacheable_edns_rejects_answer_changing_options() {
+        let plain = query(41, "direct.example.cn");
+        assert_eq!(
+            cacheable_edns(&plain, &parse_query(&plain).unwrap()),
+            Some(false)
+        );
+        let with_opt = |options: &[u8], do_bit: bool| {
+            let mut packet = plain.clone();
+            packet[10..12].copy_from_slice(&1_u16.to_be_bytes());
+            packet.push(0);
+            packet.extend_from_slice(&TYPE_OPT.to_be_bytes());
+            packet.extend_from_slice(&1232_u16.to_be_bytes());
+            packet.extend_from_slice(&(if do_bit { 0x8000_u32 } else { 0 }).to_be_bytes());
+            packet.extend_from_slice(&(options.len() as u16).to_be_bytes());
+            packet.extend_from_slice(options);
+            packet
+        };
+        let do_query = with_opt(&[], true);
+        assert_eq!(
+            cacheable_edns(&do_query, &parse_query(&do_query).unwrap()),
+            Some(true)
+        );
+        let padding = with_opt(&[0, 12, 0, 2, 0, 0], false);
+        assert_eq!(
+            cacheable_edns(&padding, &parse_query(&padding).unwrap()),
+            Some(false)
+        );
+        // ECS (option 8) can change the answer by client subnet.
+        let ecs = with_opt(&[0, 8, 0, 4, 0, 1, 24, 0], false);
+        assert_eq!(cacheable_edns(&ecs, &parse_query(&ecs).unwrap()), None);
+    }
+
+    /// In-memory tunnel DNS fixture: this environment forbids real UDP
+    /// sends, so cache integration runs over the packet stack like the
+    /// final-exit tests. Mode: 0=A/60s, 1=NXDOMAIN, 2=SERVFAIL, 3=A/1s.
+    struct CacheFixture {
+        resolver: SplitDnsResolver,
+        count: Arc<std::sync::atomic::AtomicUsize>,
+        mode: Arc<std::sync::atomic::AtomicU8>,
+        delay_ms: Arc<AtomicU64>,
+        _tasks: Vec<tokio_util::task::AbortOnDropHandle<()>>,
+    }
+
+    async fn cache_fixture(generation: Arc<AtomicU64>) -> CacheFixture {
+        use std::sync::atomic::{AtomicU8, AtomicUsize};
+        use tokio_util::task::AbortOnDropHandle;
+        use ts_netstack_smoltcp::netcore::{Config, NetstackControl};
+        use ts_netstack_smoltcp::{CreateSocket, HasChannel};
+        let (client, mut a) = crate::netstack::bounded_piped(Config::default());
+        let (server, mut b) = crate::netstack::bounded_piped(Config::default());
+        let client_channel = client.command_channel();
+        let server_channel = server.command_channel();
+        let client_ip = Ipv4Addr::new(10, 9, 0, 2);
+        let server_ip = Ipv4Addr::new(10, 9, 0, 3);
+        // Stacks must run before any channel request is awaited.
+        let mut tasks = vec![
+            AbortOnDropHandle::new(client.spawn_tokio()),
+            AbortOnDropHandle::new(server.spawn_tokio()),
+            AbortOnDropHandle::new(tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        Some(packet) = a.rx.recv_async() => { b.tx.send_owned_async(packet).await; },
+                        Some(packet) = b.rx.recv_async() => { a.tx.send_owned_async(packet).await; },
+                        else => break,
+                    }
+                }
+            })),
+        ];
+        client_channel
+            .set_ips([IpAddr::V4(client_ip)])
+            .await
+            .unwrap();
+        server_channel
+            .set_ips([IpAddr::V4(server_ip)])
+            .await
+            .unwrap();
+        let socket = server_channel
+            .udp_bind(SocketAddr::new(server_ip.into(), 53))
+            .await
+            .unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        let mode = Arc::new(AtomicU8::new(0));
+        let delay_ms = Arc::new(AtomicU64::new(0));
+        let (task_count, task_mode, task_delay) = (count.clone(), mode.clone(), delay_ms.clone());
+        tasks.push(AbortOnDropHandle::new(tokio::spawn(async move {
+            while let Ok((peer, request)) = socket.recv_from_bytes().await {
+                task_count.fetch_add(1, Ordering::SeqCst);
+                let wait = task_delay.load(Ordering::SeqCst);
+                if wait > 0 {
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                }
+                let response = match task_mode.load(Ordering::SeqCst) {
+                    1 => nxdomain_response(&request, 60, 60),
+                    2 => error_response(&request, RCODE_SERVFAIL),
+                    3 => a_response(&request, 1, [192, 0, 2, 9]),
+                    _ => a_response(&request, 60, [192, 0, 2, 7]),
+                };
+                let _ = socket.send_to(peer, &response).await;
+            }
+        })));
+        let resolver = SplitDnsResolver {
+            tunnel_channel: Some(client_channel),
+            stream_dns: None,
+            assigned_ipv4: client_ip,
+            assigned_ipv6: Ipv6Addr::UNSPECIFIED,
+            tunnel_servers: vec![SocketAddr::new(server_ip.into(), 53)],
+            final_exit: false,
+            final_tcp: None,
+            final_doh: None,
+            policy: Arc::new(GeoDirectPolicy::disabled()),
+            protector: Arc::new(LocalDnsProtector {
+                server: SocketAddr::new(server_ip.into(), 53),
+                generation,
+                family_mask: None,
+            }),
+            hints: Arc::default(),
+            permits: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
+            service_tasks: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
+            quality: Default::default(),
+            direct_queue: None,
+            answers: Arc::default(),
+            direct_health: Arc::default(),
+            tunnel_health: Arc::default(),
+            tunnel_tcp_health: Arc::default(),
+            tunnel_auto_health: Arc::default(),
+        };
+        CacheFixture {
+            resolver,
+            count,
+            mode,
+            delay_ms,
+            _tasks: tasks,
+        }
+    }
+
+    #[tokio::test]
+    async fn answer_cache_singleflight_negative_and_generation_scope() {
+        let generation = Arc::new(AtomicU64::new(1));
+        let fixture = cache_fixture(generation.clone()).await;
+        let resolver = &fixture.resolver;
+        let count = &fixture.count;
+
+        // Positive cache: different ID and case, one upstream query.
+        let first = resolver
+            .handle(&query(1, "direct.example.com"), QueryTransport::Udp)
+            .await;
+        let second = resolver
+            .handle(&query(2, "Direct.Example.COM"), QueryTransport::Udp)
+            .await;
+        assert_eq!(read_u16(&first, 0).unwrap(), 1);
+        assert_eq!(read_u16(&second, 0).unwrap(), 2);
+        assert_eq!(read_u16(&second, 6).unwrap(), 1);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+
+        // Generation change scopes the cache out.
+        generation.store(2, Ordering::SeqCst);
+        resolver
+            .handle(&query(3, "direct.example.com"), QueryTransport::Udp)
+            .await;
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+
+        // Negative cache.
+        fixture.mode.store(1, Ordering::SeqCst);
+        for id in [4, 5] {
+            let response = resolver
+                .handle(&query(id, "missing.example.com"), QueryTransport::Udp)
+                .await;
+            assert_eq!(read_u16(&response, 2).unwrap() & 0xf, 3);
+            assert_eq!(read_u16(&response, 0).unwrap(), id);
+        }
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            3,
+            "NXDOMAIN served from cache"
+        );
+
+        // Singleflight: concurrent identical questions, one upstream.
+        fixture.mode.store(0, Ordering::SeqCst);
+        fixture.delay_ms.store(300, Ordering::SeqCst);
+        let left_query = query(6, "flight.example.com");
+        let right_query = query(7, "flight.example.com");
+        let (left, right) = tokio::join!(
+            resolver.handle(&left_query, QueryTransport::Udp),
+            resolver.handle(&right_query, QueryTransport::Udp),
+        );
+        assert_eq!(read_u16(&left, 0).unwrap(), 6);
+        assert_eq!(read_u16(&right, 0).unwrap(), 7);
+        assert_eq!(read_u16(&left, 6).unwrap(), 1);
+        assert_eq!(read_u16(&right, 6).unwrap(), 1);
+        assert_eq!(count.load(Ordering::SeqCst), 4, "one flight upstream");
+    }
+
+    #[tokio::test]
+    async fn serve_stale_only_after_failed_refresh_within_window() {
+        let fixture = cache_fixture(Arc::new(AtomicU64::new(1))).await;
+        let resolver = &fixture.resolver;
+        fixture.mode.store(3, Ordering::SeqCst); // A with 1s TTL
+        let primed = resolver
+            .handle(&query(1, "direct.example.com"), QueryTransport::Udp)
+            .await;
+        assert_eq!(read_u16(&primed, 6).unwrap(), 1);
+        // Expire the 1s TTL, then break upstream: bounded stale wins
+        // over SERVFAIL and carries the small stale TTL.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        fixture.mode.store(2, Ordering::SeqCst);
+        let stale = resolver
+            .handle(&query(2, "direct.example.com"), QueryTransport::Udp)
+            .await;
+        assert_eq!(read_u16(&stale, 0).unwrap(), 2);
+        assert_eq!(read_u16(&stale, 2).unwrap() & 0xf, 0);
+        assert_eq!(read_u16(&stale, 6).unwrap(), 1);
+        let parsed = parse_query(&query(2, "direct.example.com")).unwrap();
+        let stale_records = record_fields(&stale, &parsed).unwrap();
+        assert_eq!(stale_records[0].2, STALE_ANSWER_TTL);
+        // A name with no cached answer still gets SERVFAIL.
+        let uncached = resolver
+            .handle(&query(3, "other.example.com"), QueryTransport::Udp)
+            .await;
+        assert_eq!(read_u16(&uncached, 2).unwrap() & 0xf, RCODE_SERVFAIL);
     }
 }

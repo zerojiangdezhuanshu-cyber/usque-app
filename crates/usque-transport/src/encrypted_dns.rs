@@ -434,6 +434,10 @@ struct EncryptedResolver {
     socket_permits: Arc<Semaphore>,
     changed: Arc<Notify>,
     monitor: StdMutex<Option<AbortOnDropHandle<()>>>,
+    // Orders hedged bootstrap endpoints for the single configured
+    // encrypted provider. There is no second provider to fail over to;
+    // this never selects plaintext or another provider.
+    bootstrap_health: crate::final_dns::DnsServerHealth<IpAddr>,
 }
 
 struct DohConnection {
@@ -624,6 +628,7 @@ impl EncryptedResolver {
             socket_permits: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             changed: Arc::new(Notify::new()),
             monitor: StdMutex::new(None),
+            bootstrap_health: crate::final_dns::DnsServerHealth::new(),
         });
         let weak = Arc::downgrade(&inner);
         let stop = inner.lifetime.clone();
@@ -865,10 +870,12 @@ impl EncryptedResolver {
             } else {
                 self.settings.bootstrap_ips.clone()
             };
+            self.bootstrap_health.sync_scope(context.network_generation);
             return crate::final_dns::query_doh(
                 &bootstrap_ips,
                 context.deadline,
                 *candidate_limit,
+                Some(&self.bootstrap_health),
                 async move {
                     if let Some(mut candidates) = pending_bootstrap {
                         while let Some(result) = candidates.next().await {

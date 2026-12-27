@@ -1,4 +1,4 @@
-# Local TCP packet budget patch
+# Local TCP packet budget and initial-window patch
 
 Source: smoltcp 0.14.0, published crates.io archive.
 Archive SHA-256: `b6f8b28ad56c6e35524a37dd492af5d1a47e31e1a4d175cd12f89c075f01980f`.
@@ -11,7 +11,7 @@ Exact-path Git whitespace attributes preserve those source bytes;
 first-party code and the TCP patch keep their
 normal whitespace/format checks.
 
-The source archive is retained without an upgrade. The only Rust source change
+The source archive is retained without an upgrade. The main Rust source change
 is in `src/socket/tcp.rs`: an optional local transmit IP packet limit, disabled
 by default. It limits the local MSS calculation for send readiness, ordinary
 transmission, retransmission and new SYN MSS advertisements. Negotiated remote
@@ -19,6 +19,11 @@ MSS, interface MTU, UDP/raw traffic and TCP connection state are unchanged.
 TCP options still consume the effective packet budget. Invalid bounds are
 rejected before mutation; the setting survives socket reset/connect like other
 socket options. The MASQUE wrapper additionally enforces IPv6's 1280-byte floor.
+
+Cubic and Reno (`src/socket/tcp/congestion/`) additionally start from an
+initial congestion window of ten segments (RFC 6928) instead of two, rescaled
+to the negotiated remote MSS when SYN/SYN-ACK sets it before any data is
+ACKed. Loss, RTO and congestion-avoidance behavior are unchanged.
 
 Tests cover unacknowledged-data retransmission after a reduction, timestamps,
 fast retransmission, validation, restoring the interface bound and SYN MSS.

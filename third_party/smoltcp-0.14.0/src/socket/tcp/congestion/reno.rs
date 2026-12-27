@@ -3,6 +3,10 @@ use crate::{socket::tcp::RttEstimator, time::Instant};
 use super::Controller;
 
 const DEFAULT_MSS: usize = 1024;
+/// Initial congestion window in segments (RFC 6928 / Linux `initcwnd 10`).
+/// These sockets terminate the local leg of a tunnel, so a 2-segment start
+/// needlessly serializes the first round trips of every flow.
+const INITIAL_CWND_SEGMENTS: usize = 10;
 
 #[derive(Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -22,7 +26,7 @@ pub struct Reno {
 impl Reno {
     pub fn new() -> Self {
         Reno {
-            cwnd: DEFAULT_MSS * 2,
+            cwnd: DEFAULT_MSS * INITIAL_CWND_SEGMENTS,
             mss: DEFAULT_MSS,
             ssthresh: usize::MAX,
             rwnd: 64 * DEFAULT_MSS,
@@ -100,6 +104,13 @@ impl Controller for Reno {
     }
 
     fn set_mss(&mut self, mss: usize) {
+        // The socket calls this when SYN/SYN-ACK negotiates the remote MSS,
+        // before any data is ACKed. Rescale an untouched initial window so
+        // it stays INITIAL_CWND_SEGMENTS of the negotiated MSS rather than
+        // of the placeholder DEFAULT_MSS.
+        if self.cwnd == INITIAL_CWND_SEGMENTS * self.mss {
+            self.cwnd = INITIAL_CWND_SEGMENTS * mss;
+        }
         self.mss = mss;
     }
 
@@ -124,6 +135,23 @@ mod test {
 
     fn rtte() -> RttEstimator {
         RttEstimator::default()
+    }
+
+    #[test]
+    fn initial_window_is_ten_segments_of_negotiated_mss() {
+        let mut reno = Reno::new();
+        assert_eq!(reno.window(), 10 * MSS);
+        // Negotiating a larger MSS before any ACK rescales the untouched
+        // initial window to ten of those segments.
+        reno.set_mss(1460);
+        assert_eq!(reno.window(), 10 * 1460);
+        // Once ACKs have moved the window, a later MSS change must not
+        // rescale it back to the initial window.
+        ack(&mut reno, 1460, Instant::from_millis(0));
+        let grown = reno.window();
+        assert!(grown > 10 * 1460);
+        reno.set_mss(MSS);
+        assert_eq!(reno.window(), grown);
     }
 
     #[test]

@@ -305,7 +305,21 @@ impl GeoDirectPolicy {
             return self.freeze_routing().resolved_route(host, ip);
         }
         let policy = self;
+        // IPv4-mapped answers follow IPv4 policy (dual-stack fail-closed).
+        let ip = ip.to_canonical();
         if policy.rejects_ip(ip) {
+            return GeoRoute::Reject;
+        }
+        // Strict LAN: a hostname resolving to a link-local/non-routable
+        // address (e.g. cloud metadata 169.254.169.254) is rejected even
+        // when a domain rule would send it direct or through the tunnel,
+        // unless the user explicitly configured that exact address/network
+        // as direct. This closes DNS-rebinding to metadata/loopback via a
+        // direct-routed name.
+        if non_routable_destination(ip)
+            && policy.custom_ip(ip) != Some(GeoRoute::Direct)
+            && !policy.networks.iter().any(|network| network.contains(&ip))
+        {
             return GeoRoute::Reject;
         }
         if let Some(route) = policy.custom_host(host) {
@@ -315,7 +329,10 @@ impl GeoDirectPolicy {
             return route;
         }
         let route = policy.route_host(host);
-        if route != GeoRoute::Reject && policy.is_lan_direct(ip) {
+        if route != GeoRoute::Reject
+            && (policy.is_lan_direct(ip)
+                || policy.networks.iter().any(|network| network.contains(&ip)))
+        {
             GeoRoute::Direct
         } else {
             route
@@ -382,6 +399,14 @@ impl GeoDirectPolicy {
         if let Some(route) = self.custom_ip(ip) {
             return route;
         }
+        // Link-local/non-routable destinations fail closed instead of
+        // leaking into the tunnel or matching a Geo country as direct,
+        // unless an explicit split-exclusion network covers them.
+        if non_routable_destination(ip)
+            && !self.networks.iter().any(|network| network.contains(&ip))
+        {
+            return GeoRoute::Reject;
+        }
         if self.is_lan_direct(ip) || self.networks.iter().any(|network| network.contains(&ip)) {
             return GeoRoute::Direct;
         }
@@ -403,7 +428,41 @@ impl GeoDirectPolicy {
     }
 
     fn is_lan_direct(&self, ip: IpAddr) -> bool {
-        self.allow_lan && usque_core::config::is_lan_bypass_address(ip)
+        // Strict LAN direct: only RFC1918 / ULA. Link-local ranges
+        // (169.254.0.0/16 incl. cloud metadata, fe80::/10) are excluded
+        // from the blanket Allow-LAN bypass; reaching them requires an
+        // explicit custom direct rule or split-exclusion network.
+        self.allow_lan
+            && match ip.to_canonical() {
+                IpAddr::V4(address) => address.is_private(),
+                IpAddr::V6(address) => address.octets()[0] & 0xfe == 0xfc,
+            }
+    }
+}
+
+/// Destinations that must never be tunnelled or blanket-direct-routed:
+/// loopback, unspecified, multicast, broadcast, link-local (incl. cloud
+/// metadata 169.254.169.254), 0.0.0.0/8, and deprecated site-local
+/// fec0::/10. IPv4-mapped addresses follow IPv4 policy. Explicit user
+/// direct rules/networks may still override at the call sites.
+fn non_routable_destination(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(address) => {
+            address.is_loopback()
+                || address.is_unspecified()
+                || address.is_multicast()
+                || address.is_broadcast()
+                || address.is_link_local()
+                || address.octets()[0] == 0
+        }
+        IpAddr::V6(address) => {
+            let [first, second, ..] = address.octets();
+            address.is_loopback()
+                || address.is_unspecified()
+                || address.is_multicast()
+                // fe80::/10 link-local, fec0::/10 site-local (deprecated).
+                || first == 0xfe && second & 0x80 != 0x00
+        }
     }
 }
 
@@ -1079,7 +1138,7 @@ mod tests {
         );
         assert_eq!(
             policy.route_ip("127.0.0.1".parse().unwrap()),
-            GeoRoute::Tunnel
+            GeoRoute::Reject
         );
     }
 
@@ -1288,7 +1347,7 @@ mod tests {
     }
 
     #[test]
-    fn allow_lan_matches_only_private_and_link_local_ranges_in_both_families() {
+    fn allow_lan_matches_only_private_ranges_and_rejects_non_routable_in_both_families() {
         for allow_lan in [false, true] {
             let policy = super::lan_test_policy(allow_lan);
             assert_eq!(policy.is_enabled(), allow_lan);
@@ -1302,12 +1361,8 @@ mod tests {
                 "172.31.255.255",
                 "192.168.0.0",
                 "192.168.255.255",
-                "169.254.0.0",
-                "169.254.255.255",
                 "fc00::",
                 "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
-                "fe80::",
-                "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
                 "::ffff:192.168.1.10",
             ] {
                 let expected = if allow_lan {
@@ -1332,16 +1387,11 @@ mod tests {
                 "169.253.255.255",
                 "169.255.0.0",
                 "100.64.0.1",
-                "127.0.0.1",
-                "0.0.0.0",
-                "224.0.0.1",
                 "fbff::1",
                 "fe00::1",
+                "fe40::1",
                 "fe7f::1",
-                "fec0::1",
                 "2001:db8::1",
-                "::1",
-                "ff02::1",
                 "::ffff:1.1.1.1",
             ] {
                 assert_eq!(
@@ -1356,7 +1406,63 @@ mod tests {
                 );
             }
             assert_eq!(policy.route_host("nas.example"), GeoRoute::Tunnel);
+            // Link-local (incl. cloud metadata) and other non-routable
+            // destinations fail closed regardless of Allow LAN.
+            for ip in [
+                "169.254.0.0",
+                "169.254.169.254",
+                "169.254.255.255",
+                "127.0.0.1",
+                "0.0.0.0",
+                "0.1.2.3",
+                "224.0.0.1",
+                "255.255.255.255",
+                "fe80::",
+                "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+                "fec0::1",
+                "::1",
+                "::",
+                "ff02::1",
+                "::ffff:169.254.169.254",
+                "::ffff:127.0.0.1",
+            ] {
+                assert_eq!(
+                    policy.route_ip(ip.parse().unwrap()),
+                    GeoRoute::Reject,
+                    "{ip}"
+                );
+                assert_eq!(
+                    policy.resolved_route("nas.example", ip.parse().unwrap()),
+                    GeoRoute::Reject,
+                    "{ip}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn strict_lan_reject_yields_only_to_explicit_direct_configuration() {
+        use usque_core::RoutingAction::Direct;
+        // A direct-routed hostname resolving to metadata is still rejected.
+        let policy = super::routing_test_policy(&[("direct.example", Direct)]);
+        assert_eq!(
+            policy.resolved_route("direct.example", "169.254.169.254".parse().unwrap()),
+            GeoRoute::Reject
+        );
+        assert_eq!(
+            policy.resolved_route("direct.example", "192.168.1.7".parse().unwrap()),
+            GeoRoute::Direct
+        );
+        // An explicit direct rule for the exact address is honoured.
+        let policy = super::routing_test_policy(&[("169.254.169.254", Direct)]);
+        assert_eq!(
+            policy.route_ip("169.254.169.254".parse().unwrap()),
+            GeoRoute::Direct
+        );
+        assert_eq!(
+            policy.resolved_route("metadata.example", "169.254.169.254".parse().unwrap()),
+            GeoRoute::Direct
+        );
     }
 
     #[test]

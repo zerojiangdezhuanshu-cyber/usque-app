@@ -83,6 +83,20 @@ impl Error {
         )
     }
 
+    /// Error constructor for a UDP buffer budget that cannot fit another socket.
+    pub fn udp_buffer_budget_exhausted() -> Self {
+        Error::Internal(InternalErrorKind::UdpBufferBudgetExhausted)
+    }
+
+    /// Whether creating a UDP socket failed because the configured memory
+    /// budget was exhausted.
+    pub const fn is_udp_buffer_budget_exhausted(self) -> bool {
+        matches!(
+            self,
+            Error::Internal(InternalErrorKind::UdpBufferBudgetExhausted)
+        )
+    }
+
     /// Error constructor for an unaddressable packet.
     pub fn unaddressable() -> Self {
         Error::BadRequest(BadRequestReason::Unaddressable)
@@ -122,6 +136,8 @@ pub enum InternalErrorKind {
     BufferFull,
     /// The configured aggregate TCP socket-buffer budget was exhausted.
     TcpBufferBudgetExhausted,
+    /// The configured aggregate UDP socket-buffer budget was exhausted.
+    UdpBufferBudgetExhausted,
 }
 
 impl fmt::Display for InternalErrorKind {
@@ -137,6 +153,9 @@ impl fmt::Display for InternalErrorKind {
             InternalErrorKind::BufferFull => write!(f, "buffer full"),
             InternalErrorKind::TcpBufferBudgetExhausted => {
                 write!(f, "TCP socket buffer budget exhausted")
+            }
+            InternalErrorKind::UdpBufferBudgetExhausted => {
+                write!(f, "UDP socket buffer budget exhausted")
             }
         }
     }

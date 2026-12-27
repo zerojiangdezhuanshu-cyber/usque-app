@@ -39,6 +39,12 @@ pub(crate) struct Resolver {
     protector: Arc<dyn SocketProtector>,
     readiness: Option<Arc<ResolverReadiness>>,
     deferred: Option<crate::tcp::DeferredServices>,
+    // Candidate ordering per path; clones share records, a new Resolver
+    // (new session/profile) starts clean. Ordering only, never exclusion.
+    plain_health: Arc<crate::final_dns::DnsServerHealth<IpAddr>>,
+    local_health: Arc<crate::final_dns::DnsServerHealth<IpAddr>>,
+    tcp_health: Arc<crate::final_dns::DnsServerHealth<IpAddr>>,
+    auto_health: Arc<crate::final_dns::DnsServerHealth<(IpAddr, crate::final_dns::Transport)>>,
 }
 
 struct ResolverReadiness {
@@ -65,6 +71,10 @@ impl Resolver {
             protector,
             readiness: None,
             deferred: None,
+            plain_health: Arc::default(),
+            local_health: Arc::default(),
+            tcp_health: Arc::default(),
+            auto_health: Arc::default(),
         }
     }
     pub(crate) fn deferred(
@@ -178,6 +188,10 @@ impl Resolver {
             protector,
             readiness: None,
             deferred: None,
+            plain_health: Arc::default(),
+            local_health: Arc::default(),
+            tcp_health: Arc::default(),
+            auto_health: Arc::default(),
         }
     }
 
@@ -203,6 +217,10 @@ impl Resolver {
             protector,
             readiness: None,
             deferred: None,
+            plain_health: Arc::default(),
+            local_health: Arc::default(),
+            tcp_health: Arc::default(),
+            auto_health: Arc::default(),
         }
     }
 
@@ -477,23 +495,36 @@ impl Resolver {
             }
         };
         let response = if self.stream_dns.is_some() {
-            crate::final_dns::query_tcp(&self.servers, deadline, |server, deadline| {
-                let future = query_server(server, crate::final_dns::Transport::Tcp, deadline);
-                async move { future.await.map_err(|error| error.to_string()) }
-            })
+            crate::final_dns::query_tcp(
+                &self.servers,
+                deadline,
+                Some(&self.tcp_health),
+                |server, deadline| {
+                    let future = query_server(server, crate::final_dns::Transport::Tcp, deadline);
+                    async move { future.await.map_err(|error| error.to_string()) }
+                },
+            )
             .await
             .map_err(TransportError::Dns)
         } else if self.final_exit {
-            crate::final_dns::query_auto(&self.servers, deadline, |server, transport, deadline| {
-                let future = query_server(server, transport, deadline);
-                async move { future.await.map_err(|error| error.to_string()) }
-            })
+            crate::final_dns::query_auto(
+                &self.servers,
+                deadline,
+                Some(&self.auto_health),
+                |server, transport, deadline| {
+                    let future = query_server(server, transport, deadline);
+                    async move { future.await.map_err(|error| error.to_string()) }
+                },
+            )
             .await
             .map_err(TransportError::Dns)
         } else {
-            query_servers(&self.servers, deadline, |server| {
-                query_server(server, crate::final_dns::Transport::Udp, deadline)
-            })
+            query_servers(
+                &self.servers,
+                deadline,
+                Some(&self.plain_health),
+                |server, deadline| query_server(server, crate::final_dns::Transport::Udp, deadline),
+            )
             .await
         }?;
         self.decode_routed(&query, &response, query_type)
@@ -507,15 +538,22 @@ impl Resolver {
     ) -> Result<Vec<IpAddr>, TransportError> {
         let transaction_id = NEXT_DNS_ID.fetch_add(1, Ordering::Relaxed);
         let query = encode_query(transaction_id, name, query_type)?;
-        let response = query_servers(&self.servers, deadline, |server| {
-            query_local_server(
-                self.protector.as_ref(),
-                SocketAddr::new(server, DNS_PORT),
-                &query,
-                query_type,
-                deadline,
-            )
-        })
+        self.local_health
+            .sync_scope(self.protector.network_generation().unwrap_or_default());
+        let response = query_servers(
+            &self.servers,
+            deadline,
+            Some(&self.local_health),
+            |server, deadline| {
+                query_local_server(
+                    self.protector.as_ref(),
+                    SocketAddr::new(server, DNS_PORT),
+                    &query,
+                    query_type,
+                    deadline,
+                )
+            },
+        )
         .await?;
         self.decode_routed(&query, &response, query_type)
     }
@@ -742,39 +780,51 @@ fn bounded_query(
     })
 }
 
+/// Plain multi-server resolution hedges like the final-exit path: the
+/// healthiest configured server starts first, a backup joins after
+/// 250 ms, at most two candidates run, and all share the caller's
+/// deadline. A structurally valid answer (including NODATA/NXDOMAIN)
+/// from any candidate wins immediately and stops the hedge.
 async fn query_servers<T, F, Fut>(
     servers: &[IpAddr],
     deadline: Instant,
+    health: Option<&crate::final_dns::DnsServerHealth<IpAddr>>,
     mut query: F,
 ) -> Result<T, TransportError>
 where
-    F: FnMut(IpAddr) -> Fut,
+    F: FnMut(IpAddr, Instant) -> Fut,
     Fut: Future<Output = Result<T, TransportError>>,
 {
-    let mut errors = Vec::new();
-    for (index, server) in servers.iter().enumerate() {
-        let now = Instant::now();
-        if now >= deadline {
-            return Err(dns_timeout());
-        }
-        // Bound each attempt to a slice of the shared budget: giving the
-        // first silent server the whole remaining deadline meant backups
-        // were never tried.
-        let attempt_deadline = now
-            + crate::split_dns::dns_attempt_window(deadline - now, (servers.len() - index) as u32);
-        match timeout_at(attempt_deadline, query(*server)).await {
-            // Valid NODATA/NXDOMAIN is terminal for this question, not a reason
-            // to repeat it against every configured resolver.
-            Ok(Ok(values)) => return Ok(values),
-            Ok(Err(error)) => errors.push(error.to_string()),
-            Err(_) => errors.push("DNS query timed out".to_owned()),
-        }
+    if servers.is_empty() {
+        return Err(TransportError::Dns("no usable DNS servers".to_owned()));
     }
-    Err(TransportError::Dns(if errors.is_empty() {
-        "no usable DNS servers".to_owned()
-    } else {
-        errors.join("; ")
-    }))
+    let errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let captured = Arc::clone(&errors);
+    let result = crate::final_dns::query(servers, deadline, health, move |server, deadline| {
+        let captured = Arc::clone(&captured);
+        let future = query(server, deadline);
+        async move {
+            future.await.map_err(|error| {
+                let message = error.to_string();
+                captured
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(message.clone());
+                message
+            })
+        }
+    })
+    .await;
+    result.map_err(|last| {
+        let errors = errors
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        TransportError::Dns(if errors.is_empty() {
+            last
+        } else {
+            errors.join("; ")
+        })
+    })
 }
 
 async fn query_local_server(
@@ -1372,17 +1422,21 @@ mod tests {
         let servers = ["192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap()];
         let calls = AtomicUsize::new(0);
         let started = Instant::now();
-        let result: Result<Vec<IpAddr>, _> = query_servers(&servers, started + DNS_TIMEOUT, |_| {
-            calls.fetch_add(1, Ordering::SeqCst);
-            async {
-                tokio::time::sleep(Duration::from_secs(3)).await;
-                Err(TransportError::Dns("temporary failure".to_owned()))
-            }
-        })
-        .await;
+        let result: Result<Vec<IpAddr>, _> =
+            query_servers(&servers, started + DNS_TIMEOUT, None, |_, _| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    Err(TransportError::Dns("temporary failure".to_owned()))
+                }
+            })
+            .await;
         assert!(result.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
-        assert_eq!(started.elapsed(), DNS_TIMEOUT);
+        // Hedged: the backup starts after 250 ms instead of waiting for
+        // the primary's attempt window, so both failures land by 3.25 s
+        // and never restart the shared 4 s deadline.
+        assert_eq!(started.elapsed(), Duration::from_millis(3250));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1390,23 +1444,28 @@ mod tests {
         let servers = ["192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap()];
         let calls = AtomicUsize::new(0);
         let started = Instant::now();
-        let result: Result<Vec<IpAddr>, _> = query_servers(&servers, started + DNS_TIMEOUT, |_| {
-            let call = calls.fetch_add(1, Ordering::SeqCst);
-            async move {
-                if call == 0 {
-                    std::future::pending::<Result<Vec<IpAddr>, TransportError>>().await
-                } else {
-                    Ok(vec!["192.0.2.9".parse().unwrap()])
+        let result: Result<Vec<IpAddr>, _> =
+            query_servers(&servers, started + DNS_TIMEOUT, None, |_, _| {
+                let call = calls.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if call == 0 {
+                        std::future::pending::<Result<Vec<IpAddr>, TransportError>>().await
+                    } else {
+                        Ok(vec!["192.0.2.9".parse().unwrap()])
+                    }
                 }
-            }
-        })
-        .await;
+            })
+            .await;
         assert_eq!(
             result.unwrap(),
             vec!["192.0.2.9".parse::<IpAddr>().unwrap()]
         );
         assert_eq!(calls.load(Ordering::SeqCst), 2);
-        assert!(started.elapsed() < DNS_TIMEOUT);
+        assert_eq!(
+            started.elapsed(),
+            Duration::from_millis(250),
+            "silent primary is hedged after 250 ms, not after its attempt window"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -1450,7 +1509,7 @@ mod tests {
                 let mut response = query.clone();
                 response[2..4].copy_from_slice(&flags.to_be_bytes());
                 let calls = AtomicUsize::new(0);
-                let result = query_servers(&servers, Instant::now() + DNS_TIMEOUT, |_| {
+                let result = query_servers(&servers, Instant::now() + DNS_TIMEOUT, None, |_, _| {
                     calls.fetch_add(1, Ordering::SeqCst);
                     std::future::ready(decode_query_response(&query, &response, query_type))
                 })

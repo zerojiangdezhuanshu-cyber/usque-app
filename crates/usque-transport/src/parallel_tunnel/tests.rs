@@ -443,3 +443,64 @@ fn congestion_and_bad_packets_do_not_retire_a_lane() {
         assert!(lane_failure_is_terminal(&error), "{error}");
     }
 }
+
+#[test]
+fn lane_scaler_starts_at_two_and_scales_up_with_load_to_the_ceiling() {
+    let t0 = Instant::now();
+    let mut scaler = LaneScaler::new(t0);
+    assert_eq!(scaler.active, 2);
+    // Light load (0.4 MB/s) keeps the floor.
+    scaler.observe(100_000, 100, 8, t0 + Duration::from_millis(250));
+    assert_eq!(scaler.active, 2);
+    // 10 MB/s offered = 4 lane-equivalents at the per-lane target.
+    scaler.observe(2_500_000, 1_000, 8, t0 + Duration::from_millis(500));
+    assert_eq!(scaler.active, 4);
+    // Packet rate alone (download ACKs) can open lanes: 12k pkt/s.
+    scaler.observe(100_000, 3_000, 8, t0 + Duration::from_millis(750));
+    assert_eq!(scaler.active, 8);
+    // Never above the surviving/configured ceiling.
+    scaler.observe(100_000_000, 100_000, 5, t0 + Duration::from_millis(1_000));
+    assert_eq!(scaler.active, 5);
+}
+
+#[test]
+fn lane_scaler_scales_down_slowly_only_under_sustained_low_load() {
+    let t0 = Instant::now();
+    let mut scaler = LaneScaler::new(t0);
+    scaler.observe(5_000_000, 4_000, 8, t0 + Duration::from_millis(250));
+    assert_eq!(scaler.active, 8);
+    // Low windows for under the sustain period retire nothing.
+    let mut now = t0 + Duration::from_millis(250);
+    for _ in 0..12 {
+        now += Duration::from_millis(250);
+        scaler.observe(10_000, 10, 8, now);
+    }
+    assert_eq!(scaler.active, 8);
+    // Crossing the sustain period retires exactly one lane.
+    now += Duration::from_millis(250);
+    scaler.observe(10_000, 10, 8, now);
+    assert_eq!(scaler.active, 7);
+}
+
+#[test]
+fn lane_scaler_idle_gap_does_not_scale_down_and_mask_skips_dead_lanes() {
+    let t0 = Instant::now();
+    let mut scaler = LaneScaler::new(t0);
+    scaler.observe(2_500_000, 1_000, 8, t0 + Duration::from_millis(250));
+    assert_eq!(scaler.active, 4);
+    // A burst after a long idle gap is judged on its own window, not
+    // averaged over the idle time into a scale-down.
+    scaler.observe(10_000, 10, 8, t0 + Duration::from_secs(30));
+    assert_eq!(scaler.active, 4);
+    // Routable = first `active` survivors; dead lanes never route.
+    let alive = [false, true, true, false, true, true, true, true];
+    let mask = scaler.routable(&alive);
+    assert_eq!(
+        &mask[..8],
+        &[false, true, true, false, true, true, false, false]
+    );
+    // A two-member pool is unchanged by adaptation.
+    let mut pair = LaneScaler::new(t0);
+    pair.observe(100_000_000, 100_000, 2, t0 + Duration::from_millis(250));
+    assert_eq!(pair.active, 2);
+}

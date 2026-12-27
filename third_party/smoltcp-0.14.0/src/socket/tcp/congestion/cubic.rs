@@ -10,6 +10,10 @@ const C: f64 = 0.4;
 const ALPHA_CUBIC: f64 = 3.0 * (1.0 - BETA_CUBIC) / (1.0 + BETA_CUBIC);
 
 const DEFAULT_MSS: usize = 1024;
+/// Initial congestion window in segments (RFC 6928 / Linux `initcwnd 10`).
+/// These sockets terminate the local leg of a tunnel, so a 2-segment start
+/// needlessly serializes the first round trips of every flow.
+const INITIAL_CWND_SEGMENTS: usize = 10;
 
 #[derive(Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -35,14 +39,14 @@ pub struct Cubic {
 impl Cubic {
     pub fn new() -> Cubic {
         let mut cubic = Cubic {
-            w_max: DEFAULT_MSS * 2,
-            cwnd: DEFAULT_MSS * 2,
+            w_max: DEFAULT_MSS * INITIAL_CWND_SEGMENTS,
+            cwnd: DEFAULT_MSS * INITIAL_CWND_SEGMENTS,
             mss: DEFAULT_MSS,
             rwnd: 64 * DEFAULT_MSS,
             ssthresh: usize::MAX,
             k: 0.0,
-            w_est: (DEFAULT_MSS * 2) as f64,
-            cwnd_prior: DEFAULT_MSS * 2,
+            w_est: (DEFAULT_MSS * INITIAL_CWND_SEGMENTS) as f64,
+            cwnd_prior: DEFAULT_MSS * INITIAL_CWND_SEGMENTS,
 
             recovery_start: None,
             in_fast_recovery: false,
@@ -231,6 +235,21 @@ impl Controller for Cubic {
     }
 
     fn set_mss(&mut self, mss: usize) {
+        // The socket calls this when SYN/SYN-ACK negotiates the remote MSS,
+        // before any data is ACKed. Rescale an untouched initial window so
+        // it stays INITIAL_CWND_SEGMENTS of the negotiated MSS rather than
+        // of the placeholder DEFAULT_MSS.
+        let initial = INITIAL_CWND_SEGMENTS * self.mss;
+        if self.cwnd == initial
+            && self.w_max == initial
+            && self.cwnd_prior == initial
+            && self.w_est == initial as f64
+        {
+            self.cwnd = INITIAL_CWND_SEGMENTS * mss;
+            self.w_max = self.cwnd;
+            self.w_est = self.cwnd as f64;
+            self.cwnd_prior = self.cwnd;
+        }
         self.mss = mss;
         self.recompute_k();
     }
@@ -321,6 +340,24 @@ mod test {
     }
 
     #[test]
+    fn initial_window_is_ten_segments_of_negotiated_mss() {
+        let mut cubic = Cubic::new();
+        assert_eq!(cubic.window(), 10 * MSS);
+        // Negotiating a larger MSS before any ACK rescales the untouched
+        // initial window to ten of those segments.
+        cubic.set_mss(1460);
+        assert_eq!(cubic.window(), 10 * 1460);
+        assert_eq!(cubic.w_max, 10 * 1460);
+        // Once ACKs have moved the window, a later MSS change must not
+        // rescale it back to the initial window.
+        ack(&mut cubic, 1460, Instant::from_millis(0));
+        let grown = cubic.window();
+        assert!(grown > 10 * 1460);
+        cubic.set_mss(MSS);
+        assert_eq!(cubic.window(), grown);
+    }
+
+    #[test]
     fn congestion_avoidance_works() {
         let mut cubic = Cubic::new();
         cubic.set_mss(MSS);
@@ -374,7 +411,7 @@ mod test {
 
         // we enter fast recovery upon minor loss (three duplicate ACKs).
         // ssthresh = flight_size * beta_cubic, cwnd = ssthresh + 3*MSS, recovery_start = now.
-        // w_max = cwnd since the prior w_max (initial 2*MSS) is below cwnd.
+        // w_max = cwnd since the prior w_max (initial 10*MSS) is below cwnd.
         let in_flight = initial_cwnd / 2;
         let expected_ssthresh = (in_flight as f64 * BETA_CUBIC) as usize;
         cubic.on_loss(Instant::from_millis(0), in_flight);
