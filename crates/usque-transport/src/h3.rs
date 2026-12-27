@@ -54,7 +54,10 @@ use crate::socket::{
     DirectEgressLease, SocketPrepareError, SocketProtector, noop_socket_protector,
 };
 use crate::telemetry::{ConnectionAttemptTelemetry, ConnectionEventType};
-use crate::udp_io::{SendDatagram, UDP_ACTOR_DRAIN_LIMIT, UdpReceivePool, is_message_too_long};
+use crate::udp_io::{
+    SendDatagram, UDP_ACTOR_DRAIN_LIMIT, UdpReceivePool, is_message_too_long,
+    is_transient_udp_send_rejection,
+};
 
 // Keep cancellation bounded without giving a continuously ready receive path
 // priority over wire sends and timers. The actor and its scheduling regressions
@@ -93,7 +96,9 @@ const CAPSULE_PROTOCOL_HEADER: &[u8] = b"capsule-protocol";
 const CAPSULE_PROTOCOL_VALUE: &[u8] = b"?1";
 const CONNECTION_ID_LENGTH: usize = 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
-const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
+// Below the common 30s NAT UDP-mapping lifetime, with margin for a
+// delayed tick; 30s exactly races mapping expiry on idle tunnels.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const MAX_IDLE_TIMEOUT_MS: u64 = 90_000;
 const DATAGRAM_SEND_QUEUE_CAPACITY: usize = 1_024;
 const DATAGRAM_RECV_QUEUE_CAPACITY: usize = MAX_PACKET_BATCH_PACKETS;
@@ -122,9 +127,13 @@ pub struct H3Tunnel {
     migration: H3MigrationHandle,
     attempt: Option<ConnectionAttemptTelemetry>,
     packet_budget: watch::Receiver<Option<crate::tcp_packet_budget::H3PacketBudget>>,
+    endpoint: SocketAddr,
 }
 
 impl H3Tunnel {
+    pub(crate) fn endpoint(&self) -> SocketAddr {
+        self.endpoint
+    }
     pub(crate) fn packet_budget(
         &self,
     ) -> watch::Receiver<Option<crate::tcp_packet_budget::H3PacketBudget>> {
@@ -685,6 +694,7 @@ async fn connect_h3_application(
             ),
             attempt: attempt.cloned(),
             packet_budget,
+            endpoint,
         }),
         Ok(Err(_)) => {
             let result = task
@@ -2345,6 +2355,16 @@ async fn send_due_wire_datagrams(
                 to: destination,
             });
         }
+        Err(error) if is_transient_udp_send_rejection(&error) => {
+            // A local firewall/VPN policy rejected the whole flight with
+            // EPERM/EACCES. That is packet loss, not a dead driver: drop the
+            // batch (an error here means nothing was sent) and let QUIC's
+            // probe timeout retransmit. Killing the actor instead also
+            // breaks cooperative cancellation cleanup for racing candidates
+            // whose first flight is rejected before any packet leaves.
+            complete_wire_sends(pending, free_buffers, batch_len, wire_queue, quality);
+            return Ok(WireSendOutcome::Sent);
+        }
         Err(error) => return Err(error.into()),
     };
     if sent > batch_len {
@@ -2570,8 +2590,8 @@ pub(crate) mod tests {
     use usque_core::MasqueKeyPair;
 
     #[test]
-    fn idle_keepalive_remains_thirty_seconds() {
-        assert_eq!(KEEPALIVE_INTERVAL, Duration::from_secs(30));
+    fn idle_keepalive_stays_below_nat_udp_mapping_lifetime() {
+        assert_eq!(KEEPALIVE_INTERVAL, Duration::from_secs(15));
     }
 
     #[test]

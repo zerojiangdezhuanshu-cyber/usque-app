@@ -708,12 +708,25 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   if (rankedRemotes != null && rankedRemotes.isNotEmpty) {
     final rankByKey = <String, int>{
       for (var i = 0; i < rankedRemotes.length; i++)
-        '${rankedRemotes[i].host}:${rankedRemotes[i].port}': i,
+        '${rankedRemotes[i].host}:${rankedRemotes[i].port}'
+            ':${rankedRemotes[i].proto}': i,
     };
     int rankOf(String line) {
       final parts = line.toLowerCase().split(_whitespace);
-      if (parts.length < 3) return rankedRemotes.length;
-      return rankByKey['${parts[1]}:${parts[2]}'] ?? rankedRemotes.length;
+      if (parts.length < 2) return rankedRemotes.length;
+      var port = 1194;
+      var proto = '';
+      for (final token in parts.skip(2)) {
+        final parsed = int.tryParse(token);
+        if (parsed != null) {
+          port = parsed;
+        } else if (token.startsWith('tcp')) {
+          proto = 'tcp';
+        } else if (token.startsWith('udp')) {
+          proto = 'udp';
+        }
+      }
+      return rankByKey['${parts[1]}:$port:$proto'] ?? rankedRemotes.length;
     }
 
     final rankedLines = <(String, int, int)>[
@@ -816,7 +829,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       out.writeln('# fast-io  # Linux/macOS 可取消注释；Windows 不支持');
     }
   } else {
-    if (b.mssfix) out.writeln('mssfix ${b.mtu > 0 ? b.mtu : 1400}');
+    if (b.mssfix) out.writeln('mssfix ${b.mtu > 0 ? b.mtu - 40 : 1360}');
     if (b.tcpNoDelay) out.writeln('tcp-nodelay');
     if (b.mode == 'warp') out.writeln('socks-proxy 127.0.0.1 1080');
   }
@@ -829,10 +842,15 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
     out.writeln('data-ciphers $ciphers');
   }
   if (b.watchdog) {
-    // 看门狗覆盖 keepalive 的 ping 值：早发现死隧道触发重连。
+    // 看门狗与 keepalive 取更灵敏的一组：旧版无条件覆盖会把 aggressive
+    // 的 3/15 放慢成 5/30，死隧道发现反而更晚。
+    final kaParts = ka.split(' ').map(int.parse).toList();
+    final wdPing = isTcp ? 10 : 5;
+    final wdRestart = isTcp ? 60 : 30;
     out
-      ..writeln('ping ${isTcp ? 10 : 5}')
-      ..writeln('ping-restart ${isTcp ? 60 : 30}');
+      ..writeln('ping ${kaParts[0] < wdPing ? kaParts[0] : wdPing}')
+      ..writeln(
+          'ping-restart ${kaParts[1] < wdRestart ? kaParts[1] : wdRestart}');
   }
   if (b.preset == 'antiblock') {
     out
@@ -893,6 +911,331 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   return out.toString();
 }
 
+
+// ---------------------------------------------------------------------------
+// 链式出口专用生成：只写链引擎导入白名单内的指令
+// ---------------------------------------------------------------------------
+
+/// 链引擎（usque-core chain_exit）对 .ovpn 是白名单导入：未知指令、
+/// 重复指令、TCP/UDP 混合 remote、verb>3、tun-mtu<1280、connect-retry
+/// 双参数等一律拒绝。[buildOptimizedOvpn] 面向外部 OpenVPN 客户端，
+/// 含 sndbuf/hand-window/dhcp-option/socks-proxy 等，整份导入链式
+/// 出口必然失败——这正是「Buff 一键拨号连不上」的根源之一。
+/// 本函数生成链引擎可导入的配置：只保留已公开 remote（绝不猜未公开
+/// 协议/端口），双协议公开时只选一族（引擎拒绝混合），Buff 参数只
+/// 落地白名单能表达的，其余如实记入 dropped 告知用户，不写假指令。
+/// 返回 (config, dropped)：dropped 为被丢弃/调整项的人话说明。
+(String, List<String>) buildChainOvpn(String ovpn, OvpnBuffSettings b,
+    {List<OvpnRemote>? rankedRemotes}) {
+  final a = analyzeOvpn(ovpn);
+  final dropped = <String>[];
+  void drop(String item) {
+    if (!dropped.contains(item)) dropped.add(item);
+  }
+
+  // --- remote：单协议族 + 探测排序（只重排已公开） ---
+  String effProto(OvpnRemote r) => effectiveProto(r, a);
+  final families = a.remotes.map(effProto).toSet();
+  var chosenProto = families.isEmpty ? 'udp' : effProto(a.remotes.first);
+  if (families.length > 1) {
+    if (b.preferProto != 'auto' && families.contains(b.preferProto)) {
+      chosenProto = b.preferProto;
+    } else if (rankedRemotes != null && rankedRemotes.isNotEmpty) {
+      chosenProto = effProto(rankedRemotes.first);
+    }
+    drop('配置双公开 TCP/UDP：链引擎只接受单协议，已选 $chosenProto，'
+        '另一族 remote 未导入（不猜协议，只取已公开的一族）');
+  }
+  var remotes = a.remotes.where((r) => effProto(r) == chosenProto).toList();
+  if (rankedRemotes != null && rankedRemotes.isNotEmpty) {
+    final rank = <String, int>{
+      for (var i = 0; i < rankedRemotes.length; i++)
+        '${rankedRemotes[i].host}:${rankedRemotes[i].port}': i,
+    };
+    final indexed = remotes.asMap().entries.toList()
+      ..sort((x, y) {
+        final rx = rank['${x.value.host}:${x.value.port}'] ?? 1 << 30;
+        final ry = rank['${y.value.host}:${y.value.port}'] ?? 1 << 30;
+        return rx != ry ? rx.compareTo(ry) : x.key.compareTo(y.key);
+      });
+    remotes = indexed.map((e) => e.value).toList();
+  }
+  final seenRemote = <String>{};
+  remotes = remotes
+      .where((r) => seenRemote.add('${r.host}:${r.port}'))
+      .take(16)
+      .toList();
+  final isTcp = chosenProto == 'tcp';
+
+  // --- 原配置保留项（白名单内、去重、参数合法才留） ---
+  const allowedCiphers = <String>{
+    'AES-128-CBC', 'AES-256-CBC', 'AES-128-GCM', 'AES-256-GCM',
+    'CHACHA20-POLY1305',
+  };
+  final kept = <String>[];
+  final seen = <String>{};
+  void keep(String name, String line) {
+    if (seen.add(name)) kept.add(line);
+  }
+
+  var inBlock = false;
+  var blockKept = false;
+  var hasClient = false, hasDev = false, hasAuthUserPass = false;
+  String? origCipher, origReneg;
+  for (final raw in ovpn.split(_lineBreaks)) {
+    final line = raw.trim();
+    final lower = line.toLowerCase();
+    if (inBlock) {
+      if (lower.startsWith('</')) {
+        inBlock = false;
+        if (blockKept) kept.add(line);
+      } else if (blockKept) {
+        kept.add(raw);
+      }
+      continue;
+    }
+    if (line.isEmpty || line.startsWith('#') || line.startsWith(';')) continue;
+    if (lower.startsWith('<')) {
+      final name = lower.replaceAll(RegExp(r'[<>]'), '').split(_whitespace).first;
+      inBlock = true;
+      blockKept = const {'ca', 'cert', 'key', 'tls-auth', 'tls-crypt'}
+          .contains(name);
+      if (blockKept && seen.add('block:$name')) {
+        kept.add(line);
+      } else {
+        blockKept = false;
+        if (name != 'connection') {
+          drop('<$name> 内联块链引擎不支持，已丢弃'
+              '${name == 'tls-crypt-v2' ? '（tls-crypt-v2 需换 tls-crypt 配置）' : ''}');
+        }
+      }
+      continue;
+    }
+    final parts = lower.split(_whitespace);
+    final head = parts.first;
+    final args = parts.skip(1).toList();
+    switch (head) {
+      case 'remote':
+      case 'proto':
+      case 'remote-random':
+        break; // 上面统一重发
+      case 'client':
+        hasClient = true;
+        keep(head, head);
+      case 'tls-client':
+        // 链引擎要求 client 指令本身；tls-client+pull 等价转换。
+        keep('pull', 'pull');
+      case 'pull':
+        keep(head, head);
+      case 'dev':
+      case 'dev-type':
+        if (args.length == 1 && args.first == 'tun') {
+          hasDev = true;
+          keep('dev', 'dev tun');
+        } else {
+          drop('dev ${args.join(' ')} 不是 tun，链引擎只支持 tun');
+        }
+      case 'auth-user-pass':
+        hasAuthUserPass = true;
+        if (args.isNotEmpty) drop('auth-user-pass 文件参数已去掉，凭据在链式出口页填');
+      case 'cipher':
+        if (args.length == 1 &&
+            allowedCiphers.contains(args.first.toUpperCase())) {
+          origCipher = args.first.toUpperCase();
+          if (b.cipherPref == 'keep') keep(head, 'cipher $origCipher');
+        } else {
+          drop('cipher ${args.join(' ')} 不在链引擎支持列表，已丢弃');
+        }
+      case 'data-ciphers':
+        if (args.length == 1 &&
+            args.first
+                .toUpperCase()
+                .split(':')
+                .every(allowedCiphers.contains)) {
+          if (b.cipherPref == 'keep') {
+            keep(head, 'data-ciphers ${args.first.toUpperCase()}');
+          }
+        } else {
+          drop('data-ciphers 含不支持的算法，已丢弃');
+        }
+      case 'data-ciphers-fallback':
+        if (args.length == 1 &&
+            allowedCiphers.contains(args.first.toUpperCase()) &&
+            b.cipherPref == 'keep') {
+          keep(head, 'data-ciphers-fallback ${args.first.toUpperCase()}');
+        }
+      case 'auth':
+        if (args.length == 1 &&
+            const {'SHA1', 'SHA256', 'SHA384', 'SHA512'}
+                .contains(args.first.toUpperCase())) {
+          keep(head, 'auth ${args.first.toUpperCase()}');
+        } else {
+          drop('auth ${args.join(' ')} 不支持，已丢弃');
+        }
+      case 'remote-cert-tls':
+        if (args.length == 1 && args.first == 'server') {
+          keep(head, 'remote-cert-tls server');
+        }
+      case 'verify-x509-name':
+        if (args.length == 2 &&
+            const {'name', 'name-prefix', 'subject'}.contains(args.last)) {
+          keep(head, line);
+        } else {
+          drop('verify-x509-name 形式不支持，已丢弃');
+        }
+      case 'tls-version-min':
+        if (b.tlsVersionMin == 'keep' &&
+            args.length == 1 &&
+            const {'1.2', '1.3'}.contains(args.first)) {
+          keep(head, 'tls-version-min ${args.first}');
+        }
+      case 'tls-version-max':
+        if (args.length == 1 && const {'1.2', '1.3'}.contains(args.first)) {
+          keep(head, 'tls-version-max ${args.first}');
+        }
+      case 'key-direction':
+        if (args.length == 1 && const {'0', '1'}.contains(args.first)) {
+          keep(head, 'key-direction ${args.first}');
+        }
+      case 'setenv':
+        if (args.length == 2 &&
+            args.first == 'client_cert' &&
+            const {'0', '1'}.contains(args.last)) {
+          keep(head, 'setenv CLIENT_CERT ${args.last}');
+        } else {
+          drop('setenv ${args.join(' ')} 不支持，已丢弃');
+        }
+      case 'reneg-sec':
+        if (args.length == 1) origReneg = args.first;
+      case 'redirect-gateway':
+        if (b.routeMode == 'keep' &&
+            args.every(const {'def1', 'ipv6', '!ipv4', 'bypass-dhcp', 'bypass-dns'}
+                .contains)) {
+          keep(head, line.toLowerCase());
+        }
+      case 'comp-lzo':
+      case 'compress':
+        drop('压缩指令链引擎不支持（桥内 compression=no），已丢弃；'
+            '服务器强制压缩则连不上，需换配置');
+      case 'dhcp-option':
+        drop('dhcp-option DNS 链内不生效：DNS 由链引擎解析/服务器下发，'
+            'Buff 快速 DNS 只对外部客户端有效');
+      case 'socks-proxy':
+      case 'http-proxy':
+        drop('$head 已丢弃：WARP 承载由链引擎完成，不写代理指令');
+      default:
+        // Buff 管理项下面统一重发，不算丢弃；其余白名单外如实报告。
+        const managed = <String>{
+          'verb', 'connect-timeout', 'connect-retry', 'server-poll-timeout',
+          'ping', 'ping-restart', 'ping-exit', 'keepalive', 'tun-mtu',
+          'mssfix', 'explicit-exit-notify', 'persist-tun', 'persist-key',
+          'nobind', 'auth-nocache', 'resolv-retry', 'route-nopull',
+        };
+        if (!managed.contains(head)) {
+          drop('$head 链引擎白名单外，已丢弃（外部客户端版保留）');
+        }
+    }
+  }
+
+  // --- Buff 参数落地（白名单能表达的；计时器含 WARP 拨号耗时） ---
+  final out = StringBuffer()
+    ..writeln('# ゼロ chain: published remote only, allowlisted directives');
+  if (!hasClient) out.writeln('client');
+  if (!hasDev) out.writeln('dev tun');
+  for (final r in remotes) {
+    out.writeln('remote ${r.host} ${r.port}');
+  }
+  out.writeln('proto ${isTcp ? 'tcp-client' : 'udp'}');
+  if (b.dialStrategy == 'random' && remotes.length > 1) {
+    out.writeln('remote-random');
+  }
+  out.writeln(kept.join('\n'));
+  if (hasAuthUserPass) out.writeln('auth-user-pass');
+  out.writeln('verb ${b.verb.clamp(0, 3)}');
+  // connect-timeout 在桥内映射为整次尝试计时（含 WARP 拨号+TLS），
+  // 8-10s 的快切值会误杀慢拨号：下限 15s，上限 60s。
+  var connectTimeout = b.connectTimeout;
+  if (connectTimeout < 15) {
+    drop('connect-timeout ${b.connectTimeout}s 含 WARP 拨号耗时太短，链内抬到 15s');
+    connectTimeout = 15;
+  }
+  out.writeln('connect-timeout ${connectTimeout.clamp(15, 60)}');
+  out.writeln('connect-retry ${b.reconnect == 'aggressive' ? 1 : 2}');
+  // server-poll 从尝试开始计时（含 WARP 拨号），3-5s 会在首包发出前
+  // 就重启死循环：下限 12s。
+  var serverPoll = b.udpFastReconnect && !isTcp ? 3 : b.serverPoll;
+  if (serverPoll > 0 && serverPoll < 12) {
+    drop('server-poll-timeout ${serverPoll}s 含 WARP 拨号耗时太短，链内抬到 12s');
+    serverPoll = 12;
+  }
+  if (serverPoll > 0) {
+    out.writeln('server-poll-timeout ${serverPoll.clamp(12, 30)}');
+  }
+  out.writeln('resolv-retry infinite');
+  if (b.nobind) out.writeln('nobind');
+  if (b.persist) {
+    out
+      ..writeln('persist-tun')
+      ..writeln('persist-key');
+  }
+  if (b.authNocache) out.writeln('auth-nocache');
+  // Buff 默认 reneg=0 不应覆盖原配置的 reneg-sec（可能是服务器要求）；
+  // 两者都没有则不写，用 OpenVPN3 默认 3600。
+  final reneg = b.reneg > 0
+      ? '${b.reneg}'
+      : (origReneg != null && origReneg != '0' ? origReneg : null);
+  if (reneg != null) out.writeln('reneg-sec $reneg');
+  if (b.tlsVersionMin != 'keep') {
+    out.writeln('tls-version-min ${b.tlsVersionMin}');
+  }
+  if (b.cipherPref != 'keep') {
+    final ciphers = switch (b.cipherPref) {
+      'chacha' => 'CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM',
+      'aesgcm' => 'AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305',
+      _ => 'AES-256-GCM:CHACHA20-POLY1305:AES-128-GCM',
+    };
+    out.writeln('data-ciphers $ciphers');
+    if (origCipher != null) {
+      out.writeln('data-ciphers-fallback $origCipher');
+    }
+  }
+  // 保活：只写 ping/ping-restart 一组（keepalive 在 OpenVPN3 是
+  // push-only 语义，重复写只会互相覆盖）；服务器 push 可再覆盖。
+  var (ping, pingRestart) = switch (b.keepalive) {
+    'aggressive' => isTcp ? (5, 30) : (5, 25),
+    'off' => (30, 180),
+    _ => isTcp ? (10, 60) : (5, 30),
+  };
+  if (b.watchdog) {
+    final wd = isTcp ? (10, 60) : (5, 30);
+    if (wd.$1 < ping) ping = wd.$1;
+    if (wd.$2 < pingRestart) pingRestart = wd.$2;
+  }
+  out
+    ..writeln('ping $ping')
+    ..writeln('ping-restart $pingRestart');
+  if (!isTcp && b.explicitExit) out.writeln('explicit-exit-notify 1');
+  // 双层封装（WARP+OpenVPN）tun-mtu 封顶 1400 防外层分片，下限 1280
+  // 是链引擎白名单下限；mssfix 再留 IP/TCP 头 40。
+  var mtu = b.mtu;
+  if (mtu == 0) {
+    drop('tun-mtu 未设：链内默认 1400 防双层封装分片');
+    mtu = 1400;
+  } else if (mtu < 1280 || mtu > 1400) {
+    drop('tun-mtu $mtu 链内钳到 ${mtu.clamp(1280, 1400)}（白名单下限/双层封装上限）');
+    mtu = mtu.clamp(1280, 1400);
+  }
+  out.writeln('tun-mtu $mtu');
+  if (b.mssfix) out.writeln('mssfix ${mtu - 40}');
+  if (b.routeMode == 'redirect' && !a.hasRouteNopull) {
+    out.writeln('redirect-gateway def1');
+  }
+  if (b.bufKb != 0) {
+    drop('sndbuf/rcvbuf 链内无效（外部传输）：发送队列由桥 tcp-queue-limit 管理');
+  }
+  return (out.toString(), dropped);
+}
+
 // ---------------------------------------------------------------------------
 // 连接前探测结果 / 排序 / MTU 建议 / 失败诊断（纯逻辑，探测在界面层）
 // ---------------------------------------------------------------------------
@@ -922,9 +1265,15 @@ class RemoteProbe {
 /// 常见端口加分，非标准 UDP 端口降权；仍只排已公开 remote。
 const Set<int> _chinaPreferredPorts = <int>{443, 8443, 4443, 1194};
 
-List<RemoteProbe> rankProbes(List<RemoteProbe> probes, {bool china = false}) {
+List<RemoteProbe> rankProbes(List<RemoteProbe> probes,
+    {bool china = false, bool chainViaWarp = false}) {
   final indexed = probes.asMap().entries.toList();
-  int tier(RemoteProbe p) => p.reachable == true ? 0 : (p.reachable == null ? 1 : 2);
+  // 探测是直连视角。WARP 链式时直连不可达可能只是本地封锁、经 WARP
+  // 完全可达，不能把它排到不确定之后甚至等同死节点：可达优先，
+  // 其余保持原顺序（不确定与直连不可达同级）。
+  int tier(RemoteProbe p) => p.reachable == true
+      ? 0
+      : (chainViaWarp ? 1 : (p.reachable == null ? 1 : 2));
   int adjusted(RemoteProbe p) {
     var v = p.latencyMs ?? 1 << 30;
     if (china && p.reachable == true) {

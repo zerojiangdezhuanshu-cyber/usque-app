@@ -23,10 +23,11 @@ fn flows_are_pinned_and_use_every_requested_connection() {
         let mut used = std::collections::HashSet::new();
         for port in 49152..49408 {
             let mut first = packet(port);
-            let lane = router.lane(&first, now).unwrap();
+            let alive = vec![true; count];
+            let lane = router.lane(&first, now, &alive).unwrap();
             first[25] = 7; // TCP sequence changes, not the flow.
             first[33] = 0x11;
-            assert_eq!(router.lane(&first, now), Some(lane));
+            assert_eq!(router.lane(&first, now, &alive), Some(lane));
             used.insert(lane);
         }
         assert_eq!(used.len(), count);
@@ -43,10 +44,10 @@ fn fragments_follow_the_first_fragment_and_expire_without_reassignment() {
     let mut tail = first.clone();
     tail[6..8].copy_from_slice(&1u16.to_be_bytes());
     tail[20..].fill(0);
-    assert_eq!(router.lane(&tail, now), None);
-    let lane = router.lane(&first, now).unwrap();
-    assert_eq!(router.lane(&tail, now), Some(lane));
-    assert_eq!(router.lane(&tail, now + FRAGMENT_IDLE), None);
+    assert_eq!(router.lane(&tail, now, &[true; 6]), None);
+    let lane = router.lane(&first, now, &[true; 6]).unwrap();
+    assert_eq!(router.lane(&tail, now, &[true; 6]), Some(lane));
+    assert_eq!(router.lane(&tail, now + FRAGMENT_IDLE, &[true; 6]), None);
 }
 
 #[test]
@@ -67,11 +68,11 @@ fn ipv6_udp_fragments_keep_the_same_connection() {
     tail[48..].fill(0);
     let mut router = FlowRouter::new(6);
     let now = Instant::now();
-    assert_eq!(router.lane(&tail, now), None);
-    let lane = router.lane(&first, now).unwrap();
-    assert_eq!(router.lane(&tail, now), Some(lane));
+    assert_eq!(router.lane(&tail, now, &[true; 6]), None);
+    let lane = router.lane(&first, now, &[true; 6]).unwrap();
+    assert_eq!(router.lane(&tail, now, &[true; 6]), Some(lane));
     tail[47] ^= 1;
-    assert_eq!(router.lane(&tail, now), None);
+    assert_eq!(router.lane(&tail, now, &[true; 6]), None);
 }
 
 #[test]
@@ -82,14 +83,18 @@ fn fragment_admission_has_a_hard_bound() {
         let mut value = packet(50000);
         value[4..6].copy_from_slice(&(id as u16).to_be_bytes());
         value[6..8].copy_from_slice(&0x2000u16.to_be_bytes());
-        assert!(router.lane(&value, now).is_some());
+        assert!(router.lane(&value, now, &[true; 2]).is_some());
     }
     let mut rejected = packet(50000);
     rejected[4..6].copy_from_slice(&(FRAGMENTS as u16).to_be_bytes());
     rejected[6..8].copy_from_slice(&0x2000u16.to_be_bytes());
-    assert_eq!(router.lane(&rejected, now), None);
+    assert_eq!(router.lane(&rejected, now, &[true; 2]), None);
     assert_eq!(router.fragments.len(), FRAGMENTS);
-    assert!(router.lane(&rejected, now + FRAGMENT_IDLE).is_some());
+    assert!(
+        router
+            .lane(&rejected, now + FRAGMENT_IDLE, &[true; 2])
+            .is_some()
+    );
 }
 
 #[test]
@@ -132,7 +137,7 @@ fn control_and_packet_budget_are_conservative_across_all_members() {
         confirmed: false,
     }));
     assert_eq!(
-        minimum_budget(&[a.clone(), b]),
+        minimum_budget([&a, &b]),
         Some(H3PacketBudget {
             limit: 1200,
             confirmed: false
@@ -140,7 +145,7 @@ fn control_and_packet_budget_are_conservative_across_all_members() {
     );
     first.send_replace(None);
     assert_eq!(
-        minimum_budget(&[a]),
+        minimum_budget([&a]),
         Some(H3PacketBudget {
             limit: 128,
             confirmed: false
@@ -217,7 +222,7 @@ async fn real_tunnel_halves_preserve_affinity_merge_receive_and_stop_every_membe
 }
 
 #[tokio::test]
-async fn one_failed_member_stops_all_six_connections_before_driver_completes() {
+async fn one_failed_member_degrades_the_pool_and_last_failure_stops_it() {
     let mut members = Vec::new();
     let mut peers = Vec::new();
     for _ in 0..6 {
@@ -231,18 +236,83 @@ async fn one_failed_member_stops_all_six_connections_before_driver_completes() {
         (Ipv4Addr::new(172, 16, 0, 2), "2001:db8::2".parse().unwrap()),
     )));
     assert!(pool.migration_handle().is_none());
+    assert!(crate::endpoint_race::RaceConnection::is_alive(&pool));
     let (send, mut receive, driver, _) = pool.into_parts();
+    let mut driver = tokio::spawn(driver.wait());
+    // One member dies: the pool must keep serving on the other five
+    // instead of tearing down a working tunnel.
     drop(peers.pop());
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(
-        tokio::time::timeout(Duration::from_secs(2), driver.wait())
+        tokio::time::timeout(Duration::from_millis(50), &mut driver)
             .await
+            .is_err(),
+        "driver must survive one member failure"
+    );
+    let mut batch = PacketBatch::new();
+    for port in 50000..50016 {
+        batch.push_back(Bytes::from(packet(port))).unwrap();
+    }
+    let sender = tokio::spawn(send.start_owned_batch(batch));
+    let mut accepted = 0;
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+        for peer in &mut peers {
+            if let Some((batch, completion)) = peer.take_outgoing() {
+                accepted += batch.len();
+                let accepted_bytes = batch.bytes();
+                completion
+                    .send(PacketBatchResult {
+                        accepted_bytes,
+                        oversized: Vec::new(),
+                    })
+                    .unwrap();
+            }
+        }
+        if accepted == 16 {
+            break;
+        }
+    }
+    assert_eq!(accepted, 16);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), sender)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .accepted_bytes,
+        16 * 40
+    );
+    // Losing every remaining member stops the pool for supervisor recovery.
+    drop(peers);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), driver)
+            .await
+            .unwrap()
             .unwrap()
             .is_err()
     );
-    for peer in peers {
-        assert!(peer.incoming.is_closed());
-        assert_eq!(peer.budget.receiver_count(), 0);
-    }
     assert!(receive.receive_batch().await.is_err());
-    assert!(send.start_owned_batch(PacketBatch::new()).await.is_err());
+}
+
+#[test]
+fn dead_lane_flows_repin_but_survivor_flows_do_not_move() {
+    let now = Instant::now();
+    let mut router = FlowRouter::new(4);
+    let all_alive = [true; 4];
+    let mut lanes = Vec::new();
+    for port in 49152..49216 {
+        lanes.push(router.lane(&packet(port), now, &all_alive).unwrap());
+    }
+    let dead = lanes[0];
+    let mut alive = all_alive;
+    alive[dead] = false;
+    for (port, lane) in (49152..49216).zip(lanes) {
+        let next = router.lane(&packet(port), now, &alive).unwrap();
+        assert_ne!(next, dead);
+        if lane != dead {
+            assert_eq!(next, lane, "survivor flow moved");
+        }
+    }
+    assert_eq!(router.lane(&packet(50000), now, &[false; 4]), None);
 }

@@ -179,6 +179,7 @@ pub struct H2Tunnel {
     ping_supported: bool,
     quality: NetworkQualityTelemetry,
     attempt: Option<ConnectionAttemptTelemetry>,
+    endpoint: SocketAddr,
 }
 
 impl H2Tunnel {
@@ -192,6 +193,10 @@ impl H2Tunnel {
             .task
             .as_ref()
             .is_some_and(|task| !task.is_finished())
+    }
+
+    pub(crate) fn endpoint(&self) -> SocketAddr {
+        self.endpoint
     }
 
     pub fn into_parts(
@@ -570,6 +575,55 @@ pub(crate) async fn connect_h2_with_cancellation(
     attempt: Option<&ConnectionAttemptTelemetry>,
     cancellation: &CancellationToken,
 ) -> Result<H2Tunnel, TransportError> {
+    connect_h2_with_deadline(
+        endpoint,
+        sni,
+        identity,
+        protector,
+        attempt,
+        cancellation,
+        CONNECT_TIMEOUT,
+    )
+    .await
+}
+
+/// One deadline for the whole handshake. Per-stage timeouts alone let a
+/// peer that stalls each stage in turn (TCP, then TLS, then the HTTP/2
+/// preface/`ready`, which previously had no timeout at all) hold a
+/// candidate for 24s+ or forever, blocking H3->H2/family fallback.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "deadline wrapper mirrors the dialer signature plus the bound"
+)]
+async fn connect_h2_with_deadline(
+    endpoint: SocketAddr,
+    sni: &str,
+    identity: &MasqueTlsIdentity,
+    protector: &dyn SocketProtector,
+    attempt: Option<&ConnectionAttemptTelemetry>,
+    cancellation: &CancellationToken,
+    deadline: Duration,
+) -> Result<H2Tunnel, TransportError> {
+    match timeout(
+        deadline,
+        connect_h2_inner(endpoint, sni, identity, protector, attempt, cancellation),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) if cancellation.is_cancelled() => Err(TransportError::TunnelClosed),
+        Err(_) => Err(TransportError::EndpointTimeout(endpoint)),
+    }
+}
+
+async fn connect_h2_inner(
+    endpoint: SocketAddr,
+    sni: &str,
+    identity: &MasqueTlsIdentity,
+    protector: &dyn SocketProtector,
+    attempt: Option<&ConnectionAttemptTelemetry>,
+    cancellation: &CancellationToken,
+) -> Result<H2Tunnel, TransportError> {
     let expected_generation = protector.network_generation().unwrap_or_default();
     let protecting = protector.prepare_tcp(
         endpoint,
@@ -705,6 +759,7 @@ pub(crate) async fn connect_h2_with_cancellation(
     let mut tunnel =
         h2_tunnel_from_streams(stream, receive, task, quality, flow_control, ping_supported);
     tunnel.attempt = attempt.cloned();
+    tunnel.endpoint = endpoint;
     Ok(tunnel)
 }
 
@@ -991,6 +1046,9 @@ fn h2_tunnel_from_streams(
         ping_supported,
         quality,
         attempt: None,
+        // Replaced by the dialer with the proven endpoint before return;
+        // in-process loopback fixtures never dial it.
+        endpoint: SocketAddr::from(([127, 0, 0, 1], 443)),
     }
 }
 
@@ -1952,6 +2010,35 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn silent_peer_hits_the_overall_h2_handshake_deadline() {
+        // Accepts TCP, then never speaks TLS/HTTP2: previously the
+        // builder handshake and sender.ready() stages were unbounded.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let started = std::time::Instant::now();
+        let result = connect_h2_with_deadline(
+            endpoint,
+            "localhost",
+            &loopback_identity(),
+            crate::socket::noop_socket_protector().as_ref(),
+            None,
+            &CancellationToken::new(),
+            Duration::from_millis(300),
+        )
+        .await;
+        assert!(
+            matches!(result, Err(TransportError::EndpointTimeout(at)) if at == endpoint),
+            "silent peer must time out at the overall deadline"
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        server.abort();
     }
 
     #[test]

@@ -26,7 +26,7 @@ use crate::pmtu::{PmtuController, PmtuPathKey, PmtuRevalidationAction};
 use crate::queue_metrics::QueueMetrics;
 use crate::socket::SocketProtector;
 use crate::telemetry::{ConnectionAttemptTelemetry, ConnectionEventType};
-use crate::udp_io::SendDatagram;
+use crate::udp_io::{SendDatagram, is_transient_udp_send_rejection};
 
 pub(super) const H3_CONTROL_CAPACITY: usize = 1;
 pub(crate) const MIGRATION_TIMEOUT: Duration = Duration::from_secs(3);
@@ -987,6 +987,14 @@ async fn send_candidate_control(
                 // contains no application data. A timed-out control packet is
                 // dropped like ordinary UDP loss; the next bounded probe cycle
                 // retries without touching queued application DATAGRAMs.
+                entry.drop_item();
+                break;
+            }
+            Ok(Err(error)) if is_transient_udp_send_rejection(&error) => {
+                // A local firewall/VPN policy rejected the probe with
+                // EPERM/EACCES; drop it like ordinary UDP loss and let the
+                // next bounded probe cycle retry instead of aborting the
+                // migration on a possibly transient rejection.
                 entry.drop_item();
                 break;
             }

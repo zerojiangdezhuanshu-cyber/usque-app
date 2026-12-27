@@ -1438,48 +1438,72 @@ async fn connect_with_policy(
     if count == 1 {
         return Ok((first, family));
     }
-    let mut member_profile = profile.clone();
-    member_profile.masque_connections = 1;
-    member_profile.transport = match first.transport() {
-        Transport::Http3 => TransportPolicy::Http3,
-        _ => TransportPolicy::Http2,
+    // Extra members only add throughput; the first member is already
+    // verified. They used to be dialed serially, each repeating the full
+    // endpoint policy: with the default count of 8 and an automatic H2
+    // scan of ~1000 candidates, "connecting" could take many minutes
+    // after a working tunnel already existed, and each serial member
+    // could fail the whole set. Dial the proven winner endpoint in
+    // parallel instead, bounded by one deadline, and degrade to however
+    // many members succeed (like the L4 supervisor, which starts on its
+    // first session). No candidate rescan: that is what made extra
+    // members slower and less reliable than the first.
+    let transport = first.transport();
+    let Some(endpoint) = first.endpoint() else {
+        return Ok((first, family));
     };
+    let member_cancellation = telemetry.startup_cancellation().child_token();
+    let sni = profile.endpoint.sni.clone();
+    let mtu = usize::from(profile.mtu);
+    let congestion_control = profile.congestion_control;
+    let member_identity = identity.clone();
+    let features = telemetry.network_quality().features();
+    let extras = collect_parallel_members(
+        usize::from(count - 1),
+        PARALLEL_MEMBER_DEADLINE,
+        PARALLEL_MEMBER_STAGGER,
+        member_cancellation,
+        move |_, cancellation| {
+            let identity = member_identity.clone();
+            let protector = protector.clone();
+            let sni = sni.clone();
+            async move {
+                let child = ConnectionTelemetry::with_features(
+                    crate::CONNECTION_TIMELINE_CAPACITY,
+                    features,
+                );
+                connect_endpoint_cancellable(
+                    transport,
+                    EndpointCandidate::new(endpoint, family),
+                    &sni,
+                    &identity,
+                    mtu,
+                    congestion_control,
+                    protector,
+                    &child,
+                    cancellation,
+                    None,
+                )
+                .await
+            }
+        },
+    )
+    .await;
     let mut members = Vec::with_capacity(usize::from(count));
     members.push(first);
-    for _ in 1..count {
-        let child = ConnectionTelemetry::with_features(
-            crate::CONNECTION_TIMELINE_CAPACITY,
-            telemetry.network_quality().features(),
-        );
-        let result = tokio::select! {
-            biased;
-            _ = telemetry.startup_cancelled() => Err(TransportError::TunnelClosed),
-            result = Box::pin(connect_single_with_policy(&member_profile, identity, protector.clone(), &child)) => result,
-        };
-        match result {
-            Ok((tunnel, _)) => members.push(tunnel),
-            Err(error) => {
-                if telemetry.startup_is_cancelled()
-                    || matches!(error, TransportError::TunnelClosed)
-                {
-                    for member in members {
-                        crate::endpoint_race::RaceConnection::shutdown(member).await;
-                    }
-                    return Err(error);
-                }
-                // Extra members only add throughput. With the default count
-                // raised to the maximum, one failed member must not discard
-                // the already-verified tunnel(s); degrade like the L4
-                // supervisor, which also starts on its first session.
-                tracing::warn!(
-                    %error,
-                    members = members.len(),
-                    requested = count,
-                    "parallel MASQUE member failed; continuing with fewer connections"
-                );
-                break;
-            }
+    members.extend(extras);
+    if telemetry.startup_is_cancelled() {
+        for member in members {
+            crate::endpoint_race::RaceConnection::shutdown(member).await;
         }
+        return Err(TransportError::TunnelClosed);
+    }
+    if members.len() < usize::from(count) {
+        tracing::warn!(
+            members = members.len(),
+            requested = count,
+            "parallel MASQUE members degraded; continuing with fewer connections"
+        );
     }
     if members.len() == 1 {
         return Ok((members.pop().expect("one member"), family));
@@ -1492,6 +1516,80 @@ async fn connect_with_policy(
         ))),
         family,
     ))
+}
+
+/// One extra-member handshake fits inside this (H3/H2 attempts are capped
+/// at 8s); members that miss it are abandoned, not waited on serially.
+const PARALLEL_MEMBER_DEADLINE: Duration = Duration::from_secs(10);
+/// Small stagger so seven handshakes to the same endpoint do not burst
+/// as one flight and trip loss/rate limiting.
+const PARALLEL_MEMBER_STAGGER: Duration = Duration::from_millis(50);
+
+/// Dials `extra` members concurrently and returns the ones that succeed
+/// alive before `deadline`. Failures and deadline misses degrade the set
+/// instead of failing it; late successes are shut down, never leaked.
+async fn collect_parallel_members<T, F, Fut>(
+    extra: usize,
+    deadline: Duration,
+    stagger: Duration,
+    cancellation: CancellationToken,
+    dial: F,
+) -> Vec<T>
+where
+    T: crate::endpoint_race::RaceConnection,
+    F: Fn(usize, CancellationToken) -> Fut + Clone + Send + 'static,
+    Fut: Future<Output = Result<T, TransportError>> + Send + 'static,
+{
+    let mut tasks = tokio::task::JoinSet::new();
+    for index in 0..extra {
+        let dial = dial.clone();
+        let cancellation = cancellation.clone();
+        tasks.spawn(async move {
+            if index > 0 {
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => {
+                        return Err(TransportError::TunnelClosed);
+                    }
+                    _ = sleep(stagger * index as u32) => {}
+                }
+            }
+            dial(index, cancellation).await
+        });
+    }
+    let expires = Instant::now() + deadline;
+    let mut members = Vec::with_capacity(extra);
+    loop {
+        if tasks.is_empty() {
+            break;
+        }
+        let joined = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => break,
+            _ = tokio::time::sleep_until(expires) => break,
+            joined = tasks.join_next() => joined,
+        };
+        match joined {
+            Some(Ok(Ok(member))) if member.is_alive() => members.push(member),
+            Some(Ok(Ok(member))) => member.shutdown().await,
+            Some(Ok(Err(error))) => {
+                tracing::debug!(%error, "parallel MASQUE member dial failed");
+            }
+            Some(Err(error)) => {
+                tracing::debug!(%error, "parallel MASQUE member task failed");
+            }
+            None => break,
+        }
+    }
+    // Deadline or startup cancellation: stop the rest cooperatively and
+    // join them so no socket/lease outlives the returned set.
+    cancellation.cancel();
+    while let Some(joined) = tasks.join_next().await {
+        if let Ok(Ok(member)) = joined {
+            member.shutdown().await;
+        }
+    }
+    members
 }
 
 async fn connect_single_with_policy(
@@ -4032,7 +4130,18 @@ mod tests {
         );
         let cancel_after_first_packet = async {
             let mut packet = [0; 2048];
-            peer.recv_from(&mut packet).await.unwrap();
+            tokio::select! {
+                received = peer.recv_from(&mut packet) => {
+                    received.unwrap();
+                }
+                // A local firewall/sandbox can reject the driver's first UDP
+                // flight with EPERM, so no packet ever reaches the peer even
+                // though the driver is running its handshake. The driver
+                // drops that flight as loss and stays alive, so cancel after
+                // a grace period instead of waiting for a packet that cannot
+                // arrive; the packet normally wins this race immediately.
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+            }
             // A winning sibling cancels this candidate after its driver starts.
             cancellation.cancel();
         };
@@ -4306,6 +4415,56 @@ mod tests {
                 assert_eq!(refreshed.assigned_ipv6.to_string(), "2001:db8::2");
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn parallel_members_are_concurrent_and_degrade_instead_of_failing() {
+        use std::sync::atomic::AtomicUsize;
+        struct Member(Arc<AtomicUsize>);
+        #[async_trait::async_trait]
+        impl crate::endpoint_race::RaceConnection for Member {
+            async fn shutdown(self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+            fn is_alive(&self) -> bool {
+                true
+            }
+        }
+        let shutdowns = Arc::new(AtomicUsize::new(0));
+        let started = Instant::now();
+        // Seven members: five succeed after 3s, one fails, one hangs past
+        // the deadline. Serial dialing would take 15s+ and then fail.
+        let members = collect_parallel_members(
+            7,
+            Duration::from_secs(10),
+            Duration::from_millis(50),
+            CancellationToken::new(),
+            {
+                let shutdowns = shutdowns.clone();
+                move |index, cancellation| {
+                    let shutdowns = shutdowns.clone();
+                    async move {
+                        match index {
+                            5 => Err(TransportError::ConnectTimeout),
+                            6 => {
+                                cancellation.cancelled().await;
+                                Ok(Member(shutdowns))
+                            }
+                            _ => {
+                                sleep(Duration::from_secs(3)).await;
+                                Ok(Member(shutdowns))
+                            }
+                        }
+                    }
+                }
+            },
+        )
+        .await;
+        assert_eq!(members.len(), 5);
+        // Concurrent: bounded by the deadline, not the sum of dials.
+        assert_eq!(started.elapsed(), Duration::from_secs(10));
+        // The late member was shut down, not leaked into the set.
+        assert_eq!(shutdowns.load(Ordering::SeqCst), 1);
     }
 
     #[test]

@@ -37,6 +37,15 @@ impl MasqueTunnel {
             Self::Parallel(tunnel) => tunnel.packet_budget(),
         }
     }
+    /// The proven endpoint of a single-member tunnel, so extra parallel
+    /// members can dial it directly instead of rescanning every candidate.
+    pub(crate) fn endpoint(&self) -> Option<std::net::SocketAddr> {
+        match self {
+            Self::Http3(tunnel) => Some(tunnel.endpoint()),
+            Self::Http2(tunnel) => Some(tunnel.endpoint()),
+            Self::Parallel(_) => None,
+        }
+    }
     pub(crate) fn transport(&self) -> Transport {
         match self {
             Self::Http3(_) => Transport::Http3,

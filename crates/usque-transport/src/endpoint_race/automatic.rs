@@ -111,6 +111,7 @@ where
     let mut h3: VecDeque<_> = h3_targets.iter().copied().collect();
     let mut h3_completed = h3.is_empty();
     let mut h3_restart = None;
+    let mut h3_restarts = 0u32;
     let h2_start = Instant::now()
         + if h3.is_empty() {
             Duration::ZERO
@@ -135,8 +136,14 @@ where
             break;
         }
         if h3.is_empty() && in_flight[0] == 0 && !h3_targets.is_empty() {
-            let restart =
-                h3_restart.get_or_insert_with(|| Instant::now() + recovery::RETRY_INTERVAL);
+            // Restarting the full H3 set every second for the minutes an
+            // H2 scan can take is a retry storm that also steals candidate
+            // slots from H2. Back off like the supervisor does; the first
+            // restart still happens after one second.
+            let restart = h3_restart.get_or_insert_with(|| {
+                h3_restarts = h3_restarts.saturating_add(1);
+                Instant::now() + recovery::retry_backoff(h3_restarts)
+            });
             if Instant::now() >= *restart {
                 h3.extend(h3_targets.iter().copied());
                 h3_restart = None;

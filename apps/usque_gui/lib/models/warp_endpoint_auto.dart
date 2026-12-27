@@ -121,12 +121,16 @@ class WarpEndpointProbe {
     return s;
   }
 
+  /// 真 H3：候选支持 QUIC 且实测有响应（来源已校验）。光 .1/.2 标志
+  /// 不算，QUIC 被封时它实际只能走 H2。
+  bool get quicOk => candidate.h3 && udpResponded == true;
+
   String get label => '${candidate.label} · ${candidate.key}';
   String detail(int? ovpnMs, {bool china = false}) {
     final avg = avgMs;
     if (avg == null) return '不可达（丢包 $lossPercent%）';
     return '延迟 ${avg}ms（p95 ${p95Ms}）· 抖动 ${jitterMs}ms · 丢包 $lossPercent%'
-        '${candidate.h3 ? ' · QUIC${udpResponded == true ? '通' : '未响应'}' : ' · 仅H2'}'
+        '${candidate.h3 ? ' · QUIC${quicOk ? '通' : '未响应'}' : ' · 仅H2'}'
         '${ipv6Ms != null ? ' · IPv6 ${ipv6Ms}ms' : ''}'
         ' · 分 ${score(ovpnMs, china: china).round()}'
         '${ovpnMs != null ? ' · 全路径估 ${(avg + ovpnMs)}ms' : ''}';
@@ -135,13 +139,33 @@ class WarpEndpointProbe {
 
 /// Scores are computed once per probe, not once per comparison: score()
 /// re-derives avg/p95/jitter from the samples on every call.
+/// 稳定 tie-break：同分依次比最低/平均/丢包/抖动/443 优先/端点 key，
+/// 输入顺序不同结果也一致（Dart sort 不稳定，同分乱序会让自动选择跳）。
+int compareWarpProbes(
+    WarpEndpointProbe a, WarpEndpointProbe b, double scoreA, double scoreB) {
+  var c = scoreA.compareTo(scoreB);
+  if (c != 0) return c;
+  c = (a.minMs ?? 1 << 30).compareTo(b.minMs ?? 1 << 30);
+  if (c != 0) return c;
+  c = (a.avgMs ?? 1 << 30).compareTo(b.avgMs ?? 1 << 30);
+  if (c != 0) return c;
+  c = a.lossPercent.compareTo(b.lossPercent);
+  if (c != 0) return c;
+  c = a.jitterMs.compareTo(b.jitterMs);
+  if (c != 0) return c;
+  c = (a.candidate.port == 443 ? 0 : 1)
+      .compareTo(b.candidate.port == 443 ? 0 : 1);
+  if (c != 0) return c;
+  return a.candidate.key.compareTo(b.candidate.key);
+}
+
 List<WarpEndpointProbe> _rankByScore(
   Iterable<WarpEndpointProbe> probes,
   double Function(WarpEndpointProbe probe) scoreOf,
 ) {
   final scored = <(WarpEndpointProbe, double)>[
     for (final probe in probes) (probe, scoreOf(probe)),
-  ]..sort((a, b) => a.$2.compareTo(b.$2));
+  ]..sort((a, b) => compareWarpProbes(a.$1, b.$1, a.$2, b.$2));
   return [for (final entry in scored) entry.$1];
 }
 
@@ -179,13 +203,15 @@ bool warpEndpointDegraded(WarpEndpointProbe current, WarpEndpointProbe best,
     warpShouldSwitch(
         current: current, best: best, ovpnMs: ovpnMs, consecutiveWins: 99);
 
-/// 传输建议：QUIC 通→自动竞速（H3 优先引擎自选）；QUIC 全不通→HTTP/2
-/// （大陆 UDP 封锁）；大陆模式默认 H2 保连接率，QUIC 明显通才自动。
-/// 返回 'automatic' / 'http2' / 'http3'。
-String warpTransportAdvice(List<WarpEndpointProbe> ranked,
-    {bool china = false}) {
-  final quicOk = ranked.any((p) => p.udpResponded == true && p.avgMs != null);
-  if (!quicOk) return 'http2';
+/// 传输建议只看选中的那个节点（不是榜里任意节点 QUIC 通就自动竞速：
+/// 选中 H2 节点却开自动，引擎会对它白等 QUIC 超时）。
+/// 选中节点 QUIC 实测通→自动竞速，偏好 H3→http3，偏好 H2 或 QUIC
+/// 未响应→http2。返回 'automatic' / 'http2' / 'http3'。
+String warpTransportAdvice(WarpEndpointProbe selected,
+    {bool china = false, WarpBuffSettings? settings}) {
+  if (settings?.preferH2 ?? false) return 'http2';
+  if (!selected.quicOk) return 'http2';
+  if (settings?.preferH3 ?? false) return 'http3';
   // H3/H2 自动竞速选更快者（引擎竞速），大陆也不强制 H2 拖速度；
   // 只有用户明确偏好 H2 时才由 Buff 层强制。
   return 'automatic';
@@ -243,14 +269,15 @@ List<WarpEndpointCandidate> warpEndpointCandidatesExpanded(
   final cached = _expandedCandidatesCache;
   if (cached != null) return cached;
   final out = <WarpEndpointCandidate>[];
-  // 真穷举（v2.0）：引擎允许的全部组合——198/199 全段 .0-.255 ×
-  // 全部 7 个端口（443+6 备用，不同端口 anycast 落点不同）= 3584；
-  // IPv6 103/104 ::2-::255 × 443 + ::2/::10/::100 × 备用端口。
-  // 旧版只铺 443 全段、备用端口步进 8，日本低延迟组合可能根本没测到。
+  // 真穷举（v2.0）：引擎允许的全部组合——198/199 全段 × 全部 7 个
+  // 端口（443+6 备用，不同端口 anycast 落点不同）；IPv6 103/104
+  // ::2-::254 × 443 + ::2/::10/::100 × 备用端口。.0（网段地址）与
+  // .255（广播）不是可用端点，排除不浪费探测。旧版只铺 443 全段、
+  // 备用端口步进 8，日本低延迟组合可能根本没测到。
   const ports = <int>[443, 8443, 4443, 2053, 2083, 2087, 2096];
   for (final port in ports) {
     for (final (seg, v6seg) in <(int, int)>[(199, 104), (198, 103)]) {
-      for (var host = 0; host <= 255; host++) {
+      for (var host = 1; host <= 254; host++) {
         out.add(WarpEndpointCandidate('162.159.$seg.$host',
             '2606:4700:$v6seg::$host', port,
             port == 443 ? '$seg.$host' : '$seg.$host · $port',
@@ -259,16 +286,16 @@ List<WarpEndpointCandidate> warpEndpointCandidatesExpanded(
     }
   }
   for (final (seg, v6seg) in <(int, int)>[(199, 104), (198, 103)]) {
-    for (var host = 2; host <= 255; host++) {
+    for (var host = 2; host <= 254; host++) {
       out.add(WarpEndpointCandidate('162.159.$seg.2',
           '2606:4700:$v6seg::$host', 443, 'IPv6 $v6seg::$host',
-          ipv6Only: true));
+          h3: host == 2, ipv6Only: true));
     }
     for (final port in ports.skip(1)) {
       for (final host in <int>[2, 10, 100]) {
         out.add(WarpEndpointCandidate('162.159.$seg.2',
             '2606:4700:$v6seg::$host', port, 'IPv6 $v6seg::$host · $port',
-            ipv6Only: true));
+            h3: host == 2, ipv6Only: true));
       }
     }
   }
@@ -532,21 +559,27 @@ List<String> warpBuffConflicts(WarpBuffSettings w) {
   return out;
 }
 
+/// Buff 偏好调整量（自动选择与 Buff 评分共用）：只认实测——偏好 H2
+/// 只罚真 QUIC 通的节点（QUIC 已被封的 .1/.2 实际走 H2，不罚）；
+/// IPv6 优先认 IPv6 节点本身或 IPv6 可达实测。
+double warpBuffAdjust(WarpEndpointProbe p, WarpBuffSettings w) {
+  var s = 0.0;
+  if (w.preferH2 && p.quicOk) s += 25;
+  if (w.preferH3 && !w.preferH2 && p.quicOk) s -= 25;
+  if (w.prefer443 && p.candidate.port != 443) s += 20;
+  if (w.ipv6Prefer && (p.ipv6Ms != null || p.candidate.ipv6Only)) s -= 15;
+  if (w.jitterGuard) s += p.jitterMs * 1.5;
+  if (w.lossGuard) s += p.lossPercent * 8;
+  return s;
+}
+
 /// Buff 加权评分（越低越好），在基础分上叠加偏好。
 double warpBuffScore(WarpEndpointProbe p, int? ovpnMs, WarpBuffSettings w,
     {bool china = false, String country = ''}) {
-  var s = p.score(ovpnMs, china: china);
+  final s = p.score(ovpnMs, china: china);
   if (s.isInfinite) return s;
-  if (w.preferH2 && p.candidate.h3) s += 25;
-  if (w.preferH3 && !w.preferH2 && p.candidate.h3 && p.udpResponded == true) {
-    s -= 25;
-  }
-  if (w.prefer443 && p.candidate.port != 443) s += 20;
-  if (w.ipv6Prefer && p.ipv6Ms != null) s -= 15;
-  if (w.jitterGuard) s += p.jitterMs * 1.5;
-  if (w.lossGuard) s += p.lossPercent * 8;
-  // v2.0 去掉国家/达标假加分：排名只看实测延迟/抖动/丢包。
-  return s;
+  // v2.0 去掉国家/达标假加分：排名只看实测延迟/抖动/丢包+用户偏好。
+  return s + warpBuffAdjust(p, w);
 }
 
 List<WarpEndpointProbe> rankWarpBuff(List<WarpEndpointProbe> probes,
@@ -559,14 +592,14 @@ List<WarpEndpointProbe> rankWarpBuff(List<WarpEndpointProbe> probes,
   );
 }
 
-/// H2 / H3 分组（手动选择列表）：H3=.1/.2 且 QUIC 有响应或可测；
-/// 其余归 H2。组内已按 Buff 分排序。
+/// H2 / H3 分组（手动选择列表）：H3 只认 QUIC 实测有响应的节点；
+/// .1/.2 但 QUIC 未响应实际只能走 H2，归 H2 组不冒充。组内保序。
 ({List<WarpEndpointProbe> h3, List<WarpEndpointProbe> h2}) warpH2H3Groups(
     List<WarpEndpointProbe> ranked) {
   final h3 = <WarpEndpointProbe>[];
   final h2 = <WarpEndpointProbe>[];
   for (final probe in ranked) {
-    (probe.candidate.h3 ? h3 : h2).add(probe);
+    (probe.quicOk ? h3 : h2).add(probe);
   }
   return (h3: h3, h2: h2);
 }
@@ -583,13 +616,82 @@ Map<String, List<WarpEndpointProbe>> warpCountryGroups(
 }
 
 
-/// 四国节点排名：只留日韩台港 colo，严格延迟升序（最低延迟为主）。
+/// 达标判定：最低、平均、丢包三项都过才算（最低 40 但平均 200/丢包
+/// 60% 的节点不是 ≤50ms 节点，不许混进达标区）。平均容忍 target+50%
+/// （至少 +10ms）给正常抖动留余地，丢包 ≤20%。
+bool warpIsQualified(WarpEndpointProbe p, int targetMs) {
+  final min = p.minMs;
+  final avg = p.avgMs;
+  if (min == null || avg == null) return false;
+  final avgCap = targetMs + (targetMs ~/ 2 > 10 ? targetMs ~/ 2 : 10);
+  return min <= targetMs && avg <= avgCap && p.lossPercent <= 20;
+}
+
+/// 四国目标分：严格延迟 + Buff 偏好调整（自动选择用；纯展示排名不传
+/// settings，保持纯延迟序）。
+double warpTargetScore(WarpEndpointProbe p, WarpBuffSettings w) {
+  final base = warpLatencyScore(p);
+  return base.isInfinite ? base : base + warpBuffAdjust(p, w);
+}
+
+/// 四国节点排名：只留日韩台港 colo，严格延迟升序（最低延迟为主）；
+/// 传 [settings] 时叠加 Buff 偏好（偏好 H2/H3/443/IPv6/抖动/丢包守护）。
 List<WarpEndpointProbe> rankWarpTarget(
-    List<WarpEndpointProbe> probes, Map<String, String> coloByKey) {
+    List<WarpEndpointProbe> probes, Map<String, String> coloByKey,
+    {WarpBuffSettings? settings}) {
   return _rankByScore(
     probes.where((p) => warpIsTargetColo(coloByKey[p.candidate.key])),
-    warpLatencyScore,
+    settings == null
+        ? warpLatencyScore
+        : (p) => warpTargetScore(p, settings),
   );
+}
+
+/// 自动选择排名（分配最优/持续猎取/单独节点/看门狗备用共用）：四国
+/// colo + sameCountry 筛选，达标节点整档优先（硬目标压过偏好），
+/// 档内按延迟+Buff 偏好排，同分稳定 tie-break。
+List<WarpEndpointProbe> warpAutoRanked(List<WarpEndpointProbe> probes,
+    Map<String, String> coloByKey, WarpBuffSettings w) {
+  final pool = probes.where((p) {
+    final country = warpCountryOfColo(coloByKey[p.candidate.key]);
+    if (country == null) return false;
+    return w.sameCountry.isEmpty || country == w.sameCountry;
+  }).toList();
+  pool.sort((a, b) {
+    final qa = warpIsQualified(a, w.targetMs) ? 0 : 1;
+    final qb = warpIsQualified(b, w.targetMs) ? 0 : 1;
+    if (qa != qb) return qa - qb;
+    return compareWarpProbes(
+        a, b, warpTargetScore(a, w), warpTargetScore(b, w));
+  });
+  return pool;
+}
+
+/// 展示序：四国 colo 在前，组内严格延迟升序，同分稳定 tie-break。
+List<WarpEndpointProbe> warpDisplayOrder(
+    List<WarpEndpointProbe> probes, Map<String, String> coloByKey) {
+  final out = List<WarpEndpointProbe>.of(probes);
+  out.sort((a, b) {
+    final ta = warpIsTargetColo(coloByKey[a.candidate.key]) ? 0 : 1;
+    final tb = warpIsTargetColo(coloByKey[b.candidate.key]) ? 0 : 1;
+    if (ta != tb) return ta - tb;
+    return compareWarpProbes(a, b, warpLatencyScore(a), warpLatencyScore(b));
+  });
+  return out;
+}
+
+/// 看门狗备用名单：排名中当前之后的可达节点在前、之前的可达节点
+/// 绕回在后（逐个复测，复测不过换下一个）；当前不在榜则全榜可达。
+List<WarpEndpointProbe> warpFailoverBackups(
+    List<WarpEndpointProbe> ranked, String currentKey) {
+  final reachable =
+      ranked.where((p) => p.avgMs != null).toList(growable: false);
+  final idx = reachable.indexWhere((p) => p.candidate.key == currentKey);
+  if (idx < 0) return reachable;
+  return <WarpEndpointProbe>[
+    ...reachable.sublist(idx + 1),
+    ...reachable.sublist(0, idx),
+  ];
 }
 
 /// 按国家分组（日韩台港固定序），组内延迟升序；空组不出现。
@@ -610,13 +712,13 @@ Map<String, List<WarpEndpointProbe>> warpTargetCountryGroups(
   };
 }
 
-/// 达标节点：四国 colo 且最低延迟 ≤ target（默认 50ms）。其余不算达标，
-/// 界面单独诚实显示，不混进达标区。
+/// 达标节点：四国 colo 且最低/平均/丢包三项达标（默认 ≤50ms）。
+/// 其余不算达标，界面单独诚实显示，不混进达标区。
 List<WarpEndpointProbe> warpQualified(
     List<WarpEndpointProbe> probes, Map<String, String> coloByKey,
     {int targetMs = 50}) {
   return rankWarpTarget(probes, coloByKey)
-      .where((p) => (p.minMs ?? 9999) <= targetMs)
+      .where((p) => warpIsQualified(p, targetMs))
       .toList();
 }
 
@@ -700,6 +802,17 @@ enum WarpWatchdogAction { none, reconnect, failover }
 /// 看门狗判定（纯函数）：意外断开/错误→重连；当前节点连续劣化
 /// （不可达/丢包≥40%/抖动>80ms/延迟>目标3倍）达阈值→切下一个日本节点。
 /// 粘性原则：只是有更好的节点不触发，只有当前真的变差才切。
+/// 看门狗动作后冷却秒数：连续动作指数退避 30→60→120→240→300 封顶，
+/// 防节点间来回跳/重连风暴；健康一轮后计数清零（调用方负责）。
+int warpWatchdogCooldownSeconds(int consecutiveActions) {
+  if (consecutiveActions <= 0) return 0;
+  var seconds = 30;
+  for (var i = 1; i < consecutiveActions && seconds < 300; i++) {
+    seconds *= 2;
+  }
+  return seconds > 300 ? 300 : seconds;
+}
+
 WarpWatchdogAction warpWatchdogDecide({
   required bool expectConnected,
   required bool isConnected,
@@ -710,8 +823,11 @@ WarpWatchdogAction warpWatchdogDecide({
   int lossPercent = 0,
   int consecutiveBad = 0,
   int badThreshold = 2,
+  bool inCooldown = false,
 }) {
-  if (!settings.watchdog || !expectConnected) return WarpWatchdogAction.none;
+  if (!settings.watchdog || !expectConnected || inCooldown) {
+    return WarpWatchdogAction.none;
+  }
   if (isError || !isConnected) {
     return settings.autoReconnect
         ? WarpWatchdogAction.reconnect
@@ -742,11 +858,13 @@ bool warpShouldAutoSwitchTarget({
   required WarpEndpointProbe bestJapan,
   required int targetMs,
 }) {
-  final bestMs = bestJapan.minMs;
-  if (bestMs == null || bestMs > targetMs) return false;
+  // 猎物必须真达标（最低/平均/丢包），最低偶发 40 但平均爆的不能切。
+  if (!warpIsQualified(bestJapan, targetMs)) return false;
+  final bestMs = bestJapan.minMs!;
   if (current == null || current.minMs == null) return true;
   if (current.candidate.key == bestJapan.candidate.key) return false;
-  return current.minMs! > targetMs || current.minMs! - bestMs >= 15;
+  return !warpIsQualified(current, targetMs) ||
+      current.minMs! - bestMs >= 15;
 }
 
 /// MTU 自动选（诚实版：Dart 层无法发 DF 探包测 PMTU，不假装实测）：
@@ -772,7 +890,7 @@ int warpAutoTuneConnections({
 /// v2.0.9 极速探测分工：快筛只负责找候选（高并发竞速、短超时），
 /// 达标判定只认低并发精测（丢首样本、多采样）+ trace 机房，准确度不降。
 /// 核心集先测：缓存命中 + 443 全段 + 备用端口代表主机，约 650 个，
-/// 猎到足够 ≤50ms 就早停，不再把 4600 个全测完才显示。
+/// 猎到足够达标节点就早停，不再把 4098 个全测完才显示。
 bool warpIsCoreCandidate(WarpEndpointCandidate c, Set<String> cachedKeys) {
   if (cachedKeys.contains(c.key)) return true;
   if (c.ipv6Only) {
@@ -784,39 +902,157 @@ bool warpIsCoreCandidate(WarpEndpointCandidate c, Set<String> cachedKeys) {
   return const <int>{1, 2, 3, 5, 10, 20, 50, 100}.contains(host);
 }
 
-/// 探测顺序：缓存（上次好节点大概率还好）→ 443 H3 → 443 → 备用 H3
-/// → 备用 → IPv6；同档按主机号交错两段，避免先测完一整段才轮到另一段。
+/// 探测顺序：缓存（上次好节点，按上次排名序）最先，其余按
+/// 端口×网段×IPv4/IPv6 分桶加权交错——443 桶权重最高，备用端口与
+/// IPv6 每轮都有份，早停/预算耗尽时覆盖面已铺开（旧版 IPv6 排最后，
+/// 预算内根本测不到；同分排序还不稳定）。桶内主机号先 .1/.2（H3），
+/// 其余按步长打散，早期样本就覆盖全段而不是只测小号主机。
 List<WarpEndpointCandidate> warpProbeOrder(
     List<WarpEndpointCandidate> candidates, Set<String> cachedKeys) {
-  int tier(WarpEndpointCandidate c) {
-    if (cachedKeys.contains(c.key)) return 0;
-    if (c.ipv6Only) return 5;
-    if (c.port == 443) return c.h3 ? 1 : 2;
-    return c.h3 ? 3 : 4;
+  final byKey = <String, WarpEndpointCandidate>{
+    for (final c in candidates) c.key: c,
+  };
+  final out = <WarpEndpointCandidate>[];
+  final seen = <String>{};
+  for (final key in cachedKeys) {
+    final c = byKey[key];
+    if (c != null && seen.add(key)) out.add(c);
   }
   int hostOf(WarpEndpointCandidate c) =>
       int.tryParse((c.ipv6Only ? c.ipv6.split('::').last
           : c.ipv4.split('.').last)) ?? 999;
-  final out = List<WarpEndpointCandidate>.of(candidates);
-  out.sort((a, b) {
-    final t = tier(a).compareTo(tier(b));
-    if (t != 0) return t;
-    final h = hostOf(a).compareTo(hostOf(b));
-    if (h != 0) return h;
-    return a.port.compareTo(b.port);
+  String segmentOf(WarpEndpointCandidate c) => c.ipv6Only
+      ? c.ipv6.split(':')[2]
+      : c.ipv4.split('.')[2];
+  int weightOf(WarpEndpointCandidate c) =>
+      c.port == 443 ? (c.ipv6Only ? 3 : 6) : 1;
+  final buckets = <String, List<WarpEndpointCandidate>>{};
+  for (final c in candidates) {
+    if (seen.contains(c.key)) continue;
+    // IPv6 备用端口每段只有 3 个主机，两段合桶避免 IPv6 占比过高；
+    // 桶内同主机号两段相邻，覆盖不丢。
+    final bucketKey = c.ipv6Only && c.port != 443
+        ? 'v6alt/${c.port}'
+        : '${c.ipv6Only}/${c.port}/${segmentOf(c)}';
+    buckets.putIfAbsent(bucketKey, () => <WarpEndpointCandidate>[]).add(c);
+  }
+  final bucketList = buckets.values.toList();
+  for (final bucket in bucketList) {
+    bucket.sort((a, b) {
+      final ha = hostOf(a);
+      final hb = hostOf(b);
+      final pa = ha <= 2 ? ha : 1000 + (ha * 73) % 256;
+      final pb = hb <= 2 ? hb : 1000 + (hb * 73) % 256;
+      final c = pa.compareTo(pb);
+      return c != 0 ? c : a.key.compareTo(b.key);
+    });
+  }
+  bucketList.sort((a, b) {
+    final fa = a.first;
+    final fb = b.first;
+    var c = weightOf(fb).compareTo(weightOf(fa));
+    if (c != 0) return c;
+    c = (fa.ipv6Only ? 1 : 0).compareTo(fb.ipv6Only ? 1 : 0);
+    if (c != 0) return c;
+    c = fa.port.compareTo(fb.port);
+    if (c != 0) return c;
+    return segmentOf(fb).compareTo(segmentOf(fa));
   });
+  final cursor = List<int>.filled(bucketList.length, 0);
+  var remaining =
+      bucketList.fold<int>(0, (sum, bucket) => sum + bucket.length);
+  while (remaining > 0) {
+    for (var i = 0; i < bucketList.length && remaining > 0; i++) {
+      final bucket = bucketList[i];
+      var take = weightOf(bucket.first);
+      while (take > 0 && cursor[i] < bucket.length) {
+        out.add(bucket[cursor[i]++]);
+        take--;
+        remaining--;
+      }
+    }
+  }
   return out;
 }
 
-/// 早停判定：已精测确认的四国达标节点够手动选（≥8）立即停；
+/// 早停判定（国家感知）：已精测确认的达标节点够手动选（≥8）立即停；
 /// ≥3 个且最优达标也停（继续全扫收益低、耗时大）；其余继续扩扫。
+/// 选了单国（sameCountry）时只数该国达标——8 个韩国达标不能让
+/// 「只要日本」的扫描早停。
 bool warpProbeEarlyExit({
   required int qualifiedCount,
   required int? bestQualifiedMs,
   required int targetMs,
+  String sameCountry = '',
+  Map<String, int> qualifiedByCountry = const <String, int>{},
+  Map<String, int> bestMsByCountry = const <String, int>{},
 }) {
-  if (qualifiedCount >= 8) return true;
-  return qualifiedCount >= 3 &&
-      bestQualifiedMs != null &&
-      bestQualifiedMs <= targetMs;
+  var count = qualifiedCount;
+  var best = bestQualifiedMs;
+  if (sameCountry.isNotEmpty && qualifiedByCountry.isNotEmpty) {
+    count = qualifiedByCountry[sameCountry] ?? 0;
+    best = bestMsByCountry[sameCountry];
+  }
+  if (count >= 8) return true;
+  return count >= 3 && best != null && best <= targetMs;
+}
+
+/// 快筛重试判定：超时（可能瞬时丢包/限速）或贴着阈值（刚过目标线、
+/// 刚过入围线）时重试一次取最低；明显快/明显慢不重试浪费时间。
+bool warpQuickRetryWorth(int? ms,
+    {required int targetMs, required int promisingMs}) {
+  if (ms == null) return true;
+  if (ms > targetMs && ms <= targetMs + 40) return true;
+  return ms > promisingMs && ms <= promisingMs + 40;
+}
+
+/// 探测缓存有效期：anycast 落点随线路/时段变，缓存只作秒显与优先
+/// 复测名单，过期（含旧格式无时间戳、未来时间戳）一律丢弃不冒充。
+const int warpProbeCacheTtlMs = 6 * 60 * 60 * 1000;
+bool warpCacheFresh(int? atMs, int nowMs,
+        {int ttlMs = warpProbeCacheTtlMs}) =>
+    atMs != null && atMs <= nowMs && nowMs - atMs <= ttlMs;
+
+/// QUIC Initial 探测包（RFC 9000：Initial 必须填充到 ≥1200 字节，
+/// 旧版 ~79 字节小包会被服务器直接丢弃，QUIC 永远「未响应」）。
+/// 长包头 Initial + version 1 + DCID/SCID + token 0 + length +
+/// packet number 0 + 零填充到 1200。无加密载荷，服务器可能回
+/// Retry/Version Negotiation 或丢弃——有合法响应即证明 UDP/QUIC 通。
+const int warpQuicInitialMinBytes = 1200;
+List<int> warpQuicInitialPacket(List<int> dcid, List<int> scid) {
+  List<int> id8(List<int> id) => List<int>.generate(
+      8, (i) => i < id.length ? id[i] & 0xff : 0);
+  final packet = List<int>.filled(warpQuicInitialMinBytes, 0);
+  packet[0] = 0xc0; // 长包头 + fixed bit + Initial + PN 长度 1
+  packet[4] = 1; // version 1（大端，前三字节已是 0）
+  packet[5] = 8;
+  packet.setRange(6, 14, id8(dcid));
+  packet[14] = 8;
+  packet.setRange(15, 23, id8(scid));
+  packet[23] = 0; // token length
+  final length = warpQuicInitialMinBytes - 26; // PN + 填充
+  packet[24] = 0x40 | (length >> 8); // 2 字节 varint
+  packet[25] = length & 0xff;
+  packet[26] = 0; // packet number
+  return packet;
+}
+
+/// QUIC 响应校验：来源地址+端口必须与目标一致（防其他流量/伪造
+/// 误判通），且是 QUIC 长包头（Initial/Retry/Version Negotiation）。
+bool warpQuicResponseValid({
+  required List<int> data,
+  required String sourceAddress,
+  required int sourcePort,
+  required String targetAddress,
+  required int targetPort,
+}) {
+  if (data.length < 7 || (data[0] & 0x80) == 0) return false;
+  if (sourcePort != targetPort) return false;
+  String norm(String a) {
+    var v = a.trim().toLowerCase();
+    if (v.startsWith('[') && v.endsWith(']')) v = v.substring(1, v.length - 1);
+    if (v.startsWith('::ffff:')) v = v.substring(7);
+    return v;
+  }
+  return norm(sourceAddress) == norm(targetAddress);
 }

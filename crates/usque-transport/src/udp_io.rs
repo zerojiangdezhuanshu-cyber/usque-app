@@ -849,6 +849,26 @@ pub(crate) fn is_message_too_long(error: &io::Error) -> bool {
     false
 }
 
+/// A local firewall, VPN policy, or rate limiter rejected this UDP send
+/// (`EPERM`/`EACCES`, Winsock `WSAEACCES`). The rejection can be transient —
+/// a network switch or a rate-limit window — and QUIC already tolerates the
+/// datagram as loss and retransmits on its probe timeout, so callers drop
+/// the flight instead of killing the connection driver. Only raw OS errors
+/// qualify: a synthesized `PermissionDenied` (for example a peer-routing
+/// mismatch) is a programming error and must stay fatal. A persistent
+/// rejection is still bounded by the connect and liveness deadlines.
+pub(crate) fn is_transient_udp_send_rejection(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    if matches!(error.raw_os_error(), Some(libc::EPERM | libc::EACCES)) {
+        return true;
+    }
+    #[cfg(windows)]
+    if error.raw_os_error() == Some(10_013) {
+        return true;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -900,6 +920,29 @@ mod tests {
 
         assert!(is_message_too_long(&error));
         assert!(!is_message_too_long(&io::Error::from_raw_os_error(22)));
+    }
+
+    #[test]
+    fn only_raw_os_permission_errors_are_transient_udp_send_rejections() {
+        #[cfg(unix)]
+        for code in [libc::EPERM, libc::EACCES] {
+            assert!(is_transient_udp_send_rejection(
+                &io::Error::from_raw_os_error(code)
+            ));
+        }
+        #[cfg(windows)]
+        assert!(is_transient_udp_send_rejection(
+            &io::Error::from_raw_os_error(10_013)
+        ));
+        // A synthesized PermissionDenied has no raw OS error and stays fatal,
+        // as do unrelated OS errors.
+        assert!(!is_transient_udp_send_rejection(&io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "synthesized routing mismatch",
+        )));
+        assert!(!is_transient_udp_send_rejection(
+            &io::Error::from_raw_os_error(22)
+        ));
     }
 
     #[test]

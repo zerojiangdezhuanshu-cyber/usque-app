@@ -29,6 +29,15 @@ pub const SPLIT_DNS_IPV6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1);
 
 const DNS_PORT: u16 = 53;
 const DNS_TIMEOUT: Duration = Duration::from_secs(4);
+/// Fair-share slicing of the shared budget can shrink one attempt below
+/// any realistic resolver RTT (16 servers x 2 query types = 125ms), so
+/// every server "times out" even though the total budget was ample.
+/// Each attempt gets at least this window, bounded by what remains.
+const DNS_MIN_ATTEMPT_WINDOW: Duration = Duration::from_secs(1);
+
+fn dns_attempt_window(remaining: Duration, remaining_steps: u32) -> Duration {
+    (remaining / remaining_steps.max(1)).max(remaining.min(DNS_MIN_ATTEMPT_WINDOW))
+}
 const MAX_IN_FLIGHT: usize = 512;
 const MAX_UDP_MESSAGE: usize = 4096;
 const MAX_TCP_MESSAGE: usize = u16::MAX as usize;
@@ -1948,7 +1957,7 @@ pub async fn resolve_endpoint_preset_aaaa<S: SocketProtector + ?Sized>(
         }
         // Keep one shared budget, but reserve a response window for every
         // remaining resolver. A silent first server must not starve backups.
-        let attempt_deadline = now + remaining / (servers.len() - index) as u32;
+        let attempt_deadline = now + dns_attempt_window(remaining, (servers.len() - index) as u32);
         let response = timeout_at_preset(attempt_deadline, async {
             let response = preset_dns_udp(protector, server, &wire, expected_generation).await?;
             if response_is_truncated(&response) {
@@ -2024,7 +2033,7 @@ pub(crate) async fn resolve_endpoint_hostname_ips<S: SocketProtector + ?Sized>(
             }
             let remaining_steps = total_steps.saturating_sub(step).max(1) as u32;
             step += 1;
-            let attempt_deadline = now + remaining / remaining_steps;
+            let attempt_deadline = now + dns_attempt_window(remaining, remaining_steps);
             let response = timeout_at_preset(attempt_deadline, async {
                 let response =
                     preset_dns_udp(protector, server, &wire, expected_generation).await?;
@@ -2345,6 +2354,28 @@ pub(crate) fn test_cname_response(query: &[u8], targets: &[String]) -> Vec<u8> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn dns_attempt_window_never_slices_below_a_realistic_rtt() {
+        use super::{DNS_MIN_ATTEMPT_WINDOW, dns_attempt_window};
+        use std::time::Duration;
+        // 16 servers x 2 query types over a 4s budget: fair share is
+        // 125ms, below mainland resolver RTTs; the floor must win.
+        assert_eq!(
+            dns_attempt_window(Duration::from_secs(4), 32),
+            DNS_MIN_ATTEMPT_WINDOW
+        );
+        // Few servers keep their larger fair share.
+        assert_eq!(
+            dns_attempt_window(Duration::from_secs(4), 2),
+            Duration::from_secs(2)
+        );
+        // Never exceed what remains.
+        assert_eq!(
+            dns_attempt_window(Duration::from_millis(300), 32),
+            Duration::from_millis(300)
+        );
+    }
+
     #[tokio::test]
     async fn final_dns_uses_and_reuses_tcp_when_udp_has_no_answer() {
         use std::sync::atomic::AtomicUsize;

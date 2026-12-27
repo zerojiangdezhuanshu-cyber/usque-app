@@ -2,9 +2,19 @@
 use std::io;
 use std::net::UdpSocket;
 
+/// Burst headroom for handshake flights and datagram batches. The OS
+/// default UDP receive buffer (~200KiB) drops QUIC packets under the
+/// parallel-member/endpoint-race burst, costing PTO retransmits during
+/// connection setup. Best-effort: sysctl caps may grant less.
+const QUIC_RECV_BUFFER_BYTES: usize = 4 * 1024 * 1024;
+const QUIC_SEND_BUFFER_BYTES: usize = 1024 * 1024;
+
 /// Let DPLPMTUD probe beyond the cached path estimate, but never allow the
 /// kernel to fragment a probe and turn reassembly into false PMTU evidence.
 pub(crate) fn configure_quic_socket(socket: &UdpSocket) -> io::Result<()> {
+    let buffers = socket2::SockRef::from(socket);
+    let _ = buffers.set_recv_buffer_size(QUIC_RECV_BUFFER_BYTES);
+    let _ = buffers.set_send_buffer_size(QUIC_SEND_BUFFER_BYTES);
     let ipv4 = socket.local_addr()?.is_ipv4();
     let (level, name, value) = fragmentation_option(ipv4)?;
     set_option(socket, level, name, value)?;

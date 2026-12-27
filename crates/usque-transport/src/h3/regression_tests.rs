@@ -75,6 +75,7 @@ pub(crate) fn scripted_tunnel_with_generation(
                 generation.is_some(),
             ),
             attempt: None,
+            endpoint: "127.0.0.1:443".parse().unwrap(),
             packet_budget,
         },
         ScriptedTunnelPeer {
@@ -143,6 +144,7 @@ pub(crate) fn tunnel_with_closed_channel(
             false,
         ),
         attempt: None,
+        endpoint: "127.0.0.1:443".parse().unwrap(),
         packet_budget: watch::channel(Some(crate::tcp_packet_budget::H3PacketBudget {
             limit: 1280,
             confirmed: true,

@@ -179,6 +179,41 @@ async fn initial_tcp_reset_matches_softether_protocol_detection() {
 }
 
 #[tokio::test]
+async fn transport_failure_restarts_with_a_new_dial_generation() {
+    // A transient WARP dial failure must not be fatal: OpenVPN3 restarts
+    // and asks the caller to dial again under a new generation, so one
+    // failed dial does not burn the whole candidate.
+    let _serial = SERIAL.lock().await;
+    let mut session = Session::start(&profile(CA), "192.0.2.1:1194".parse().unwrap()).unwrap();
+    let first = timeout(Duration::from_secs(3), async {
+        loop {
+            if let Event::Dial { generation } = session.next_event().await.unwrap() {
+                break generation;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    session.input().transport_failed(first).await.unwrap();
+    let second = timeout(Duration::from_secs(10), async {
+        loop {
+            match session.next_event().await.unwrap() {
+                Event::Dial { generation } => break generation,
+                Event::State { fatal: true, name, .. } => {
+                    panic!("transport failure must not be fatal: {name}")
+                }
+                Event::Stopped => panic!("session stopped after one transport failure"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(second > first, "restart must use a new generation");
+    session.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn memory_tun_reports_effective_local_and_pushed_mtu() {
     let _serial = SERIAL.lock().await;
     for (pushed_mtu, expected, encrypted_key) in [

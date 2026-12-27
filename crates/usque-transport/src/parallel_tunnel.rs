@@ -1,5 +1,8 @@
-//! Bounded, flow-pinned CONNECT-IP connections. A failed member closes the
-//! complete set; the existing supervisor owns recovery and physical generations.
+//! Bounded, flow-pinned CONNECT-IP connections. A failed member degrades
+//! the set to the survivors (flows re-pin only off the dead lane); the
+//! supervisor owns recovery only when the last member is gone. With the
+//! default of eight members, all-or-nothing made pool survival the
+//! product of eight independent survivals.
 use std::collections::HashMap;
 use std::future::poll_fn;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -40,10 +43,25 @@ impl FlowRouter {
         }
     }
 
-    fn lane(&mut self, packet: &[u8], now: Instant) -> Option<usize> {
+    fn lane(&mut self, packet: &[u8], now: Instant, alive: &[bool]) -> Option<usize> {
+        // Surviving lanes keep their indices, so flows pinned to them do
+        // not move when another member dies; only dead-lane flows re-pin.
+        let survivors: Vec<usize> = alive
+            .iter()
+            .enumerate()
+            .filter_map(|(lane, alive)| alive.then_some(lane))
+            .collect();
+        let first = *survivors.first()?;
+        let remap = |lane: usize, hash: u64| {
+            if alive.get(lane).copied().unwrap_or(false) {
+                lane
+            } else {
+                survivors[(hash % survivors.len() as u64) as usize]
+            }
+        };
         match pool_packet_key(packet) {
             Some(PoolPacketKey::Flow { hash, fragment }) => {
-                let lane = (hash % self.count as u64) as usize;
+                let lane = remap((hash % self.count as u64) as usize, hash);
                 if let Some(fragment) = fragment {
                     self.fragments.retain(|_, (_, seen)| {
                         now.saturating_duration_since(*seen) < FRAGMENT_IDLE
@@ -60,9 +78,16 @@ impl FlowRouter {
                 .fragments
                 .get(&fragment)
                 .filter(|(_, seen)| now.saturating_duration_since(*seen) < FRAGMENT_IDLE)
-                .map(|(lane, _)| *lane),
-            // Non-flow control traffic stays on the primary connection.
-            None => Some(0),
+                .map(|(lane, _)| {
+                    if alive.get(*lane).copied().unwrap_or(false) {
+                        *lane
+                    } else {
+                        // Deterministic for every fragment of the datagram.
+                        first
+                    }
+                }),
+            // Non-flow control traffic stays on the primary survivor.
+            None => Some(first),
         }
     }
 }
@@ -117,11 +142,12 @@ fn control_for(path: RuntimePath, addresses: (Ipv4Addr, Ipv6Addr)) -> PeerNetwor
     state
 }
 
-fn minimum_budget(budgets: &[watch::Receiver<Option<H3PacketBudget>>]) -> Option<H3PacketBudget> {
-    if budgets.is_empty() {
-        return None;
-    }
-    Some(budgets.iter().fold(
+fn minimum_budget<'a>(
+    budgets: impl IntoIterator<Item = &'a watch::Receiver<Option<H3PacketBudget>>>,
+) -> Option<H3PacketBudget> {
+    let mut budgets = budgets.into_iter().peekable();
+    budgets.peek()?;
+    Some(budgets.fold(
         H3PacketBudget {
             limit: usize::MAX,
             confirmed: true,
@@ -144,7 +170,7 @@ pub(crate) struct ParallelTunnel {
     addresses: (Ipv4Addr, Ipv6Addr),
     control: watch::Sender<PeerNetworkState>,
     budget: watch::Sender<Option<H3PacketBudget>>,
-    budgets: Vec<watch::Receiver<Option<H3PacketBudget>>>,
+    budgets: Vec<Option<watch::Receiver<Option<H3PacketBudget>>>>,
 }
 
 impl ParallelTunnel {
@@ -160,13 +186,12 @@ impl ParallelTunnel {
             family,
             addresses,
         );
-        let budgets: Vec<_> = members
-            .iter()
-            .filter_map(MasqueTunnel::packet_budget)
-            .collect();
+        // Aligned with members so a dead member's budget stops
+        // constraining the survivors.
+        let budgets: Vec<_> = members.iter().map(MasqueTunnel::packet_budget).collect();
         Self {
             control: watch::channel(control_for(path, addresses)).0,
-            budget: watch::channel(minimum_budget(&budgets)).0,
+            budget: watch::channel(minimum_budget(budgets.iter().flatten())).0,
             members,
             family,
             addresses,
@@ -181,13 +206,16 @@ impl ParallelTunnel {
         self.control.borrow().clone()
     }
     pub(crate) fn packet_budget(&self) -> Option<watch::Receiver<Option<H3PacketBudget>>> {
-        (!self.budgets.is_empty()).then(|| self.budget.subscribe())
+        self.budgets
+            .iter()
+            .any(Option::is_some)
+            .then(|| self.budget.subscribe())
     }
     pub(crate) fn activate_network_quality(&self) {
         self.members[0].activate_network_quality();
     }
     pub(crate) fn is_alive(&self) -> bool {
-        self.members.iter().all(RaceConnection::is_alive)
+        self.members.iter().any(RaceConnection::is_alive)
     }
     pub(crate) async fn shutdown(self) {
         for member in self.members {
@@ -213,28 +241,36 @@ impl ParallelTunnel {
         let mut controls = Vec::new();
         let mut aborts = Vec::new();
         let changed = Arc::new(Notify::new());
-        for member in self.members {
+        for (index, member) in self.members.into_iter().enumerate() {
             let (send, mut read, driver, control) = member.into_parts();
             sends.push(send);
             let control = control.expect("CONNECT-IP member has control state");
             controls.push(control.clone());
             aborts.push(driver.abort_handle());
-            children.spawn(driver.wait());
+            children.spawn(async move { (ChildKind::Member(index), driver.wait().await) });
             let child_cancel = cancel.clone();
             let incoming = incoming.clone();
             children.spawn(async move {
-                loop {
+                let result = loop {
                     let batch = tokio::select! {
                         biased;
-                        _ = child_cancel.cancelled() => return Ok(()),
-                        batch = read.receive_batch() => batch?,
+                        _ = child_cancel.cancelled() => break Ok(()),
+                        batch = read.receive_batch() => match batch {
+                            Ok(batch) => batch,
+                            Err(error) => break Err(error),
+                        },
                     };
                     tokio::select! {
                         biased;
-                        _ = child_cancel.cancelled() => return Ok(()),
-                        result = incoming.send(batch) => result.map_err(|_| TransportError::TunnelClosed)?,
+                        _ = child_cancel.cancelled() => break Ok(()),
+                        result = incoming.send(batch) => {
+                            if result.is_err() {
+                                break Err(TransportError::TunnelClosed);
+                            }
+                        }
                     }
-                }
+                };
+                (ChildKind::Member(index), result)
             });
             let changed = changed.clone();
             let child_cancel = cancel.clone();
@@ -243,16 +279,17 @@ impl ParallelTunnel {
                 loop {
                     tokio::select! {
                         biased;
-                        _ = child_cancel.cancelled() => return Ok(()),
+                        _ = child_cancel.cancelled() => break,
                         result = watch_change(&mut control) => {
                             if result.is_err() { control = None; }
                             changed.notify_one();
                         }
                     }
                 }
+                (ChildKind::Watch, Ok(()))
             });
         }
-        for budget in &self.budgets {
+        for budget in self.budgets.iter().flatten() {
             let mut source = Some(budget.clone());
             let changed = changed.clone();
             let child_cancel = cancel.clone();
@@ -260,13 +297,14 @@ impl ParallelTunnel {
                 loop {
                     tokio::select! {
                         biased;
-                        _ = child_cancel.cancelled() => return Ok(()),
+                        _ = child_cancel.cancelled() => break,
                         result = watch_change(&mut source) => {
                             if result.is_err() { source = None; }
                             changed.notify_one();
                         }
                     }
                 }
+                (ChildKind::Watch, Ok(()))
             });
         }
         drop(incoming);
@@ -274,9 +312,17 @@ impl ParallelTunnel {
         let task = tokio::spawn(async move {
             let mut router = FlowRouter::new(sends.len());
             let mut commands = commands;
+            let mut alive = vec![true; sends.len()];
+            let mut first_failure: Option<TransportError> = None;
             let result = loop {
+                // Control and budget are conservative over survivors only;
+                // a dead member must not restrict the rest forever.
                 let path = allowed_families(
-                    controls.iter().map(|rx| rx.borrow().clone()),
+                    controls
+                        .iter()
+                        .zip(&alive)
+                        .filter(|(_, alive)| **alive)
+                        .map(|(rx, _)| rx.borrow().clone()),
                     transport,
                     self.family,
                     self.addresses,
@@ -291,7 +337,13 @@ impl ParallelTunnel {
                     }
                 });
                 self.budget.send_if_modified(|state| {
-                    let next = minimum_budget(&self.budgets);
+                    let next = minimum_budget(
+                        self.budgets
+                            .iter()
+                            .zip(&alive)
+                            .filter(|(_, alive)| **alive)
+                            .filter_map(|(budget, _)| budget.as_ref()),
+                    );
                     if *state == next {
                         false
                     } else {
@@ -302,27 +354,115 @@ impl ParallelTunnel {
                 tokio::select! {
                     biased;
                     _ = manager_cancel.cancelled() => break Ok(()),
-                    child = children.join_next() => break child_failure(child),
+                    child = children.join_next() => {
+                        if let Some(error) = note_child_exit(
+                            child,
+                            &mut alive,
+                            &mut sends,
+                            &aborts,
+                            &mut first_failure,
+                        ) {
+                            break Err(error);
+                        }
+                    },
                     _ = changed.notified() => {},
                     request = commands.recv() => {
                         let Some(SendRequest { batch, completion }) = request else { break Ok(()); };
                         let path = allowed_families(
-                            controls.iter().map(|rx| rx.borrow().clone()),
+                            controls
+                                .iter()
+                                .zip(&alive)
+                                .filter(|(_, alive)| **alive)
+                                .map(|(rx, _)| rx.borrow().clone()),
                             transport,
                             self.family,
                             self.addresses,
                         );
-                        let send = send_batch(&sends, &mut router, batch, path);
+                        let (result, terminal, died) = {
+                        let send = send_batch(&sends, &mut router, &alive, batch, path);
                         tokio::pin!(send);
-                        let result = tokio::select! {
-                            biased;
-                            _ = manager_cancel.cancelled() => Err(TransportError::TunnelClosed),
-                            child = children.join_next() => child_failure(child).map(|()| PacketBatchResult::default()),
-                            result = &mut send => result,
+                        let mut terminal = None;
+                        // Deaths are recorded, not applied, while the send
+                        // future borrows `sends`/`alive`; they are applied
+                        // as soon as it is dropped below.
+                        let mut died: Vec<(usize, TransportError)> = Vec::new();
+                        let result = loop {
+                            tokio::select! {
+                                biased;
+                                _ = manager_cancel.cancelled() => {
+                                    break Err((TransportError::TunnelClosed, None));
+                                },
+                                child = children.join_next() => match child {
+                                    Some(Ok((ChildKind::Member(lane), result))) => {
+                                        if alive.get(lane).copied().unwrap_or(false) {
+                                            died.push((
+                                                lane,
+                                                result.err().unwrap_or(
+                                                    TransportError::TunnelClosed,
+                                                ),
+                                            ));
+                                        }
+                                        // A lane in this batch may be dead;
+                                        // drop the batch (inner protocols
+                                        // retransmit) and keep the pool.
+                                        break Err((TransportError::TunnelClosed, None));
+                                    }
+                                    Some(Ok((ChildKind::Watch, _))) => {}
+                                    Some(Err(error)) => {
+                                        terminal = Some(TransportError::Driver(
+                                            error.to_string(),
+                                        ));
+                                        break Err((TransportError::TunnelClosed, None));
+                                    }
+                                    None => {
+                                        terminal = Some(TransportError::TunnelClosed);
+                                        break Err((TransportError::TunnelClosed, None));
+                                    }
+                                },
+                                result = &mut send => break result,
+                            }
                         };
-                        let failed = result.is_err();
+                        (result, terminal, died)
+                        };
+                        for (lane, error) in died {
+                            if first_failure.is_none() {
+                                first_failure = Some(TransportError::TunnelClosed);
+                            }
+                            mark_member_dead(lane, &mut alive, &mut sends, &aborts, &error);
+                        }
+                        let result = match result {
+                            Ok(result) => Ok(result),
+                            Err((error, lane)) => {
+                                if let Some(lane) = lane
+                                    && !manager_cancel.is_cancelled()
+                                {
+                                    mark_member_dead(
+                                        lane,
+                                        &mut alive,
+                                        &mut sends,
+                                        &aborts,
+                                        &error,
+                                    );
+                                    if first_failure.is_none() {
+                                        first_failure =
+                                            Some(TransportError::TunnelClosed);
+                                    }
+                                }
+                                Err(error)
+                            }
+                        };
                         let _ = completion.send(result);
-                        if failed { break Err(TransportError::TunnelClosed); }
+                        if manager_cancel.is_cancelled() {
+                            break Ok(());
+                        }
+                        if let Some(error) = terminal {
+                            break Err(error);
+                        }
+                        if !alive.iter().any(|alive| *alive) {
+                            break Err(first_failure
+                                .take()
+                                .unwrap_or(TransportError::TunnelClosed));
+                        }
                     }
                 }
             };
@@ -352,6 +492,64 @@ impl ParallelTunnel {
     }
 }
 
+type ChildExit = Option<Result<(ChildKind, Result<(), TransportError>), tokio::task::JoinError>>;
+
+#[derive(Clone, Copy)]
+enum ChildKind {
+    Member(usize),
+    Watch,
+}
+
+fn mark_member_dead(
+    lane: usize,
+    alive: &mut [bool],
+    sends: &mut [MasqueSendHalf],
+    aborts: &[AbortHandle],
+    error: &TransportError,
+) {
+    if !alive.get(lane).copied().unwrap_or(false) {
+        return;
+    }
+    alive[lane] = false;
+    sends[lane].close();
+    aborts[lane].abort();
+    tracing::warn!(
+        lane,
+        survivors = alive.iter().filter(|alive| **alive).count(),
+        %error,
+        "parallel MASQUE member lost; degrading to survivors"
+    );
+}
+
+/// Records a child exit. Returns `Some` only when the pool itself must
+/// stop: no survivors, an unattributable child panic, or no children.
+fn note_child_exit(
+    child: ChildExit,
+    alive: &mut [bool],
+    sends: &mut [MasqueSendHalf],
+    aborts: &[AbortHandle],
+    first_failure: &mut Option<TransportError>,
+) -> Option<TransportError> {
+    match child {
+        Some(Ok((ChildKind::Member(lane), result))) => {
+            let error = result.err().unwrap_or(TransportError::TunnelClosed);
+            let was_alive = alive.get(lane).copied().unwrap_or(false);
+            mark_member_dead(lane, alive, sends, aborts, &error);
+            if was_alive && first_failure.is_none() {
+                *first_failure = Some(error);
+            }
+            if alive.iter().any(|alive| *alive) {
+                None
+            } else {
+                Some(first_failure.take().unwrap_or(TransportError::TunnelClosed))
+            }
+        }
+        Some(Ok((ChildKind::Watch, _))) => None,
+        Some(Err(error)) => Some(TransportError::Driver(error.to_string())),
+        None => Some(TransportError::TunnelClosed),
+    }
+}
+
 async fn watch_change<T: Clone>(source: &mut Option<watch::Receiver<T>>) -> Result<(), ()> {
     match source {
         Some(source) => source.changed().await.map_err(|_| ()),
@@ -359,22 +557,15 @@ async fn watch_change<T: Clone>(source: &mut Option<watch::Receiver<T>>) -> Resu
     }
 }
 
-fn child_failure(
-    child: Option<Result<Result<(), TransportError>, tokio::task::JoinError>>,
-) -> Result<(), TransportError> {
-    match child {
-        Some(Ok(Err(error))) => Err(error),
-        Some(Err(error)) => Err(TransportError::Driver(error.to_string())),
-        _ => Err(TransportError::TunnelClosed),
-    }
-}
-
+/// On failure, also reports the lane that failed so the manager can
+/// retire just that member instead of the whole pool.
 async fn send_batch(
     sends: &[MasqueSendHalf],
     router: &mut FlowRouter,
+    alive: &[bool],
     mut batch: PacketBatch,
     path: RuntimePath,
-) -> Result<PacketBatchResult, TransportError> {
+) -> Result<PacketBatchResult, (TransportError, Option<usize>)> {
     let mut lanes: Vec<Option<PacketBatch>> = (0..sends.len()).map(|_| None).collect();
     let now = Instant::now();
     while let Some(packet) = batch.pop_front() {
@@ -385,13 +576,13 @@ async fn send_batch(
         } {
             continue;
         }
-        if let Some(lane) = router.lane(&packet, now)
+        if let Some(lane) = router.lane(&packet, now, alive)
             && lanes[lane]
                 .get_or_insert_with(PacketBatch::new)
                 .push_back(packet)
                 .is_err()
         {
-            return Err(TransportError::TunnelClosed);
+            return Err((TransportError::TunnelClosed, Some(lane)));
         }
     }
     let mut pending: Vec<_> = sends
@@ -401,7 +592,7 @@ async fn send_batch(
         .collect();
     let mut result = PacketBatchResult::default();
     poll_fn(|cx| {
-        for future in &mut pending {
+        for (lane, future) in pending.iter_mut().enumerate() {
             if let Some(send) = future
                 && let Poll::Ready(value) = send.as_mut().poll(cx)
             {
@@ -410,7 +601,7 @@ async fn send_batch(
                         result.accepted_bytes += value.accepted_bytes;
                         result.oversized.append(&mut value.oversized);
                     }
-                    Err(error) => return Poll::Ready(Err(error)),
+                    Err(error) => return Poll::Ready(Err((error, Some(lane)))),
                 }
                 *future = None;
             }

@@ -1,6 +1,7 @@
 #include "bridge.h"
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <memory>
@@ -19,9 +20,11 @@ constexpr size_t MAX_PACKETS = 256;
 constexpr size_t MAX_BYTES = 4 * 1024 * 1024;
 constexpr size_t MAX_PACKET = 65535;
 // The pinned Core's default tcp-queue-limit drops plaintext above 64 queued
-// transport packets, for both external TCP and UDP transports. Apply pressure
-// before invoking tun_recv, while retaining the remaining bounded queue budget.
-constexpr size_t MAX_TRANSPORT_PACKETS = 64;
+// transport packets, for both external TCP and UDP transports. The bridge
+// raises the profile limit to 256 (see usque_ovpn_create) and applies
+// backpressure at 128 queued packets, retaining the remaining bounded
+// queue budget for the opposite direction and lifecycle events.
+constexpr size_t MAX_TRANSPORT_PACKETS = 128;
 enum EventKind : uint32_t { DIAL = 1, TRANSPORT = 2, PACKET = 3, NETWORK = 4, STATE = 5, STOPPED = 6 };
 enum InputKind : uint32_t { RECEIVE_TRANSPORT = 1, SEND_IP = 2, TRANSPORT_CONNECTED = 3, TRANSPORT_FAILED = 4 };
 class Transport;
@@ -151,8 +154,17 @@ class Transport final : public TransportClient {
             parent->transport_connecting();
     }
     void fail() {
-        if (!halted)
-            parent->transport_error(Error::TCP_CONNECT_ERROR, "WARP transport unavailable");
+        if (halted)
+            return;
+        // Match the Core's own TCP/UDP clients: a connect failure is
+        // reported as UNDEF so ClientConnect restarts (new Dial generation)
+        // instead of treating it as fatal. A transient WARP dial failure
+        // must not burn the whole candidate/session; the caller's attempt
+        // deadline still bounds total retries. The specific connect error
+        // is recorded in stats only.
+        config.stats->error(config.protocol.is_tcp() ? Error::TCP_CONNECT_ERROR
+                                                     : Error::UDP_CONNECT_ERROR);
+        parent->transport_error(Error::UNDEF, "WARP transport unavailable");
     }
     void receive(const std::vector<uint8_t> &data) {
         if (halted)
@@ -473,7 +485,54 @@ extern "C" usque_ovpn_session *usque_ovpn_create(const uint8_t *config, size_t l
         settings.content.assign(reinterpret_cast<const char *>(config), length);
         settings.serverOverride = remote;
         settings.portOverride = std::to_string(port);
+        // OpenVPN3 ignores the profile's connect-timeout directive; the
+        // only whole-attempt timer is connTimeout, and it starts before
+        // the caller's WARP transport dial. Honour the profile value but
+        // floor it: a Buff "fast failover" 8s would kill handshakes that
+        // merely had a slow WARP dial. Default 30s.
         settings.connTimeout = 30;
+        {
+            bool in_block = false;
+            bool has_server_poll = false, has_queue_limit = false, has_hand_window = false;
+            size_t pos = 0;
+            while (pos < settings.content.size()) {
+                const size_t eol = settings.content.find('\n', pos);
+                const std::string line = settings.content.substr(
+                    pos, (eol == std::string::npos ? settings.content.size() : eol) - pos);
+                pos = eol == std::string::npos ? settings.content.size() : eol + 1;
+                const size_t first = line.find_first_not_of(" \t\r");
+                if (first == std::string::npos || line[first] == '#' || line[first] == ';')
+                    continue;
+                if (line[first] == '<') {
+                    in_block = line.compare(first, 2, "</") != 0;
+                    continue;
+                }
+                if (in_block)
+                    continue;
+                const size_t sep = line.find_first_of(" \t", first);
+                const std::string name = line.substr(first, sep - first);
+                if (name == "server-poll-timeout") has_server_poll = true;
+                else if (name == "tcp-queue-limit") has_queue_limit = true;
+                else if (name == "hand-window") has_hand_window = true;
+                else if (name == "connect-timeout" && sep != std::string::npos) {
+                    const int value = std::atoi(line.c_str() + sep);
+                    if (value > 0)
+                        settings.connTimeout = std::clamp(value, 15, 60);
+                }
+            }
+            // Defaults the profile cannot express through the chain
+            // allowlist. server-poll counts from attempt start, including
+            // the WARP dial, so the Core default of 10s (and Buff's 3-5s)
+            // can restart-loop before the first packet is even sent: 12s.
+            // hand-window must outlive connTimeout. tcp-queue-limit is
+            // the real send-buffer knob for the external transport;
+            // sndbuf/rcvbuf are ignored by OpenVPN3.
+            if (!settings.content.empty() && settings.content.back() != '\n')
+                settings.content += '\n';
+            if (!has_server_poll) settings.content += "server-poll-timeout 12\n";
+            if (!has_hand_window) settings.content += "hand-window 120\n";
+            if (!has_queue_limit) settings.content += "tcp-queue-limit 256\n";
+        }
         settings.tunPersist = false;
         settings.compressionMode = "no";
         // The allowlisted profile always sets a minimum of TLS 1.2 or 1.3.
