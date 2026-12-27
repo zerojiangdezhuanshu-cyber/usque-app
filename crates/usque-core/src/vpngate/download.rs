@@ -225,24 +225,28 @@ pub fn legacy_cache_url(url: &str) -> bool {
     if url == BUNDLED_SOURCE || approved_url(url) {
         return true;
     }
-    // Pre-pool directory caches recorded these exact locations; dropping
-    // them would discard a still-valid catalogue on upgrade.
-    if url
-        == "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/refs/heads/main/data/servers.json"
-        || CDN_HOSTS.iter().any(|host| {
-            url == format!(
-                "https://{host}/gh/GeorgeXie2333/vpngate-list-mirror@latest/data/servers.json"
-            )
-        })
-    {
-        return true;
-    }
     match parse_source_url(url) {
         Some((reference, path)) => {
+            // Pre-pool directory caches recorded data/servers.json under
+            // moving references on every approved host (raw, mirrors,
+            // statically/githack, jsDelivr @main or @latest), sometimes in
+            // refs/heads/main form; dropping any of them would discard a
+            // still-valid catalogue on upgrade. Cache-load only: the
+            // document itself is fully validated before use.
+            let (reference, path) = match (reference, path.strip_prefix("heads/")) {
+                ("refs", Some(rest)) => match rest.split_once('/') {
+                    Some(pair) => pair,
+                    None => return false,
+                },
+                _ => (reference, path),
+            };
             matches!(reference, "main" | "latest")
                 && matches!(
                     path,
-                    "pool/latest.json" | "pool/servers.json" | "pool/countries.json"
+                    "pool/latest.json"
+                        | "pool/servers.json"
+                        | "pool/countries.json"
+                        | "data/servers.json"
                 )
         }
         None => false,
@@ -292,6 +296,9 @@ pub(super) fn now_ms() -> u64 {
 struct RefreshResult {
     generation: u64,
     result: Result<DownloadProgress, DirectoryError>,
+    /// The leader was cancelled through `DirectoryDownloader::cancel`
+    /// (the user's cancel), not only through its own caller's token.
+    cancelled_by_downloader: bool,
 }
 
 /// Shared by desktop and Android. Overlapping requests reuse one refresh result;
@@ -299,6 +306,7 @@ struct RefreshResult {
 pub struct DirectoryDownloader {
     pub(super) store: CatalogueStore,
     generation: AtomicU64,
+    cancel_epoch: AtomicU64,
     refresh: Mutex<RefreshResult>,
     pub(super) progress: watch::Sender<DownloadProgress>,
     cancel: std::sync::Mutex<CancellationToken>,
@@ -312,9 +320,11 @@ impl DirectoryDownloader {
         Self {
             store,
             generation: AtomicU64::new(0),
+            cancel_epoch: AtomicU64::new(0),
             refresh: Mutex::new(RefreshResult {
                 generation: 0,
                 result: Err(DirectoryError::Unavailable),
+                cancelled_by_downloader: false,
             }),
             progress,
             cancel: std::sync::Mutex::new(CancellationToken::new()),
@@ -330,6 +340,7 @@ impl DirectoryDownloader {
         self.progress.borrow().clone()
     }
     pub fn cancel(&self) {
+        self.cancel_epoch.fetch_add(1, Ordering::AcqRel);
         self.cancel
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -342,16 +353,26 @@ impl DirectoryDownloader {
         parent: &CancellationToken,
     ) -> Result<DownloadProgress, DirectoryError> {
         let observed = self.generation.load(Ordering::Acquire);
+        let observed_cancel_epoch = self.cancel_epoch.load(Ordering::Acquire);
         let mut refresh = tokio::select! {
             _ = parent.cancelled() => return Err(DirectoryError::Cancelled),
             guard = self.refresh.lock() => guard,
         };
-        if refresh.generation != observed && refresh.result != Err(DirectoryError::Cancelled) {
+        if refresh.generation != observed
+            && (refresh.result != Err(DirectoryError::Cancelled)
+                // One user cancel must settle every waiter queued before
+                // it; otherwise each waiter reruns a full refresh in turn
+                // after the user already said stop. A caller arriving
+                // after the cancel is a fresh request and still reruns.
+                || (refresh.cancelled_by_downloader
+                    && observed_cancel_epoch < self.cancel_epoch.load(Ordering::Acquire)))
+        {
             return refresh.result.clone();
         }
         // A coalesced leader cancelled by *its* caller must not cancel a
         // waiter whose own token is still live: fall through and run a
         // fresh refresh for this caller instead of sharing Cancelled.
+        let start_cancel_epoch = self.cancel_epoch.load(Ordering::Acquire);
         let cancellation = parent.child_token();
         *self.cancel.lock().unwrap_or_else(|e| e.into_inner()) = cancellation.clone();
         self.progress.send_replace(DownloadProgress::default());
@@ -364,6 +385,8 @@ impl DirectoryDownloader {
             }
         });
         let result = result.map(|()| self.progress());
+        refresh.cancelled_by_downloader = result == Err(DirectoryError::Cancelled)
+            && self.cancel_epoch.load(Ordering::Acquire) != start_cancel_epoch;
         refresh.generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         refresh.result = result.clone();
         result
@@ -923,6 +946,28 @@ mod tests {
         assert!(!approved_url(
             "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/refs/heads/main/data/servers.json"
         ));
+        // The same pre-pool location on the other approved hosts/refs.
+        for url in [
+            "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/data/servers.json",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/data/servers.json",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/refs/heads/main/data/servers.json",
+            "https://cdn.statically.io/gh/GeorgeXie2333/vpngate-list-mirror@main/data/servers.json",
+            "https://rawcdn.githack.com/GeorgeXie2333/vpngate-list-mirror/main/data/servers.json",
+            "https://cdn.jsdelivr.net/gh/GeorgeXie2333/vpngate-list-mirror@main/data/servers.json",
+        ] {
+            assert!(legacy_cache_url(url), "{url}");
+            assert!(!approved_url(url), "{url}");
+        }
+        // A pinned commit or another repo/path stays rejected.
+        assert!(!legacy_cache_url(&format!(
+            "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/{COMMIT}/data/servers.json"
+        )));
+        assert!(!legacy_cache_url(
+            "https://raw.githubusercontent.com/other/repo/main/data/servers.json"
+        ));
+        assert!(!legacy_cache_url(
+            "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/data/other.json"
+        ));
     }
 
     #[test]
@@ -976,6 +1021,37 @@ mod tests {
         let progress = waiter.await.unwrap().unwrap();
         assert_eq!(progress.stage, DownloadStage::Complete);
         assert_eq!(progress.source_url.as_deref(), Some(RAW_URL));
+    }
+
+    #[tokio::test]
+    async fn user_cancel_settles_queued_waiters_without_rerunning() {
+        let directory = tempfile::tempdir().unwrap();
+        let downloader = Arc::new(DirectoryDownloader::new(CatalogueStore::new(
+            directory.path(),
+        )));
+        let http = Arc::new(MockHttp {
+            replies: with_assets([(RAW_URL.into(), reply(80, Ok(fixture())))].into()),
+            ..Default::default()
+        });
+        let warp = Arc::new(warp());
+        let mut tasks = Vec::new();
+        for _ in 0..3 {
+            let downloader = downloader.clone();
+            let http = http.clone();
+            let warp = warp.clone();
+            tasks.push(tokio::spawn(async move {
+                downloader
+                    .refresh(http, warp.as_ref(), &CancellationToken::new())
+                    .await
+            }));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        downloader.cancel();
+        for task in tasks {
+            assert_eq!(task.await.unwrap(), Err(DirectoryError::Cancelled));
+        }
+        // No waiter reran the refresh (which would open the WARP round).
+        assert_eq!(warp.opens.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test(start_paused = true)]

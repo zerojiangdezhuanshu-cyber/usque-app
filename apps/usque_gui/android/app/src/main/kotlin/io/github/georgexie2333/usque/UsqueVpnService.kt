@@ -16,6 +16,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.RemoteException
 import android.os.SystemClock
 import android.service.quicksettings.TileService
@@ -42,6 +43,8 @@ class UsqueVpnService : VpnService() {
         const val ACTION_CONTROL = "com.roi.mono.CONTROL"
         const val ACTION_CONNECT_LAST = "com.roi.mono.CONNECT_LAST"
         const val ACTION_TOGGLE = "com.roi.mono.TOGGLE"
+        const val ACTION_SET_WAKE_LOCK = "com.roi.mono.SET_WAKE_LOCK"
+        const val EXTRA_WAKE_LOCK_ENABLED = "wake_lock_enabled"
         private const val ACTION_RETAIN_TILE_CONNECTION =
             "com.roi.mono.RETAIN_TILE_CONNECTION"
         const val EXTRA_PROFILE_JSON = "profile_json"
@@ -84,6 +87,7 @@ class UsqueVpnService : VpnService() {
         internal const val RECOVERY_PROFILE = "active_profile_json"
         internal const val LAST_PROFILE = "last_profile_json"
         internal const val START_ON_BOOT = "start_on_boot"
+        internal const val WAKE_LOCK_DESIRED = "extreme_wake_lock_desired"
         internal const val TILE_VPN_ACTIVE = "tile_vpn_active"
         internal const val TILE_VPN_PROTECTION_RETAINED = "tile_vpn_protection_retained"
         internal const val TILE_PROTECTION_ACTIVE_ERROR = "TILE_PROTECTION_ACTIVE"
@@ -112,6 +116,7 @@ class UsqueVpnService : VpnService() {
             },
         )
     private val tunnel = AtomicReference<ParcelFileDescriptor?>()
+    private var extremeWakeLock: PowerManager.WakeLock? = null
     private val nativeRuntimeActive = AtomicBoolean()
     private var nativeNetworkGeneration = 0L
     private val nativeStops = NativeStopTracker()
@@ -557,6 +562,24 @@ class UsqueVpnService : VpnService() {
                 return START_NOT_STICKY
             }
         }
+        if (intent?.action == ACTION_SET_WAKE_LOCK) {
+            // The extreme-mode wake lock is owned here, in the :vpn
+            // process, not by MainActivity: releasing it when the UI
+            // activity is destroyed dropped it exactly when the tunnel
+            // had to survive screen-off on its own. Persist the desired
+            // state so tile/boot/always-on starts honour it too, and
+            // only hold the lock while a connection is wanted.
+            val enabled = intent.getBooleanExtra(EXTRA_WAKE_LOCK_ENABLED, false)
+            runCatching {
+                recoveryPreferences.edit().putBoolean(WAKE_LOCK_DESIRED, enabled).commit()
+            }
+            syncWakeLock()
+            if (activeProfileJson.get() == null && !startedConnectionOwner) {
+                stopSelfResult(startId)
+                return START_NOT_STICKY
+            }
+            return START_STICKY
+        }
         startedConnectionOwner = true
         when (intent?.action) {
             ACTION_CONNECT -> {
@@ -586,25 +609,87 @@ class UsqueVpnService : VpnService() {
                 // started-service ownership, independently of a UI binding.
             }
 
-            null -> {
-                val recoveryProfile = recoveryPreferences.getString(RECOVERY_PROFILE, null)
-                val recoveryNeedsVpn =
-                    recoveryProfile != null &&
-                        runCatching { VpnReconfigure.tunnelFrontendEnabled(recoveryProfile) }
-                            .getOrDefault(false)
-                if (
-                    recoveryProfile != null &&
-                    (!recoveryNeedsVpn || VpnService.prepare(this) == null) &&
-                    recoveryProfile.toByteArray(Charsets.UTF_8).size <= MAX_PROFILE_BYTES
-                ) {
-                    beginConnection(recoveryProfile, newSession = false)
-                } else {
+            null, SERVICE_INTERFACE -> {
+                // A null intent is a START_STICKY restart after process
+                // death; SERVICE_INTERFACE is the system starting this
+                // service for Always-on VPN. Neither carries a profile:
+                // resume the recovery profile, and for always-on fall
+                // back to the last profile when a manual disconnect
+                // cleared recovery (otherwise always-on could never
+                // reconnect after reboot). Already running: do not
+                // restart the session under the system start.
+                if (activeProfileJson.get() == null && !restartRecoveryProfile()) {
+                    if (intent?.action == SERVICE_INTERFACE) {
+                        connectLastProfile()
+                    } else {
+                        stopStartedSelf()
+                        return START_NOT_STICKY
+                    }
+                }
+            }
+
+            else -> {
+                // Unknown start actions must not leave a started service
+                // that never promotes to the foreground (the system kills
+                // it, and on newer releases that is a crash). A running
+                // connection keeps its existing foreground state.
+                if (activeProfileJson.get() == null) {
                     stopStartedSelf()
                     return START_NOT_STICKY
                 }
             }
         }
         return START_STICKY
+    }
+
+    private fun restartRecoveryProfile(): Boolean {
+        val recoveryProfile = recoveryPreferences.getString(RECOVERY_PROFILE, null)
+        val recoveryNeedsVpn =
+            recoveryProfile != null &&
+                runCatching { VpnReconfigure.tunnelFrontendEnabled(recoveryProfile) }
+                    .getOrDefault(false)
+        if (
+            recoveryProfile == null ||
+            (recoveryNeedsVpn && VpnService.prepare(this) != null) ||
+            recoveryProfile.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES
+        ) {
+            return false
+        }
+        beginConnection(recoveryProfile, newSession = false)
+        return true
+    }
+
+    /**
+     * Hold the extreme-mode partial wake lock only while the user asked
+     * for it and a connection is wanted. Released on disconnect and
+     * service destruction, so it cannot drain the battery after the
+     * tunnel is gone; re-acquired on every beginConnection, including
+     * tile/boot/always-on starts that never open the UI.
+     */
+    private fun syncWakeLock() {
+        val desired =
+            runCatching { recoveryPreferences.getBoolean(WAKE_LOCK_DESIRED, false) }
+                .getOrDefault(false)
+        if (desired && activeProfileJson.get() != null) {
+            if (extremeWakeLock?.isHeld != true) {
+                extremeWakeLock =
+                    runCatching {
+                        (getSystemService(POWER_SERVICE) as PowerManager)
+                            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "zero:extreme")
+                            .apply {
+                                setReferenceCounted(false)
+                                acquire()
+                            }
+                    }.getOrNull()
+            }
+        } else {
+            releaseWakeLock()
+        }
+    }
+
+    private fun releaseWakeLock() {
+        extremeWakeLock?.let { if (it.isHeld) it.release() }
+        extremeWakeLock = null
     }
 
     override fun onRevoke() {
@@ -642,6 +727,7 @@ class UsqueVpnService : VpnService() {
             recordLog(AndroidLogStore.Event.SERVICE_DESTROYED, phase = snapshotState.phase)
         }
         destroyed = true
+        releaseWakeLock()
         subscriptionRefreshTask?.cancel(false)
         accountHandoff.disconnect()
         networkMonitor.cancelScheduledSelection()
@@ -744,6 +830,7 @@ class UsqueVpnService : VpnService() {
             nativeRuntimeActive.get() && activeProfileJson.get() == profileJson
         ) {
             NativeEngine.wakeRecovery()
+            syncWakeLock()
             return
         }
         val recoveryProfile = if (settingsApplication.busy && !newSession) confirmedSettingsProfile else profileJson
@@ -819,6 +906,7 @@ class UsqueVpnService : VpnService() {
             VpnNotificationController.NOTIFICATION_ID,
             notifications.build(notifications.copyFor("preparing")),
         )
+        syncWakeLock()
         if (networkRecovery) {
             snapshotState.resetForRecovery()
         } else {
@@ -2068,6 +2156,7 @@ class UsqueVpnService : VpnService() {
         runtimeReconfigureInFlight = false
         networkMonitor.bumpGeneration()
         activeProfileJson.set(null)
+        releaseWakeLock()
         val stoppedMode = activeMode.getAndSet(null)
         nativeRuntimeActive.set(false)
         val stopTicket = beginNativeStop(previousLogContext)

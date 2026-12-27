@@ -939,6 +939,18 @@ class _PanelState extends State<Panel> {
   bool _pressed = false;
 
   @override
+  void didUpdateWidget(covariant Panel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A panel that stops being interactive gets no hover/press exit
+    // events; clear them so re-enabling does not resurrect the lift.
+    if (widget.onTap == null) {
+      _hovered = false;
+      _focused = false;
+      _pressed = false;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final UsqueTokens tokens = UsqueTokens.of(context);

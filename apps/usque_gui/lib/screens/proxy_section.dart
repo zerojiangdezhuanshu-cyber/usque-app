@@ -74,10 +74,13 @@ class ProxySectionState extends State<ProxySection> {
     rootName: '/proxy',
     onSubpageChanged: widget.onSubpageChanged,
     onInteractionChanged: widget.onInteractionChanged,
-    builder: (context) => ControllerSelector<UsqueProfile>(
+    // Account id only: activeProfile is a fresh hydrated copy per read,
+    // so selecting it rebuilt the whole Proxy form on every stats tick.
+    // ProxyScreen gates its own rebuilds by signature.
+    builder: (context) => ControllerSelector<String>(
       controller: widget.controller,
       active: (controller) => controller.section == AppSection.proxy,
-      selector: (controller) => controller.activeProfile,
+      selector: (controller) => controller.activeProfileId,
       builder: (context, _) => ProxyScreen(
         controller: widget.controller,
         onOpenChainProxy: () => unawaited(openChainProxy()),

@@ -132,6 +132,11 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
   String? _nodeOperation, _nodeError;
   String _nodeEpoch = '';
   int _offset = 0, _query = 0;
+
+  /// Offset of the page actually in [_directory]. Paging controls move
+  /// [_offset] first and load after; labelling the old rows with the new
+  /// range (or "51–50" on an empty page) misstates what is shown.
+  int _directoryOffset = 0;
   int _refreshGeneration = 0;
   Future<void>? _refreshRequest;
   bool _cancellingRefresh = false;
@@ -307,12 +312,15 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
         return;
       }
       if (_offset > 0 && _offset >= value.total) {
-        _offset = 0;
+        // Pool shrank under us: land on the last page that still has
+        // rows, not back at the first page.
+        _offset = value.total == 0 ? 0 : ((value.total - 1) ~/ 50) * 50;
         await _load(refreshIfOld: refreshIfOld);
         return;
       }
       setState(() {
         _directory = value;
+        _directoryOffset = _offset;
         _fetchError = null;
         if (!startedDuringRefreshRequest &&
             _refreshRequest == null &&
@@ -1246,7 +1254,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    '${strings.get('gate_paging').replaceAll('{current}', '${_directory.total == 0 ? 0 : _offset + 1}–${_offset + _directory.servers.length}').replaceAll('{total}', '${_directory.total}')}'
+                    '${strings.get('gate_paging').replaceAll('{current}', '${_directory.total == 0 || _directory.servers.isEmpty ? 0 : _directoryOffset + 1}–${_directoryOffset + _directory.servers.length}').replaceAll('{total}', '${_directory.total}')}'
                     '${_japanTcpVerifiedOnly ? ' · 本页已验证TCP ${visibleServers.length}/${_directory.servers.length}' : ''}',
                   ),
                   Row(
@@ -1254,14 +1262,13 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
                     children: [
                       IconButton(
                         tooltip: strings.get('gate_previous'),
-                        onPressed: _offset == 0 || _loading || _japanBusy
+                        onPressed:
+                            _directoryOffset == 0 || _loading || _japanBusy
                             ? null
                             : () {
                                 setState(
-                                  () => _offset = (_offset - 50).clamp(
-                                    0,
-                                    _directory.total,
-                                  ),
+                                  () => _offset = (_directoryOffset - 50)
+                                      .clamp(0, _directory.total),
                                 );
                                 unawaited(_load());
                               },
@@ -1270,13 +1277,15 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
                       IconButton(
                         tooltip: strings.get('gate_next'),
                         onPressed:
-                            _offset + _directory.servers.length >=
+                            _directoryOffset + _directory.servers.length >=
                                     _directory.total ||
                                 _loading ||
                                 _japanBusy
                             ? null
                             : () {
-                                setState(() => _offset += 50);
+                                setState(
+                                  () => _offset = _directoryOffset + 50,
+                                );
                                 unawaited(_load());
                               },
                         icon: const Icon(LucideIcons.chevronRight),

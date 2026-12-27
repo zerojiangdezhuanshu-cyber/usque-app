@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -49,9 +50,16 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
   // apps that may never scroll into view janked first paint and held
   // every icon's bytes in memory for the page's lifetime.
   final Set<String> _iconRequested = <String>{};
-  final List<String> _iconQueue = <String>[];
+  final ListQueue<String> _iconQueue = ListQueue<String>();
   int _iconLoadsActive = 0;
   static const int _iconConcurrency = 6;
+
+  /// Queued-but-not-started icon loads kept. A fast scroll through
+  /// hundreds of apps otherwise queues every row it passed, and the
+  /// rows now on screen wait behind all of them; the oldest queued
+  /// requests (furthest from the viewport) are dropped and may be
+  /// re-requested if their row is built again.
+  static const int _iconQueueLimit = 96;
 
   // Memoised [_visible] filter, keyed by everything it reads.
   List<InstalledAppInfo>? _visibleApps;
@@ -108,12 +116,15 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
       return;
     }
     _iconQueue.add(packageName);
+    while (_iconQueue.length > _iconQueueLimit) {
+      _iconRequested.remove(_iconQueue.removeFirst());
+    }
     _pumpIcons();
   }
 
   void _pumpIcons() {
     while (_iconLoadsActive < _iconConcurrency && _iconQueue.isNotEmpty) {
-      final packageName = _iconQueue.removeAt(0);
+      final packageName = _iconQueue.removeFirst();
       _iconLoadsActive++;
       unawaited(
         _loadIcon(packageName).whenComplete(() {
@@ -129,9 +140,16 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
     try {
       bytes = await widget.controller.getAppIcon(packageName);
     } on Object {
-      return; // A missing icon keeps the placeholder tile.
+      // Transient platform failure: forget the request so a later row
+      // rebuild retries instead of pinning the placeholder forever.
+      _iconRequested.remove(packageName);
+      return;
     }
-    if (!mounted || bytes == null) return;
+    if (!mounted) return;
+    if (bytes == null) {
+      _iconRequested.remove(packageName);
+      return;
+    }
     _icons[packageName] = bytes;
     // Icons arrive one by one; batch the updates and repaint only icon
     // tiles, never the whole page per icon.
@@ -559,6 +577,20 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                     child: Image.memory(
                       icon,
                       gaplessPlayback: true,
+                      // Corrupt bytes keep the placeholder instead of
+                      // surfacing Flutter's error box in the row.
+                      errorBuilder: (context, error, stackTrace) =>
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.surfaceContainerHigh,
+                              borderRadius: BorderRadius.circular(
+                                UsqueRadii.chip,
+                              ),
+                            ),
+                            child: const Icon(LucideIcons.layers3, size: 18),
+                          ),
                       // 36dp tile: decode near display size, not full icon.
                       cacheWidth:
                           (36 * MediaQuery.devicePixelRatioOf(context))
@@ -571,9 +603,11 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
           );
         },
       ),
-      title: Text(app.label),
+      title: Text(app.label, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         app.packageName,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: UsqueTheme.mono(
           context,
           size: 11.5,

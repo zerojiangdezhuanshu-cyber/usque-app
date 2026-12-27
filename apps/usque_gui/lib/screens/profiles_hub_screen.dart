@@ -81,14 +81,74 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
     }
   }
 
+  Object? _lastSignature;
+
+  /// Everything build() (and the subscription view below it) reads from
+  /// the controller, as primitives or stable-identity objects. Without
+  /// this gate every stats tick rebuilt the whole hub — scene rows,
+  /// endpoint rows and a jsonEncode of every scene included.
+  Object? _notifySignature() {
+    final scenes = app.scenarios;
+    final subs = app.endpointSubscriptions;
+    return (
+      app.strings.catalogId,
+      app.profilesTab,
+      app.profiles,
+      app.activeProfileId,
+      app.profileIdentityStatuses,
+      app.busy,
+      app.lastError,
+      app.lastNotice,
+      app.keychainAccessPending,
+      app.snapshot.isConnected,
+      app.chainLibraryRevision,
+      app.section,
+      app.uiVisible,
+      scenes.supported,
+      scenes.busy,
+      scenes.catalog,
+      scenes.errorCode,
+      scenes.unconfirmed,
+      scenes.queryUnconfirmed,
+      scenes.pendingOperationId,
+      scenes.runtimeConfirmed,
+      subs.supported,
+      subs.domainEndpointsSupported,
+      subs.probeSupported,
+      subs.connectedTunProbeSupported,
+      subs.catalog,
+      subs.loading,
+      subs.busy,
+      subs.errorCode,
+      subs.lastProbeErrorCode,
+      subs.activeProbeProgress,
+      subs.runningProbeId,
+    );
+  }
+
   void _changed() {
     if (!mounted ||
         widget.gateObservation &&
             (app.section != AppSection.profiles || !app.uiVisible)) {
       return;
     }
+    final signature = _notifySignature();
+    if (signature == _lastSignature) return;
+    _lastSignature = signature;
     setState(() {});
     _refreshExitNames();
+  }
+
+  @override
+  void didUpdateWidget(covariant ProfilesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_changed);
+      app.addListener(_changed);
+      _lastSignature = null;
+      _labelsKey = null;
+      _refreshExitNames();
+    }
   }
 
   @override
@@ -948,6 +1008,7 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _lastSignature = _notifySignature();
     final strings = app.strings, scenes = app.scenarios;
     final available = scenes.supported;
     final state = scenes.catalog;

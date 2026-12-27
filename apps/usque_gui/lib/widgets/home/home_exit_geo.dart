@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -25,17 +27,48 @@ class HomeExitGeoCard extends StatefulWidget {
 class _HomeExitGeoCardState extends State<HomeExitGeoCard> {
   String? _key;
   ExitGeo? _geo;
+  Timer? _retry;
+  int _attempts = 0;
+
+  @override
+  void dispose() {
+    _retry?.cancel();
+    super.dispose();
+  }
 
   void _maybeFetch(bool connected, String? exitIp) {
     final key = connected ? 'on:${exitIp ?? 'self'}' : 'off';
     if (key == _key) return;
     _key = key;
+    _retry?.cancel();
+    _retry = null;
+    _attempts = 0;
     // Exit changed: never keep showing the previous exit's region
     // while the new lookup is in flight.
     _geo = null;
     if (!connected) return;
+    // Fetch after the frame: starting work (and mutating state) inside
+    // build is fragile, and a rebuild burst must not fan out lookups.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _key == key) _fetch(key, exitIp);
+    });
+  }
+
+  void _fetch(String key, String? exitIp) {
+    _attempts++;
     ExitGeoIpinfo.fetch(exitIp: exitIp).then((geo) {
-      if (mounted && _key == key) setState(() => _geo = geo);
+      if (!mounted || _key != key) return;
+      if (geo != null) {
+        setState(() => _geo = geo);
+        return;
+      }
+      // A failed lookup used to hide the card for the whole session on
+      // this exit. Retry a few times with backoff, then stay quiet.
+      if (_attempts >= 4) return;
+      _retry?.cancel();
+      _retry = Timer(Duration(seconds: 5 * _attempts), () {
+        if (mounted && _key == key) _fetch(key, exitIp);
+      });
     });
   }
 
@@ -46,7 +79,9 @@ class _HomeExitGeoCardState extends State<HomeExitGeoCard> {
         active: (app) => app.section == AppSection.home,
         selector: (app) => (
           connected: app.snapshot.isConnected,
-          ip: app.snapshot.exit.ipv4,
+          // IPv6-only exits must key the lookup too, or an exit change
+          // with no IPv4 keeps showing the previous exit's region.
+          ip: app.snapshot.exit.ipv4 ?? app.snapshot.exit.ipv6,
         ),
         builder: (context, view) {
           _maybeFetch(view.connected, view.ip);
@@ -94,11 +129,20 @@ class _HomeExitGeoCardState extends State<HomeExitGeoCard> {
                       ],
                     ),
                   ),
-                  if (geo.ip != null)
-                    Text(
-                      geo.ip!,
-                      style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                  if (geo.ip != null) ...[
+                    const SizedBox(width: UsqueSpace.s),
+                    Flexible(
+                      child: Text(
+                        geo.ip!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.end,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: muted,
+                        ),
+                      ),
                     ),
+                  ],
                 ],
               ),
             ),

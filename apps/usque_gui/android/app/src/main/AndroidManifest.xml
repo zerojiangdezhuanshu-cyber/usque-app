@@ -83,8 +83,8 @@
             <!-- Without this the system never offers Always-on VPN (and its
                  lockdown/kill-switch) for this service in Settings, even
                  though the app links users there. A system always-on start
-                 arrives as a null intent, handled by recovery-profile
-                 restart in onStartCommand. -->
+                 arrives with the SERVICE_INTERFACE action and is handled
+                 by recovery/last-profile restart in onStartCommand. -->
             <meta-data
                 android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
                 android:value="true" />

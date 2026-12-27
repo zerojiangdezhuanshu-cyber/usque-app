@@ -485,17 +485,23 @@ class _ShellScreenState extends State<ShellScreen> {
         final section = view.section;
         final sections = controller.availableSections;
         final strings = controller.strings;
-        final labels = <String>[
-          strings.get('nav_home'),
-          strings.get('nav_profiles'),
-          strings.get('nav_proxy'),
-          strings.get('nav_settings'),
-        ];
+        // Keyed by section: a fixed-position list silently mislabels
+        // every destination after any section the shell stops offering.
+        String navLabel(AppSection value) => strings.get(switch (value) {
+          AppSection.home => 'nav_home',
+          AppSection.profiles => 'nav_profiles',
+          AppSection.proxy => 'nav_proxy',
+          AppSection.settings => 'nav_settings',
+        });
+        String fullLabel(AppSection value) => strings.get(switch (value) {
+          AppSection.home => 'home',
+          AppSection.profiles => 'profiles',
+          AppSection.proxy => 'proxy',
+          AppSection.settings => 'settings',
+        });
+        final labels = <String>[for (final value in sections) navLabel(value)];
         final fullLabels = <String>[
-          strings.get('home'),
-          strings.get('profiles'),
-          strings.get('proxy'),
-          strings.get('settings'),
+          for (final value in sections) fullLabel(value),
         ];
         final pages = <Widget>[
           // Home subscribes per block, so it takes the controller directly.
@@ -553,14 +559,40 @@ class _ShellScreenState extends State<ShellScreen> {
                     bool busy,
                     String? error,
                     String? notice,
-                    UsqueProfile profile,
+                    // Primitives, never activeProfile itself: it is a
+                    // freshly hydrated copy on every read, so identity
+                    // equality rebuilt Settings on every stats tick.
+                    bool autoConnect,
+                    bool killSwitch,
+                    int geoDirectCount,
+                    int bypassRuleCount,
+                    bool networkShortcutsLocked,
+                    String? networkMessage,
+                    bool networkCanReconnect,
+                    bool networkUnconfirmed,
+                    String? networkSaveError,
+                    Object? networkStatus,
+                    bool networkCanRefresh,
+                    bool networkRefreshing,
+                    PerAppMode perAppMode,
+                    int perAppIncluded,
+                    int perAppBypassed,
+                    bool canRefreshRecents,
+                    bool canSetHideFromRecents,
+                    bool macosServiceBusy,
+                    bool onboardingComplete,
+                    int onboardingStep,
                   })
                 >(
                   key: const ValueKey<String>('settings-controller-selector'),
                   controller: controller,
                   active: (controller) =>
                       controller.section == AppSection.settings,
-                  selector: (controller) => (
+                  selector: (controller) {
+                    // One hydrated copy per notification, not one per
+                    // field read below.
+                    final profile = controller.activeProfile;
+                    return (
                     theme: controller.themePreference,
                     locale: controller.localePreference,
                     startOnBoot: controller.startOnBoot,
@@ -584,8 +616,37 @@ class _ShellScreenState extends State<ShellScreen> {
                     busy: controller.busy,
                     error: controller.lastError,
                     notice: controller.lastNotice,
-                    profile: controller.activeProfile,
-                  ),
+                    autoConnect: profile.autoConnect,
+                    killSwitch: profile.killSwitch,
+                    geoDirectCount:
+                        profile.geoDirectCountries.length,
+                    bypassRuleCount:
+                        profile.routing.rules.length +
+                        profile.bypassCidrs.length +
+                        profile.bypassDomains.length,
+                    networkShortcutsLocked:
+                        controller.networkShortcutsLocked,
+                    networkMessage: controller.networkSettingsMessage,
+                    networkCanReconnect:
+                        controller.networkSettingsCanReconnect,
+                    networkUnconfirmed:
+                        controller.networkSettings.unconfirmed,
+                    networkSaveError: controller.networkSettings.saveError,
+                    networkStatus: controller.networkSettings.state?.status,
+                    networkCanRefresh: controller.networkSettings.canRefresh,
+                    networkRefreshing: controller.networkSettings.refreshing,
+                    perAppMode: controller.perAppProxy.mode,
+                    perAppIncluded:
+                        controller.perAppProxy.packageNames.length,
+                    perAppBypassed:
+                        controller.perAppProxy.bypassPackageNames.length,
+                    canRefreshRecents: controller.canRefreshRecents,
+                    canSetHideFromRecents: controller.canSetHideFromRecents,
+                    macosServiceBusy: controller.macosServiceBusy,
+                    onboardingComplete: controller.onboardingComplete,
+                    onboardingStep: controller.onboardingStep,
+                    );
+                  },
                   builder: (context, _) =>
                       SettingsScreen(controller: controller),
                 ),

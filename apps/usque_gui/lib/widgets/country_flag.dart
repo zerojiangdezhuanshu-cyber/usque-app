@@ -38,6 +38,9 @@ class CountryFlag extends StatelessWidget {
                   child: Image.asset(
                     'assets/flags/w80/$code.png',
                     fit: BoxFit.contain,
+                    // Recycled rows keep the previous flag until the new
+                    // one decodes instead of flashing the placeholder.
+                    gaplessPlayback: true,
                     // Decode at display size, not the asset's full width:
                     // rows of flags otherwise hold/rasterise oversized
                     // bitmaps while scrolling.

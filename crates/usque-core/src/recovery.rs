@@ -8,22 +8,23 @@ pub const H3_CANDIDATE_LIMIT: usize = 8;
 pub const H2_CANDIDATE_LIMIT: usize = 10;
 pub const TRANSPORT_RACE_DELAY: Duration = Duration::from_millis(250);
 
-/// 重连退避：前 3 次失败固定 1 秒（快速恢复），之后指数退避 2/4/8/16 秒，
+/// 重连退避：前 3 次失败约 1 秒（快速恢复），之后指数退避 2/4/8/16 秒，
 /// 上限 30 秒。attempt 为连续失败次数（从 1 起，0 按第 1 次处理）。
-/// 抖动（0-500ms）由 attempt 与进程级种子共同生成，不引入 rand 依赖：
-/// 同一进程内确定性、单调不减，不同客户端/进程则错开，避免网络恢复
-/// 瞬间所有客户端在同一毫秒同步重试。封顶档为 29.5-30 秒，同样带抖动。
+/// 抖动由 attempt 与进程级种子共同生成，不引入 rand 依赖：同一进程内
+/// 确定性，不同客户端/进程则错开，避免网络恢复瞬间所有客户端在同一
+/// 毫秒同步重试。快速档只加 0-100ms 小抖动，不拖慢恢复；封顶档为
+/// 29.5-30 秒且逐 attempt 变化——若封顶抖动是进程级常量，同时失败的
+/// 客户端会以完全相同的周期无限期同步重试。封顶档因此不保证单调，
+/// 但始终落在 29.5-30 秒内；封顶之前单调不减。
 pub fn retry_backoff(attempt: u32) -> Duration {
     if attempt <= 3 {
-        return RETRY_INTERVAL;
+        return RETRY_INTERVAL + Duration::from_millis(jitter_ms(attempt.max(1)) / 5);
     }
     // attempt=4 -> 2s, 5 -> 4s, 6 -> 8s, 7 -> 16s, >=8 -> 30s 封顶。
     let shift = (attempt - 3).min(5);
     let base_secs = (1u64 << shift).min(30);
     if base_secs >= 30 {
-        // 封顶档抖动固定为进程级常量（取 attempt=8 的值）：逐 attempt
-        // 变化会让退避非单调（29.9s -> 29.6s），破坏单调不减保证。
-        return Duration::from_millis(29_500 + jitter_ms(8));
+        return Duration::from_millis(29_500 + jitter_ms(attempt));
     }
     let jitter_ms = jitter_ms(attempt);
     Duration::from_secs(base_secs) + Duration::from_millis(jitter_ms)
@@ -63,13 +64,15 @@ mod tests {
 
     #[test]
     fn retry_backoff_fast_then_exponential_capped() {
-        // 前 3 次固定 1 秒。
+        // 前 3 次约 1 秒（0-100ms 小抖动）。
         for attempt in 0..=3 {
-            assert_eq!(retry_backoff(attempt), Duration::from_secs(1));
+            let backoff = retry_backoff(attempt);
+            assert!(backoff >= Duration::from_secs(1), "attempt {attempt}");
+            assert!(backoff <= Duration::from_millis(1_100), "attempt {attempt}");
         }
-        // 之后指数退避（带 <=500ms 确定性抖动），单调不减。
+        // 封顶之前指数退避（带 <=500ms 确定性抖动），单调不减。
         let mut previous = retry_backoff(3);
-        for attempt in 4..=20 {
+        for attempt in 4..=8 {
             let backoff = retry_backoff(attempt);
             assert!(backoff >= previous, "attempt {attempt} 应单调不减");
             assert!(
@@ -78,6 +81,9 @@ mod tests {
             );
             previous = backoff;
         }
+        // 封顶档逐 attempt 变化（不同步重试），但始终在 29.5-30 秒内。
+        let capped: std::collections::HashSet<_> = (8..=40).map(retry_backoff).collect();
+        assert!(capped.len() > 1, "封顶抖动不应是进程级常量");
         assert!(retry_backoff(4) >= Duration::from_secs(2));
         assert!(retry_backoff(4) <= Duration::from_millis(2_500));
         assert!(retry_backoff(7) >= Duration::from_secs(16));

@@ -56,6 +56,12 @@ const MAX_CAPSULE_BYTES: usize = 65_535;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const H2_OUTGOING_CAPACITY: usize = 1_024;
 const H2_PACKET_QUEUE_CAPACITY: usize = 1_024;
+/// Packets parsed ahead of one receive batch. With 64KiB DATA frames a
+/// frame of small packets otherwise parses ~1000 capsules into the queue
+/// before the first batch is delivered, adding latency jitter and
+/// holding flow-control credit already released for the whole frame.
+/// The tail stays in the framer and is parsed by later batches.
+const H2_RECEIVE_BATCH_PARSE_LIMIT: usize = 256;
 // Bound lookahead even when ready DATA contains only control or empty frames.
 const H2_RECEIVE_BATCH_MAX_FRAMES: usize = 64;
 const PACKET_SEND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -390,7 +396,7 @@ impl H2ReceiveHalf {
         loop {
             if self.packets.is_empty()
                 && !self.framing.data.is_empty()
-                && let Err(error) = self.drain_ready_capsules()
+                && let Err(error) = self.drain_ready_capsules_limited(H2_RECEIVE_BATCH_PARSE_LIMIT)
             {
                 self.receive_error = Some(error);
                 break;
@@ -412,8 +418,9 @@ impl H2ReceiveHalf {
             let result = match next {
                 Poll::Ready(Some(Ok(chunk))) => {
                     frames += 1;
-                    self.buffer_data(chunk)
-                        .and_then(|()| self.drain_ready_capsules())
+                    self.buffer_data(chunk).and_then(|()| {
+                        self.drain_ready_capsules_limited(H2_RECEIVE_BATCH_PARSE_LIMIT)
+                    })
                 }
                 Poll::Ready(Some(Err(error))) => Err(error.into()),
                 Poll::Ready(None) | Poll::Pending => break,
@@ -448,7 +455,11 @@ impl H2ReceiveHalf {
     }
 
     fn drain_ready_capsules(&mut self) -> Result<(), TransportError> {
-        let result = self.drain_capsules();
+        self.drain_ready_capsules_limited(H2_PACKET_QUEUE_CAPACITY)
+    }
+
+    fn drain_ready_capsules_limited(&mut self, limit: usize) -> Result<(), TransportError> {
+        let result = self.drain_capsules(limit);
         let copied = self.framing.take_copied_bytes();
         if copied != 0 {
             crate::transport_performance::add(
@@ -459,9 +470,9 @@ impl H2ReceiveHalf {
         result
     }
 
-    fn drain_capsules(&mut self) -> Result<(), TransportError> {
+    fn drain_capsules(&mut self, limit: usize) -> Result<(), TransportError> {
         loop {
-            if self.packets.len() >= H2_PACKET_QUEUE_CAPACITY {
+            if self.packets.len() >= limit.min(H2_PACKET_QUEUE_CAPACITY) {
                 return Ok(());
             }
             let Some(capsule) = self.framing.next()? else {

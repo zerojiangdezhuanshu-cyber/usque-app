@@ -18,6 +18,13 @@ unsafe extern "C" {
         auth_failure: i32,
     ) -> *mut c_void;
     fn usque_test_input_capacity_wakeup() -> i32;
+    fn usque_test_rewrite_timers(
+        config: *const u8,
+        length: usize,
+        out: *mut u8,
+        capacity: usize,
+        conn_timeout: *mut i32,
+    ) -> i32;
     fn usque_test_peer_create(
         ca: *const c_char,
         cert: *const c_char,
@@ -42,6 +49,57 @@ fn native_input_capacity_wakes_after_a_full_batch_and_blocked_direction() {
     // SAFETY: This isolated helper owns all of its queue state and invokes no
     // protocol runtime or external I/O; the return value is a boolean result.
     assert_eq!(unsafe { usque_test_input_capacity_wakeup() }, 1);
+}
+
+#[test]
+fn timer_floors_clear_a_slow_dial_but_stay_below_the_connection_timeout() {
+    let rewrite = |config: &str| {
+        let mut out = vec![0_u8; 4096];
+        let mut conn_timeout = 0_i32;
+        // SAFETY: config/out are live buffers for this synchronous call and
+        // conn_timeout is writable storage.
+        let length = unsafe {
+            usque_test_rewrite_timers(
+                config.as_ptr(),
+                config.len(),
+                out.as_mut_ptr(),
+                out.len(),
+                &mut conn_timeout,
+            )
+        };
+        assert!(length >= 0);
+        (
+            String::from_utf8(out[..length as usize].to_vec()).unwrap(),
+            conn_timeout,
+        )
+    };
+    // Default connTimeout 30: a Buff 3s poll is raised to 20s so a slow
+    // WARP dial (up to 15s) plus handshake is not restart-looped, while a
+    // poll restart still pre-empts the fatal 30s connection timeout.
+    let (text, conn) = rewrite("client\nserver-poll-timeout 3\nreneg-sec 60\n");
+    assert_eq!(conn, 30);
+    assert!(text.contains("server-poll-timeout 20\n"), "{text}");
+    assert!(text.contains("reneg-sec 60\n"), "{text}");
+    assert!(text.contains("hand-window 120\n"), "{text}");
+    assert!(text.contains("tcp-queue-limit 256\n"), "{text}");
+    // A short profile connect-timeout is floored to 15 and the poll floor
+    // follows it down, staying strictly below it.
+    let (text, conn) = rewrite("connect-timeout 8\nserver-poll-timeout 3\n");
+    assert_eq!(conn, 15);
+    assert!(text.contains("server-poll-timeout 12\n"), "{text}");
+    // Values already above the floors, reneg-sec 0 (never), comments and
+    // inline-block contents are copied verbatim.
+    let (text, conn) = rewrite(
+        "connect-timeout 45\nserver-poll-timeout 25\nreneg-sec 0\n# server-poll-timeout 1\n<ca>\nserver-poll-timeout 1\n</ca>\n",
+    );
+    assert_eq!(conn, 45);
+    assert!(text.contains("server-poll-timeout 25\n"), "{text}");
+    assert!(text.contains("reneg-sec 0\n"), "{text}");
+    assert!(
+        text.contains("<ca>\nserver-poll-timeout 1\n</ca>\n"),
+        "{text}"
+    );
+    assert!(!text.contains("server-poll-timeout 20"), "{text}");
 }
 struct Peer(NonNull<c_void>);
 impl Peer {
@@ -221,6 +279,10 @@ async fn memory_tun_reports_effective_local_and_pushed_mtu() {
     for (pushed_mtu, expected, encrypted_key) in [
         (None, 1400, false),
         (Some(1300), 1300, false),
+        // Pushed values outside the platform range are clamped, not fatal:
+        // below 1280 by the bridge decode, above by the Core's mtu_max.
+        (Some(1200), 1280, false),
+        (Some(9500), 1600, false),
         (None, 1400, true),
     ] {
         let peer = Peer::with_mtu(false, pushed_mtu);

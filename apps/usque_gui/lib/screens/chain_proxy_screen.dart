@@ -1008,13 +1008,16 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
     var focusEnd = 0;
     for (var index = 0; index < total; index++) {
       final id = items[index].id;
+      // Max, not last-wins: with the selected row deep in the group and
+      // the current row near the top, last-wins hid the selected row
+      // behind "显示更多" despite the stretch-to-focus promise.
       if (id == _draft.profileId) {
         hasSelected = true;
-        focusEnd = index + 1;
+        if (index + 1 > focusEnd) focusEnd = index + 1;
       }
       if (current != null && id == current.id) {
         hasCurrent = true;
-        focusEnd = index + 1;
+        if (index + 1 > focusEnd) focusEnd = index + 1;
       }
     }
     final expanded = _groupExpanded(

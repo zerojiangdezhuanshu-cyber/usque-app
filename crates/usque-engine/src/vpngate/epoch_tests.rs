@@ -99,6 +99,7 @@ async fn queued_cleanup_rechecks_epoch_after_owner_reset_before_cancelling_work(
     let cancellation = CancellationToken::new();
     let cancelled = cancellation.clone();
     *service.gate_fetch_task.lock().await = Some(FetchTask {
+        node_operation: false,
         cancellation: cancellation.clone(),
         task: tokio::spawn(async move { cancelled.cancelled().await }),
     });
@@ -112,6 +113,23 @@ async fn queued_cleanup_rechecks_epoch_after_owner_reset_before_cancelling_work(
         .await
         .unwrap();
     assert!(!reference.exists());
+    service.cancel_gate_refresh().await;
+    assert!(cancellation.is_cancelled());
+}
+
+#[tokio::test]
+async fn refresh_during_node_operation_is_unavailable_not_silently_dropped() {
+    let (_directory, service) = fixture();
+    let cancellation = CancellationToken::new();
+    let cancelled = cancellation.clone();
+    *service.gate_fetch_task.lock().await = Some(FetchTask {
+        node_operation: true,
+        cancellation: cancellation.clone(),
+        task: tokio::spawn(async move { cancelled.cancelled().await }),
+    });
+    // The refresh is refused honestly and the node job is left running.
+    assert!(service.refresh_vpn_gate().await.is_err());
+    assert!(!cancellation.is_cancelled());
     service.cancel_gate_refresh().await;
     assert!(cancellation.is_cancelled());
 }

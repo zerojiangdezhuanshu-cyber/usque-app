@@ -52,8 +52,10 @@ typedef _OnboardingView = ({
   OnboardingPhase phase,
   bool operationPending,
   bool permissionBusy,
-  OnboardingPermissionState? permissions,
-  InitialIdentityState? identity,
+  // Fields, not the state objects: they have no ==, so a re-read with
+  // identical contents rebuilt the whole onboarding screen.
+  OnboardingNotificationPermission? notification,
+  (String, InitialIdentityPhase, String, String, bool)? identity,
   String? error,
   LocalePreference locale,
 });
@@ -294,8 +296,17 @@ class _OnboardingScreenState extends State<OnboardingScreen>
         phase: controller.onboardingPhase,
         operationPending: controller.onboardingOperationPending,
         permissionBusy: controller.onboardingPermissionsBusy,
-        permissions: controller.onboardingPermissions,
-        identity: controller.initialIdentityState,
+        notification: controller.onboardingPermissions?.notification,
+        identity: switch (controller.initialIdentityState) {
+          final state? => (
+            state.profileId,
+            state.phase,
+            state.operationId,
+            state.errorCode,
+            state.reused,
+          ),
+          null => null,
+        },
         error: controller.lastError,
         locale: controller.localePreference,
       ),

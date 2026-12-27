@@ -109,8 +109,9 @@ fn control_and_packet_budget_are_conservative_across_all_members() {
         }],
         ..Default::default()
     };
+    let states = [PeerNetworkState::default(), restricted];
     let path = allowed_families(
-        [PeerNetworkState::default(), restricted],
+        states.iter(),
         Transport::Http3,
         AddressFamily::Ipv4,
         addresses,
@@ -420,4 +421,25 @@ async fn lane_death_mid_batch_keeps_survivor_bytes_and_the_pool() {
             .unwrap()
             .is_err()
     );
+}
+
+#[test]
+fn congestion_and_bad_packets_do_not_retire_a_lane() {
+    for error in [
+        TransportError::SendTimeout,
+        TransportError::SendQueueFull,
+        TransportError::MalformedIpPacket,
+        TransportError::Http3DatagramTooLarge {
+            maximum_packet_size: 1200,
+        },
+    ] {
+        assert!(!lane_failure_is_terminal(&error), "{error}");
+    }
+    for error in [
+        TransportError::TunnelClosed,
+        TransportError::H2LivenessTimeout,
+        TransportError::Driver("gone".into()),
+    ] {
+        assert!(lane_failure_is_terminal(&error), "{error}");
+    }
 }

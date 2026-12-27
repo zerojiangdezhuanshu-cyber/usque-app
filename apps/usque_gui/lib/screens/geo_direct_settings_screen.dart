@@ -11,6 +11,7 @@ import '../models/app_models.dart';
 import '../state/app_controller.dart';
 import '../widgets/ads_rules_section.dart';
 import '../widgets/common.dart';
+import '../widgets/controller_selector.dart';
 import '../widgets/country_flag.dart';
 import '../widgets/routing_rules_editor.dart';
 import '../widgets/save_changes_bar.dart';
@@ -188,8 +189,35 @@ class _GeoDirectSettingsScreenState extends State<GeoDirectSettingsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.controller,
+  // Selector, not ListenableBuilder: the stats tick must not rebuild
+  // the routing editor and ~240-country list every second. Local edits
+  // still rebuild through setState, which re-runs this builder.
+  Widget build(BuildContext context) => ControllerSelector<Object?>(
+    controller: widget.controller,
+    selector: (controller) => (
+      controller.strings.catalogId,
+      controller.activeProfileId,
+      controller.engineCapabilities,
+      controller.lastError,
+      controller.lastNotice,
+      controller.networkSettingsMessage,
+      controller.networkSettingsCanReconnect,
+      controller.networkSettings.unconfirmed,
+      controller.networkSettings.saveError,
+      controller.networkSettings.canRefresh,
+      controller.networkSettings.refreshing,
+      controller.geoRules,
+      controller.geoProgress,
+      controller.geoOperationActive,
+      controller.adsRulesBusy,
+      controller.adsRulesFailed,
+      controller.adsLastChecked,
+      controller.supportsLiveAds,
+      controller.snapshot.isConnected,
+      controller.snapshot.isTransitional,
+      controller.snapshot.adsRuleRevision,
+      controller.activeProfile.routing.adsEnabled,
+    ),
     builder: (context, _) {
       final controller = widget.controller;
       final strings = controller.strings;

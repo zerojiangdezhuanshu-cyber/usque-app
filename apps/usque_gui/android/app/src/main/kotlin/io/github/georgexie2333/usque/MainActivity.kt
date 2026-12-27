@@ -188,7 +188,6 @@ class MainActivity : FlutterFragmentActivity() {
     private val updateInstaller by lazy { AndroidUpdateInstaller(this) }
     private var eventSink: EventChannel.EventSink? = null
     private var engineMethodChannel: MethodChannel? = null
-    private var extremeWakeLock: PowerManager.WakeLock? = null
 
     private lateinit var controlClient: VpnControlClient
     private lateinit var methodHandler: AndroidEngineMethodHandler
@@ -554,19 +553,20 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }
             } else if (call.method == "setWakeLock") {
-                // 极限模式 WakeLock：防休眠杀隧道；费电发热，Dart 侧开关控制。
+                // 极限模式 WakeLock 由 :vpn 进程的 VpnService 持有并
+                // 持久化期望状态：UI 销毁不能释放它，瓷砖/开机/
+                // Always-on 启动也要生效。这里只转发开关。
                 val enabled = call.argument<Boolean>("enabled") ?: false
                 try {
-                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                    if (enabled) {
-                        if (extremeWakeLock?.isHeld != true) {
-                            extremeWakeLock = pm.newWakeLock(
-                                PowerManager.PARTIAL_WAKE_LOCK, "zero:extreme"
-                            ).apply { setReferenceCounted(false); acquire() }
-                        }
-                    } else {
-                        extremeWakeLock?.let { if (it.isHeld) it.release() }
-                        extremeWakeLock = null
+                    AndroidPolicyStore.recovery(this).edit()
+                        .putBoolean(UsqueVpnService.WAKE_LOCK_DESIRED, enabled)
+                        .commit()
+                    runCatching {
+                        startService(
+                            Intent(this, UsqueVpnService::class.java)
+                                .setAction(UsqueVpnService.ACTION_SET_WAKE_LOCK)
+                                .putExtra(UsqueVpnService.EXTRA_WAKE_LOCK_ENABLED, enabled),
+                        )
                     }
                     result.success(null)
                 } catch (e: Exception) {
@@ -663,11 +663,8 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
-        // The extreme-mode wake lock has no timeout; never leak it past
-        // the activity that acquired it (process death was the only
-        // previous release path if Dart never sent the disable call).
-        extremeWakeLock?.let { if (it.isHeld) it.release() }
-        extremeWakeLock = null
+        // The extreme-mode wake lock belongs to UsqueVpnService in the
+        // :vpn process and is released with the connection, not here.
         tvInput.dispose()
         protonVerificationWindow.hostStopped()
         pendingChainFileResult?.success(null)

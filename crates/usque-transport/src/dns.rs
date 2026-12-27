@@ -807,14 +807,19 @@ async fn query_local_server(
         if sent != query.len() {
             return Err(TransportError::Dns("partial DNS query send".to_owned()));
         }
-        let mut response = [0u8; MAX_DNS_PACKET];
-        let (length, source) = socket.recv_from(&mut response).await?;
-        if !crate::socket::connected_peer_matches(source, remote) {
-            return Err(TransportError::Dns(
-                "DNS response source mismatch".to_owned(),
-            ));
+        // Skip stray/mismatched datagrams instead of failing the attempt;
+        // the caller's deadline bounds the loop.
+        loop {
+            let mut response = [0u8; MAX_DNS_PACKET];
+            let (length, source) = socket.recv_from(&mut response).await?;
+            if !crate::socket::connected_peer_matches(source, remote) {
+                continue;
+            }
+            if crate::split_dns::validate_response_bytes(query, &response[..length]).is_err() {
+                continue;
+            }
+            return checked_dns_wire(query, &response[..length], query_type);
         }
-        checked_dns_wire(query, &response[..length], query_type)
     };
     timeout_at(deadline, work)
         .await

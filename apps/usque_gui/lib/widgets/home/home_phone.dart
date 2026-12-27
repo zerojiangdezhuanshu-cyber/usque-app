@@ -255,7 +255,7 @@ typedef _StatusView = ({
   bool connected,
   String? transport,
   String? family,
-  FrontendSettings outputs,
+  (bool, bool, bool) outputs,
   bool systemProxy,
 });
 
@@ -286,7 +286,9 @@ class HomeStatusCard extends StatelessWidget {
       connected: app.snapshot.isConnected,
       transport: app.snapshot.transport,
       family: app.snapshot.addressFamily,
-      outputs: app.activeProfile.frontends,
+      outputs: switch (app.activeProfile.frontends) {
+        final frontends => (frontends.tunnel, frontends.socks5, frontends.http),
+      },
       systemProxy: app.activeProfile.proxy.systemProxy,
     ),
     builder: _build,
@@ -357,17 +359,20 @@ class HomeStatusCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: UsqueSpace.xs),
-            if (!view.outputs.any && !view.systemProxy)
+            if (!view.outputs.$1 &&
+                !view.outputs.$2 &&
+                !view.outputs.$3 &&
+                !view.systemProxy)
               Text(strings.get('channel_only_warning'))
             else
               Wrap(
                 spacing: UsqueSpace.xs,
                 runSpacing: UsqueSpace.xs,
                 children: [
-                  if (view.outputs.tunnel)
+                  if (view.outputs.$1)
                     _OutputTag(strings.tunnelOutputLabel(theme.platform)),
-                  if (view.outputs.socks5) const _OutputTag('SOCKS5'),
-                  if (view.outputs.http) const _OutputTag('HTTP'),
+                  if (view.outputs.$2) const _OutputTag('SOCKS5'),
+                  if (view.outputs.$3) const _OutputTag('HTTP'),
                   if (view.systemProxy)
                     _OutputTag(strings.get('home_system_proxy')),
                 ],

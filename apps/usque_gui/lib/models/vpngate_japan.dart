@@ -302,14 +302,22 @@ bool vpnGateFourCountry(VpnGateServer s) =>
 
 /// Dedupe same ip+protocol (same host published twice), keeping the
 /// better-ranked entry. Different protocol on same IP is kept: it is a
-/// genuinely different way in.
+/// genuinely different way in. When measured RTTs are supplied the
+/// keeper is decided by the composite (measured) rank, not reported
+/// ping — otherwise dedupe could discard the measured winner before
+/// the final ranking ever sees it.
 List<VpnGateServer> dedupeVpnGate(Iterable<VpnGateServer> servers,
-    {required bool l4}) {
+    {required bool l4, Map<String, int?> measuredRttMs = const {}}) {
   final byKey = <String, VpnGateServer>{};
   for (final s in servers) {
     final key = '${s.ip}|${s.protocol ?? '?'}';
     final old = byKey[key];
-    if (old == null || compareVpnGateJapan(s, old, l4: l4) < 0) byKey[key] = s;
+    if (old == null ||
+        compareVpnGateComposite(s, old,
+                l4: l4, measuredRttMs: measuredRttMs) <
+            0) {
+      byKey[key] = s;
+    }
   }
   return byKey.values.toList();
 }
@@ -349,6 +357,14 @@ int compareVpnGateComposite(
   required bool l4,
   Map<String, int?> measuredRttMs = const {},
 }) {
+  // With a measured map, measured beats unmeasured outright: reported
+  // ping is a different vantage and must not win dedupe or ranking
+  // against a local measurement (or discard the measured duplicate).
+  if (measuredRttMs.isNotEmpty) {
+    final ma = measuredRttMs.containsKey(a.id);
+    final mb = measuredRttMs.containsKey(b.id);
+    if (ma != mb) return ma ? -1 : 1;
+  }
   var r = _probeRank(a).compareTo(_probeRank(b));
   if (r != 0) return r;
   if (l4) {
@@ -385,8 +401,14 @@ List<VpnGateServer> vpnGateFailoverChain(
   Set<String> excludeIds = const {},
   int limit = 5,
 }) {
-  final eligible = dedupeVpnGate(servers, l4: l4)
+  // Final ranking with a measured map ranks ONLY measured nodes:
+  // an unmeasured node's reported ping (different vantage, possibly
+  // stale) must not outrank a locally measured RTT. Measured-but-
+  // timed-out (null) stays in, sinking below measured successes.
+  final eligible = dedupeVpnGate(servers,
+          l4: l4, measuredRttMs: measuredRttMs)
       .where((s) =>
+          (measuredRttMs.isEmpty || measuredRttMs.containsKey(s.id)) &&
           vpnGateFourCountry(s) &&
           s.id.isNotEmpty &&
           s.configSha256.isNotEmpty &&

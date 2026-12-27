@@ -248,7 +248,21 @@ fn run_packet_pump(
     ];
     let mut engine_packet = Vec::new();
     let mut wintun_packet = Vec::new();
+    // Set when a receive drain hit its fairness cap with packets possibly
+    // remaining. The Wintun read-wait event is only documented to signal
+    // available data after a receive returns ERROR_NO_MORE_ITEMS, so a
+    // capped drain must not rely on it staying signaled: resume receives
+    // explicitly, after giving downloads one bounded turn.
+    let mut wintun_capped = false;
     loop {
+        if wintun_capped {
+            wintun_capped = false;
+            if drain_engine_packets(&session, mapping, &mut engine_packet)?.is_none() {
+                return Ok(());
+            }
+            wintun_capped = drain_wintun_packets(&session, mapping, &mut wintun_packet)?;
+            continue;
+        }
         // SAFETY: all three handles remain live for this thread and the array is
         // valid for the complete wait call.
         let wait =
@@ -256,34 +270,25 @@ fn run_packet_pump(
         match wait {
             value if value == WAIT_OBJECT_0 => return Ok(()),
             value if value == WAIT_OBJECT_0 + 1 => {
-                let mut drained = 0usize;
-                while drained < PACKET_DRAIN_BATCH
-                    && mapping
-                        .ring()
-                        .try_pop_into(PacketDirection::EngineToAgent, &mut engine_packet)?
-                {
-                    if drained > 0
-                        && drained % PACKET_WAKE_BATCH == 0
-                        && shutdown_requested(mapping)?
-                    {
-                        return Ok(());
-                    }
-                    drained += 1;
-                    match session.send(&engine_packet) {
-                        Ok(()) => {}
-                        Err(error) if error.raw_os_error() == Some(111) => {
-                            // Wintun transmit ring full: drop this packet. The
-                            // Engine-side shared ring remains healthy.
-                        }
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-                if drained == PACKET_DRAIN_BATCH {
+                let Some(drained) = drain_engine_packets(&session, mapping, &mut engine_packet)?
+                else {
+                    return Ok(());
+                };
+                // WaitForMultipleObjects prefers this handle over the
+                // Wintun one, so receives must get a bounded turn on every
+                // download wake, not only after a full batch: a producer
+                // signalling small download batches continuously would
+                // otherwise starve upload ACKs indefinitely, each wake
+                // draining fewer than PACKET_DRAIN_BATCH packets. The
+                // receive drain is itself capped, so neither direction can
+                // monopolise the pump thread.
+                wintun_capped = drain_wintun_packets(&session, mapping, &mut wintun_packet)?;
+                if drained == PACKET_DRAIN_BATCH && !wintun_capped {
                     // More may remain, but the auto-reset event is already
-                    // consumed and WaitForMultipleObjects prefers this
-                    // handle over the Wintun one. Give receives a bounded
-                    // turn first, then re-signal ourselves to resume.
-                    drain_wintun_packets(&session, mapping, &mut wintun_packet)?;
+                    // consumed. Re-signal ourselves to resume downloads
+                    // after the receive turn above. When receives are
+                    // capped, the explicit resume path drains downloads
+                    // first anyway, so no re-signal is needed.
                     // SAFETY: mapping owns this live auto-reset event.
                     if unsafe { SetEvent(mapping.engine_to_agent_event()) } == 0 {
                         return Err(last_error("SetEvent(engine_to_agent)"));
@@ -291,7 +296,7 @@ fn run_packet_pump(
                 }
             }
             value if value == WAIT_OBJECT_0 + 2 => {
-                drain_wintun_packets(&session, mapping, &mut wintun_packet)?;
+                wintun_capped = drain_wintun_packets(&session, mapping, &mut wintun_packet)?;
             }
             WAIT_FAILED => return Err(last_error("WaitForMultipleObjects")),
             value => return Err(PacketSessionError::UnexpectedWait(value)),
@@ -299,23 +304,51 @@ fn run_packet_pump(
     }
 }
 
+/// One bounded download turn. Returns the packet count, or `None` when
+/// shutdown was requested mid-drain.
+fn drain_engine_packets(
+    session: &WintunSession,
+    mapping: &PacketMapping,
+    packet: &mut Vec<u8>,
+) -> Result<Option<usize>, PacketSessionError> {
+    let mut drained = 0usize;
+    while drained < PACKET_DRAIN_BATCH
+        && mapping
+            .ring()
+            .try_pop_into(PacketDirection::EngineToAgent, packet)?
+    {
+        if drained > 0 && drained % PACKET_WAKE_BATCH == 0 && shutdown_requested(mapping)? {
+            return Ok(None);
+        }
+        drained += 1;
+        match session.send(packet) {
+            Ok(()) => {}
+            Err(error) if error.raw_os_error() == Some(111) => {
+                // Wintun transmit ring full: drop this packet. The
+                // Engine-side shared ring remains healthy.
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(Some(drained))
+}
+
+/// One bounded receive turn. Returns whether the fairness cap was hit, in
+/// which case packets may remain and the caller must resume explicitly.
 fn drain_wintun_packets(
     session: &WintunSession,
     mapping: &PacketMapping,
     packet: &mut Vec<u8>,
-) -> Result<(), PacketSessionError> {
+) -> Result<bool, PacketSessionError> {
     let ring = mapping.ring();
     let wake_bytes = (ring.capacity() as usize / 4).max(1);
     let mut published = false;
     let mut published_bytes = 0usize;
     let mut packet_count = 0usize;
     let mut total = 0usize;
-    let result: Result<(), PacketSessionError> = loop {
-        // Bounded for fairness with the download direction. If packets
-        // remain, the Wintun read-wait event stays signaled and the pump
-        // wakes again immediately; a spurious wake just finds no packet.
+    let result: Result<bool, PacketSessionError> = loop {
         if total == PACKET_DRAIN_BATCH {
-            break Ok(());
+            break Ok(true);
         }
         match session.receive_into(packet) {
             Ok(true) => match ring.try_push(PacketDirection::AgentToEngine, packet) {
@@ -329,7 +362,7 @@ fn drain_wintun_packets(
                     if packet_count == PACKET_WAKE_BATCH || published_bytes >= wake_bytes {
                         signal_agent_packets(mapping, &mut published)?;
                         if shutdown_requested(mapping)? {
-                            break Ok(());
+                            break Ok(false);
                         }
                         packet_count = 0;
                         published_bytes = 0;
@@ -337,7 +370,7 @@ fn drain_wintun_packets(
                 }
                 Err(error) => break Err(error.into()),
             },
-            Ok(false) => break Ok(()),
+            Ok(false) => break Ok(false),
             Err(error) => break Err(error.into()),
         }
     };

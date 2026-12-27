@@ -65,6 +65,13 @@ pub(super) fn read_staged_packet_now<T: AsRawFd>(
 }
 
 fn read_into(descriptor: RawFd, buffer: &mut [u8]) -> io::Result<usize> {
+    // An oversized queued packet (e.g. queued under a larger TUN MTU
+    // before a reconfigure shrank it) reports EMSGSIZE and is dropped by
+    // the kernel. That must lose only that packet, not the session: the
+    // pump breaks on any awaited-read failure. The retry is bounded so a
+    // descriptor that reports EMSGSIZE without consuming anything still
+    // surfaces the error instead of spinning.
+    let mut oversized_dropped = 0usize;
     loop {
         // SAFETY: the descriptor belongs to the session's owned nonblocking
         // TUN, which outlives this synchronous call, and the exclusive
@@ -76,9 +83,14 @@ fn read_into(descriptor: RawFd, buffer: &mut [u8]) -> io::Result<usize> {
         let error = io::Error::last_os_error();
         // A signal must not surface as a fatal TUN read error; the pump
         // breaks the whole session on any awaited-read failure.
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
+        if error.kind() == io::ErrorKind::Interrupted {
+            continue;
         }
+        if error.raw_os_error() == Some(libc::EMSGSIZE) && oversized_dropped < 64 {
+            oversized_dropped += 1;
+            continue;
+        }
+        return Err(error);
     }
 }
 

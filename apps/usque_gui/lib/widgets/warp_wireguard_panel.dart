@@ -75,6 +75,15 @@ class WarpWireguardPanelState extends State<WarpWireguardPanel> {
     if (oldWidget.endpoint != widget.endpoint ||
         oldWidget.overrideEndpoint != widget.overrideEndpoint) {
       _setText();
+      // The fields now hold the (valid) stored endpoint, but the parent
+      // still carries the previous edit's invalid flag and would keep
+      // blocking apply. Report validity after the frame — calling the
+      // parent back during its build would setState an ancestor.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _invalid) return;
+        _lastValid = true;
+        widget.onValid(true);
+      });
     }
   }
 

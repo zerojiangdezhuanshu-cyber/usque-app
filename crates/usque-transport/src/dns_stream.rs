@@ -173,10 +173,19 @@ impl StreamDns {
                     .iter()
                     .position(|e| e.server == server)
                     .map(|i| idle.swap_remove(i));
-                // Don't let idle streams consume all 16 DNS slots when a new
-                // resolver is requested. Only idle, exclusively-owned I/O is evicted.
-                if result.is_none() {
-                    idle.clear();
+                // Idle streams hold no operation slot (only a reused one
+                // does), so evicting all of them on a miss only forced a
+                // fresh TCP dial whenever resolvers alternated. Evict at
+                // most the oldest entry, and only at capacity.
+                if result.is_none()
+                    && idle.len() >= MAX_IDLE
+                    && let Some(oldest) = idle
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, entry)| entry.used)
+                        .map(|(index, _)| index)
+                {
+                    idle.swap_remove(oldest);
                 }
                 result
             };
@@ -545,7 +554,9 @@ mod tests {
             *dialer.targets.lock().unwrap(),
             vec![first, second, TcpTarget::address(address)]
         );
-        assert_eq!(dialer.live.load(Ordering::SeqCst), 1);
+        // Each target keeps its own idle stream; a miss for a new target
+        // no longer evicts every other resolver's pooled connection.
+        assert_eq!(dialer.live.load(Ordering::SeqCst), 3);
         dns.clear();
         assert_eq!(dialer.live.load(Ordering::SeqCst), 0);
         cancel.cancel();

@@ -66,7 +66,10 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   WarpBuffSettings _warpBuff = const WarpBuffSettings();
   Map<String, String> _warpCountry = <String, String>{}; // key->trace colo
   bool _warpShowOthers = false;
-  bool _warpShowAll = false;
+  /// Probe rows shown per country group; "显示更多" adds one page to
+  /// every group instead of building hundreds of ListTiles in one
+  /// Column in a single frame.
+  int _warpVisiblePerGroup = 12;
   Map<String, WarpSpeedResult> _warpSpeed = <String, WarpSpeedResult>{};
   bool _speedTesting = false;
   String? _speedLive;
@@ -326,6 +329,11 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
 
   Future<RemoteProbe> _probeOne(OvpnRemote r, OvpnAnalysis a) async {
     final proto = effectiveProto(r, a);
+    if (proto.isEmpty) {
+      // 协议未写明保持未知：不猜 UDP 探测，结论标不确定。
+      return RemoteProbe(remote: r, proto: proto, reachable: null,
+          detail: '协议未写明，未探测（不猜 TCP/UDP）');
+    }
     final swDns = Stopwatch()..start();
     List<InternetAddress> addrs;
     try {
@@ -535,15 +543,12 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       await for (final chunk
           in sock.timeout(const Duration(milliseconds: 1200))) {
         buf.write(utf8.decode(chunk, allowMalformed: true));
-        if (buf.toString().contains('colo=')) break;
+        // 严格解析通过（HTTP200 + 整行 h= + 整行 colo=）才收工，
+        // 子串出现不算，防截断/注入冒充机房。
+        if (parseWarpTraceColo(buf.toString()) != null) break;
         if (buf.length > 4096) break;
       }
-      final body = buf.toString();
-      // Certificate is waived for this probe, so require the trace
-      // body's own host line before trusting its colo claim.
-      if (!body.contains('h=www.cloudflare.com')) return null;
-      final m = RegExp(r'colo=([A-Z]{3})').firstMatch(body);
-      return m?.group(1);
+      return parseWarpTraceColo(buf.toString());
     } on Object {
       return null;
     } finally {
@@ -719,9 +724,10 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
             (budgetMs != null && sw.elapsedMilliseconds > budgetMs));
       }
 
-      // 入围精测：trace（未知机房或快候选复核）+ 精测；并发不超
-      // parallel 且封顶 12 保精测准确度。trace 失败即失效旧 colo，
-      // 不拿缓存落点冒充本轮实测。
+      // 入围精测：每个入围者必重 trace（anycast 落点随线路变，
+      // 缓存 colo 可能已过期；凡可能达标/被选中的候选都不许靠旧
+      // 落点过关）+ 精测；并发不超 parallel 且封顶 12 保准确度。
+      // trace 失败即失效旧 colo，不拿缓存落点冒充本轮实测。
       Future<void> verify(List<WarpEndpointCandidate> items,
           {int cap = 96}) async {
         final todo = items
@@ -732,18 +738,13 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
           });
         await _pool<WarpEndpointCandidate>(
             todo.take(cap).toList(), min(12, parallel), (c) async {
-          final needTrace = !colo.containsKey(c.key) ||
-              (quick[c] ?? 9999) <= _warpBuff.targetMs + 40;
-          final traceFuture =
-              needTrace ? _traceColo(c) : Future<String?>.value(null);
+          final traceFuture = _traceColo(c);
           final probe = await _preciseWarp(c);
           final co = await traceFuture;
-          if (needTrace) {
-            if (co != null) {
-              colo[c.key] = co;
-            } else {
-              colo.remove(c.key);
-            }
+          if (co != null) {
+            colo[c.key] = co;
+          } else {
+            colo.remove(c.key);
           }
           byKey[c.key] = probe;
           publish();
@@ -914,17 +915,17 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   /// IPv6 候选共用同一 IPv4 回退地址+端口，只比 ipv4 会认错）。
   WarpEndpointProbe? _currentProbe([List<WarpEndpointProbe>? probes]) {
     final profile = widget.controller.activeProfile;
-    WarpEndpointProbe? fallback;
+    // 按端点 key 精确匹配：IPv6 节点共用 .2 回退地址，只比 ipv4
+    // 会认错节点（测速/看门狗/传输全跟着错）。无精确匹配返回 null，
+    // 绝不拿同 ipv4 的另一个 IPv6 节点冒充当前。
+    final key = warpEndpointKeyForProfile(
+        ipv4: profile.endpointIpv4,
+        ipv6: profile.endpointIpv6,
+        port: profile.endpointPort);
     for (final p in probes ?? _warpProbes) {
-      if (p.candidate.ipv4 != profile.endpointIpv4 ||
-          p.candidate.port != profile.endpointPort) {
-        continue;
-      }
-      if (!p.candidate.ipv6Only) return p;
-      if (p.candidate.ipv6 == profile.endpointIpv6) return p;
-      fallback ??= p;
+      if (p.candidate.key == key) return p;
     }
-    return fallback;
+    return null;
   }
 
   /// 传输按选中节点本身定（QUIC 实测+Buff 偏好），不看榜里其他节点。
@@ -969,6 +970,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     if (!mounted) return;
     setState(() => _warpBuff =
         preset ? next : next.copyWith(preset: 'custom'));
+    // 看门狗/持续猎取开关与定时器同步：关了必须真停，不留后台动作。
+    if (!_warpBuff.watchdog) _watchdogTimer?.cancel();
+    _startContinuousHunt();
     // 预设/参数真生效：立即写引擎（并行/MTU/拥塞/传输），不等点应用。
     unawaited(_applyThroughputBuff());
     unawaited(SharedPreferences.getInstance().then(
@@ -1092,8 +1096,12 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     // 传输按当前选中节点的 QUIC 实测+Buff 偏好；无探测数据时保持
     // 现有传输不乱改（旧版只看 preferH2 会覆盖选中节点的传输）。
     final current = _currentProbe();
-    final wantTransport =
-        current == null ? profile.transport : _transportPolicyFor(current);
+    // 抗封锁/偏好 H2 真强制：无探测数据时也不许保持自动竞速覆盖。
+    final wantTransport = current != null
+        ? _transportPolicyFor(current)
+        : (_china || _warpBuff.preferH2
+            ? TransportPolicy.http2
+            : profile.transport);
     return widget.controller.saveNetwork(
       profile.copyWith(
         masqueConnections: _warpBuff.masqueConnections.clamp(1, 8),
@@ -1167,6 +1175,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       _startWatchdog();
       final already = widget.controller.snapshot.isConnected &&
           profile.endpointIpv4 == c.ipv4 &&
+          profile.endpointIpv6 == c.ipv6 &&
           profile.endpointPort == c.port &&
           !(profile.chainExit?.enabled ?? false);
       if (!already) await _reconnect();
@@ -1195,7 +1204,12 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       if (mounted) setState(() => _speedLive = '上传测速中…');
       final up = await _measureUp(streams);
       final profile = widget.controller.activeProfile;
-      final key = '${profile.endpointIpv4}:${profile.endpointPort}';
+      // IPv6 节点 key 是 [ipv6]:port，只用 ipv4:port 会记到 .2 回退
+      // 地址上，排名永远对不上、还可能串到别的 IPv6 节点。
+      final key = warpEndpointKeyForProfile(
+          ipv4: profile.endpointIpv4,
+          ipv6: profile.endpointIpv6,
+          port: profile.endpointPort);
       final result = WarpSpeedResult(
         endpointKey: key, downMbps: down, upMbps: up,
         atMs: DateTime.now().millisecondsSinceEpoch,
@@ -1317,7 +1331,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       var loss = 0;
       if (snap.isConnected && !inCooldown) {
         final current = _currentProbe();
-        final host = current?.candidate.probeHost ?? profile.endpointIpv4;
+        final host = current?.candidate.probeHost ??
+            warpProbeHostForProfile(
+                ipv4: profile.endpointIpv4, ipv6: profile.endpointIpv6);
         final samples = <int>[];
         for (var i = 0; i < 3; i++) {
           final ms = await _tcpOnce(
@@ -1363,7 +1379,10 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
           _watchdogCooldown();
           final ranked = warpAutoRanked(_warpProbes, _warpCountry, _warpBuff);
           final currentKey = _currentProbe()?.candidate.key ??
-              '${profile.endpointIpv4}:${profile.endpointPort}';
+              warpEndpointKeyForProfile(
+                  ipv4: profile.endpointIpv4,
+                  ipv6: profile.endpointIpv6,
+                  port: profile.endpointPort);
           final backups = warpFailoverBackups(ranked, currentKey).take(3);
           WarpEndpointProbe? chosen;
           for (final backup in backups) {
@@ -1423,6 +1442,11 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     if (v) {
       _expectConnected = widget.controller.snapshot.isConnected;
       _startWatchdog();
+    } else {
+      // 自动关 = 看门狗停：不留后台重连/故障转移偷偷动作。
+      _watchdogTimer?.cancel();
+      _expectConnected = false;
+      _watchdogBad = 0;
     }
     if (v) {
       unawaited(_applyWarpBest());
@@ -1463,6 +1487,12 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   /// 并自动分配最优端点（避开被封端口，探测选可达的 443/8443/4443）。
   /// 与速度优先冲突：HTTP/2 延迟略高但连接率优先；恢复在高级设置改回自动。
   Future<void> _applyChinaWarp() async {
+    // WARP 侧同步抗封锁偏好 H2：否则 _applyWarpBest 按选中节点
+    // QUIC 通写回自动竞速，把刚强制的 H2 覆盖掉。
+    if (!_warpBuff.preferH2 || _warpBuff.preferH3) {
+      _applyWarpBuff(
+          _warpBuff.copyWith(preferH2: true, preferH3: false));
+    }
     final profile = widget.controller.activeProfile;
     if (profile.transport != TransportPolicy.http2) {
       await widget.controller.saveNetwork(
@@ -1710,7 +1740,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         : const <String, List<WarpEndpointProbe>>{};
     final warpOthersNow = _tab == 0 && _warpProbes.isNotEmpty
         ? _warpProbes
-            .where((p) => !warpIsTargetColo(_warpCountry[p.candidate.key]))
+            .where((p) =>
+                p.endpointSelectable &&
+                !warpIsTargetColo(_warpCountry[p.candidate.key]))
             .toList()
         : const <WarpEndpointProbe>[];
     // Sections feed a lazy SliverList below: this page is very long, so
@@ -1894,7 +1926,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                             child: Text('$title · ${group.length} 个',
                                 style: theme.textTheme.titleSmall),
                           ),
-                          for (final probe in (_warpShowAll ? group : group.take(12).toList()))
+                          for (final probe in group.take(_warpVisiblePerGroup))
                             ListTile(
                               dense: true,
                               contentPadding: EdgeInsets.zero,
@@ -1906,7 +1938,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                               ),
                               title: Text(
                                 '${probe.quicOk ? 'H3' : 'H2'} · ${warpColoLabel(_warpCountry[probe.candidate.key])} · ${probe.label}'
-                                '${probe.candidate.ipv4 == widget.controller.activeProfile.endpointIpv4 && probe.candidate.port == widget.controller.activeProfile.endpointPort ? ' ●当前' : ''}'
+                                '${probe.candidate.key == warpEndpointKeyForProfile(ipv4: widget.controller.activeProfile.endpointIpv4, ipv6: widget.controller.activeProfile.endpointIpv6, port: widget.controller.activeProfile.endpointPort) ? ' ●当前' : ''}'
                                 '${warpIsQualified(probe, _warpBuff.targetMs) ? ' ⚡达标' : ''}',
                               ),
                               subtitle: Text(
@@ -1919,12 +1951,25 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                         ],
                       ],
                       if (_warpProbes.length > 24)
-                        TextButton(
-                          onPressed: () =>
-                              setState(() => _warpShowAll = !_warpShowAll),
-                          child: Text(_warpShowAll
-                              ? '收起'
-                              : '显示全部 ${_warpProbes.length} 个节点'),
+                        Wrap(
+                          spacing: 8,
+                          children: <Widget>[
+                            TextButton(
+                              onPressed: () => setState(
+                                () => _warpVisiblePerGroup += 24,
+                              ),
+                              child: Text(
+                                '显示更多节点（每组已显示 $_warpVisiblePerGroup 个，共 ${_warpProbes.length} 个）',
+                              ),
+                            ),
+                            if (_warpVisiblePerGroup > 12)
+                              TextButton(
+                                onPressed: () => setState(
+                                  () => _warpVisiblePerGroup = 12,
+                                ),
+                                child: const Text('收起'),
+                              ),
+                          ],
                         ),
                     ],
                     TextButton(

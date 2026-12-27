@@ -17,6 +17,7 @@ class ControllerSelector<T> extends StatefulWidget {
     required this.builder,
     this.active,
     this.observeWhenHidden = false,
+    this.equals,
     super.key,
   });
 
@@ -25,6 +26,11 @@ class ControllerSelector<T> extends StatefulWidget {
   final ControllerSelectionBuilder<T> builder;
   final bool Function(AppController controller)? active;
   final bool observeWhenHidden;
+
+  /// Value comparison; defaults to `==`. Required when [T] holds a value
+  /// whose identity churns without a visible change (a hydrated profile
+  /// copy, a list), or every controller notification rebuilds the section.
+  final bool Function(T previous, T next)? equals;
 
   @override
   State<ControllerSelector<T>> createState() => _ControllerSelectorState<T>();
@@ -52,7 +58,10 @@ class _ControllerSelectorState<T> extends State<ControllerSelector<T>> {
     // visible/active again (uiVisible/section changes always notify).
     if ((widget.observeWhenHidden || widget.controller.uiVisible) &&
         (widget.active?.call(widget.controller) ?? true)) {
-      _value = widget.selector(widget.controller);
+      final next = widget.selector(widget.controller);
+      // Keep the previous instance when equal: swapping in a fresh but
+      // equal value would defeat identity-based dedupe downstream.
+      if (!_same(next)) _value = next;
     }
   }
 
@@ -63,11 +72,14 @@ class _ControllerSelectorState<T> extends State<ControllerSelector<T>> {
       return;
     }
     final next = widget.selector(widget.controller);
-    if (next == _value || !mounted) {
+    if (_same(next) || !mounted) {
       return;
     }
     setState(() => _value = next);
   }
+
+  @override
+  bool _same(T next) => widget.equals?.call(_value, next) ?? next == _value;
 
   @override
   void dispose() {

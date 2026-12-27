@@ -31,7 +31,11 @@ where
     let budget = deadline
         .saturating_duration_since(Instant::now())
         .min(Duration::from_secs(4));
-    let limit = (budget * 2 / candidates.len().max(1) as u32).min(Duration::from_secs(1));
+    // No 1s cap: with few candidates the cap exhausted every candidate
+    // well before the shared deadline, so a resolver answering in
+    // 1.5s failed outright instead of using the budget it was given.
+    // Two hedged slots cover `candidates / 2` rounds in `budget`.
+    let limit = budget * 2 / candidates.len().max(1) as u32;
     query_with_limit(
         &candidates,
         deadline,
@@ -50,7 +54,13 @@ where
     F: FnMut(S, Instant) -> Fut,
     Fut: Future<Output = Result<T, String>>,
 {
-    query_with_limit(servers, deadline, Duration::from_secs(1), query).await
+    // Same round arithmetic as query_auto instead of a fixed 1s that
+    // discarded slow-but-viable TCP resolvers with budget to spare.
+    let budget = deadline
+        .saturating_duration_since(Instant::now())
+        .min(Duration::from_secs(4));
+    let limit = budget * 2 / servers.len().max(1) as u32;
+    query_with_limit(servers, deadline, limit, query).await
 }
 
 /// Stream exits include bounded queueing, proxy authentication and CONNECT
@@ -210,6 +220,25 @@ async fn wait<F: Future + Unpin>(slot: &mut Option<F>) -> F::Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_single_resolver_uses_the_shared_budget() {
+        // One server => UDP+TCP candidates. The old 1s candidate cap
+        // exhausted both by 1.25s of the 4s budget, failing a resolver
+        // that answers in 1.5s.
+        let start = Instant::now();
+        let result = query_auto(
+            &[1],
+            start + Duration::from_secs(4),
+            |server, _, _| async move {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                Ok::<_, String>(server)
+            },
+        )
+        .await;
+        assert_eq!(result, Ok(1));
+        assert_eq!(start.elapsed(), Duration::from_millis(1500));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn encrypted_candidates_do_not_wait_for_a_silent_bootstrap_family() {
@@ -519,7 +548,9 @@ mod tests {
             .await
             .is_err()
         );
-        assert_eq!(start.elapsed(), Duration::from_secs(1));
+        // A single candidate gets the whole shared budget; the old 1s
+        // cap discarded slow-but-viable resolvers with budget to spare.
+        assert_eq!(start.elapsed(), Duration::from_secs(4));
     }
     #[tokio::test(start_paused = true)]
     async fn failed_candidates_are_replaced_immediately() {

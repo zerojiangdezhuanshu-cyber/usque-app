@@ -60,10 +60,27 @@ class OvpnRemote {
   final String host;
   final int port;
 
-  /// 'tcp' / 'udp' / ''（配置未写明，跟随全局 proto 或默认 udp）。
+  /// 'tcp' / 'udp' / ''（配置未写明：未知就是未知，绝不猜 UDP）。
   final String proto;
   String get label => '$host:$port${proto.isEmpty ? '' : ' $proto'}';
 }
+
+/// OpenVPN 合法 proto token（严格整词匹配）：`tcpfoo`/`udpx` 这类
+/// 前缀相似词不是已公开协议，不认。返回 'tcp'/'udp'/''（未知）。
+String ovpnProtoFamily(String token) => switch (token.toLowerCase()) {
+      'udp' || 'udp4' || 'udp6' => 'udp',
+      'tcp' ||
+      'tcp4' ||
+      'tcp6' ||
+      'tcp-client' ||
+      'tcp4-client' ||
+      'tcp6-client' ||
+      'tcp-server' ||
+      'tcp4-server' ||
+      'tcp6-server' =>
+        'tcp',
+      _ => '',
+    };
 
 class OvpnAnalysis {
   const OvpnAnalysis({
@@ -73,6 +90,7 @@ class OvpnAnalysis {
     required this.hasTlsAuth,
     required this.hasComp,
     required this.cipher,
+    this.dataCiphers = '',
     required this.hasRouteNopull,
     required this.hasRedirectGateway,
     required this.needsAuth,
@@ -85,7 +103,12 @@ class OvpnAnalysis {
   final bool hasTlsCrypt;
   final bool hasTlsAuth;
   final bool hasComp;
+
+  /// `cipher` 指令原值（不含 data-ciphers 列表，两者分开记防混写）。
   final String cipher;
+
+  /// `data-ciphers` 指令原值（冒号列表），无则 ''。
+  final String dataCiphers;
   final bool hasRouteNopull;
   final bool hasRedirectGateway;
   final bool needsAuth;
@@ -104,8 +127,17 @@ class OvpnAnalysis {
       globalProto == 'tcp' || remotes.any((r) => r.proto == 'tcp');
   bool get _hasUdp =>
       globalProto == 'udp' || remotes.any((r) => r.proto == 'udp');
+
+  /// 纯 TCP / 纯 UDP（双公开或未写明时两者皆 false，不猜）。
   bool get isTcp => _hasTcp && !_hasUdp;
-  bool get isUdp => !_hasTcp;
+  bool get isUdp => _hasUdp && !_hasTcp;
+
+  /// 双公开 TCP+UDP（含 <connection> 分块公开）。
+  bool get isDualProto => _hasTcp && _hasUdp;
+
+  /// 有 remote 协议未写明且无全局 proto 可跟随：未知，不猜 UDP。
+  bool get hasUnknownProto =>
+      remotes.any((r) => r.proto.isEmpty) && globalProto.isEmpty;
 }
 
 final RegExp _lineBreaks = RegExp(r'\r?\n');
@@ -115,64 +147,102 @@ OvpnAnalysis analyzeOvpn(String ovpn) {
   final remotes = <OvpnRemote>[];
   var globalProto = '';
   var cipher = '';
+  var dataCiphers = '';
   var tlsCrypt = false, tlsAuth = false, comp = false;
   var nopull = false, redirect = false, auth = false;
   var inBlock = false;
+  // <connection> 块内 proto 只作用于块内 remote（双块一 TCP 一 UDP
+  // 是双公开），绝不写进 globalProto 互相覆盖。块内 proto 可在
+  // remote 之后出现，先记下标、块结束时回填。
+  var inConnection = false;
+  var connectionProto = '';
+  final connectionRemotes = <int>[];
+  void closeConnection() {
+    if (!inConnection) return;
+    for (final i in connectionRemotes) {
+      final r = remotes[i];
+      if (r.proto.isEmpty && connectionProto.isNotEmpty) {
+        remotes[i] = OvpnRemote(r.host, r.port, connectionProto);
+      }
+    }
+    inConnection = false;
+    connectionProto = '';
+    connectionRemotes.clear();
+  }
+
   for (final raw in ovpn.split(_lineBreaks)) {
     final line = raw.trim();
-    // Inline cert/key blocks are long base64 lines; only tag lines and
-    // directive lines need lowercasing.
     final lower = line.toLowerCase();
-    // <connection> blocks contain real remote/proto directives; other
-    // inline blocks (cert/key/tls-*) are opaque payload.
-    if (lower.startsWith('<connection')) inBlock = false;
-    if (inBlock && !line.startsWith('<')) continue;
-    if (lower.startsWith('<') &&
-        !lower.startsWith('</') &&
-        !lower.startsWith('<connection')) {
-      inBlock = true;
+    if (inBlock) {
+      if (lower.startsWith('</')) inBlock = false;
+      continue;
     }
-    if (lower.startsWith('</')) inBlock = false;
-    if (inBlock || line.isEmpty || line.startsWith('#') || line.startsWith(';')) {
+    if (lower == '<connection>') {
+      closeConnection();
+      inConnection = true;
+      continue;
+    }
+    if (lower == '</connection>') {
+      closeConnection();
+      continue;
+    }
+    if (lower.startsWith('<') && !lower.startsWith('</')) {
       if (lower.startsWith('<tls-crypt')) tlsCrypt = true;
       if (lower.startsWith('<tls-auth')) tlsAuth = true;
+      inBlock = true;
+      continue;
+    }
+    if (line.isEmpty || line.startsWith('#') || line.startsWith(';')) {
       continue;
     }
     final parts = lower.split(_whitespace);
+    // 块内只认 remote/proto，其余是该连接的专属指令，不污染全局分析。
+    if (inConnection && parts.first != 'remote' && parts.first != 'proto') {
+      continue;
+    }
     switch (parts.first) {
       case 'remote':
-        // remote host [port] [proto]: port defaults to 1194, and the
-        // second token may be the protocol instead of a port.
-        if (parts.length >= 2) {
+        // remote host [port] [proto]：严格 token——未知词/重复端口/
+        // 重复协议整行作废，不猜端口不猜协议。端口缺省 1194 是
+        // OpenVPN 语法缺省（非猜测公开信息）。
+        if (parts.length >= 2 && parts.length <= 4) {
           var port = 1194;
           var proto = '';
+          var seenPort = false;
+          var valid = true;
           for (final token in parts.skip(2)) {
-            final parsed = int.tryParse(token);
-            if (parsed != null) {
-              port = parsed;
-            } else if (token.startsWith('tcp')) {
-              proto = 'tcp';
-            } else if (token.startsWith('udp')) {
-              proto = 'udp';
+            if (RegExp(r'^[0-9]+$').hasMatch(token)) {
+              if (seenPort) valid = false;
+              seenPort = true;
+              port = int.parse(token);
+            } else if (ovpnProtoFamily(token).isNotEmpty) {
+              if (proto.isNotEmpty) valid = false;
+              proto = ovpnProtoFamily(token);
+            } else {
+              valid = false;
             }
           }
-          if (port >= 1 && port <= 65535) {
+          if (valid && port >= 1 && port <= 65535) {
+            if (inConnection) connectionRemotes.add(remotes.length);
             remotes.add(OvpnRemote(parts[1], port, proto));
           }
         }
       case 'proto':
-        if (parts.length >= 2) {
-          // Only a published tcp/udp variant counts; an unknown proto
-          // value is not evidence for udp (never guess a protocol).
-          globalProto = parts[1].startsWith('tcp')
-              ? 'tcp'
-              : parts[1].startsWith('udp')
-                  ? 'udp'
-                  : '';
+        if (parts.length == 2) {
+          // 只认严格合法 token；未知值不是 UDP 证据，也不覆盖已认的。
+          final family = ovpnProtoFamily(parts[1]);
+          if (family.isNotEmpty) {
+            if (inConnection) {
+              connectionProto = family;
+            } else {
+              globalProto = family;
+            }
+          }
         }
       case 'cipher':
+        if (parts.length >= 2) cipher = line.split(_whitespace)[1];
       case 'data-ciphers':
-        if (parts.length >= 2) cipher = parts[1];
+        if (parts.length >= 2) dataCiphers = line.split(_whitespace)[1];
       case 'tls-crypt':
       case 'tls-crypt-v2':
         tlsCrypt = true;
@@ -189,6 +259,7 @@ OvpnAnalysis analyzeOvpn(String ovpn) {
         auth = true;
     }
   }
+  closeConnection();
   return OvpnAnalysis(
     remotes: remotes,
     globalProto: globalProto,
@@ -196,6 +267,7 @@ OvpnAnalysis analyzeOvpn(String ovpn) {
     hasTlsAuth: tlsAuth,
     hasComp: comp,
     cipher: cipher,
+    dataCiphers: dataCiphers,
     hasRouteNopull: nopull,
     hasRedirectGateway: redirect,
     needsAuth: auth,
@@ -587,6 +659,14 @@ List<String> ovpnBuffConflicts(OvpnBuffSettings b, OvpnAnalysis? a) {
     out.add('已关 DCO 内核加速：兼容性更好但吞吐下降；fragment/comp 本就与 DCO 冲突。');
   }
   if (a != null) {
+    if (a.hasUnknownProto) {
+      out.add('配置未写明协议：未知就是未知，不猜 TCP/UDP；'
+          '协议专属优化（tcp-nodelay/explicit-exit-notify 等）生成时跳过。');
+    }
+    if (a.isDualProto) {
+      out.add('配置双公开 TCP/UDP：偏好只重排已公开 remote；'
+          '链式出口只选一族导入，另一族不猜不混。');
+    }
     final protos = a.publishedProtos;
     if (b.preferProto != 'auto' && !protos.contains(b.preferProto)) {
       out.add('配置只公开 ${protos.isEmpty ? '未写明协议' : protos.join('/')}，'
@@ -674,38 +754,121 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
     'remote-random', 'float', 'nobind', 'lport', 'local', 'disable-dco',
     'block-outside-dns', 'redirect-gateway', 'verb', 'mute', 'route-metric',
     'tcp-queue-limit', 'mtu-disc', 'mute-replay-warnings',
-    'allow-compression', 'auth-nocache', 'tls-version-min',
+    'allow-compression', 'auth-nocache', 'tls-version-min', 'tls-version-max',
     'single-session', 'remap-usr1', 'route-delay',
     'ignore-unknown-option', 'mlock', 'nice',
   };
   final remoteLines = <String>[];
   final kept = <String>[];
   var inBlock = false;
+  String? origReneg, origTlsMin, origTlsMax, origFallback;
+  List<String>? connLines;
+
+  // <connection> 块作为一个 remote 单元参与排序/偏好重排：块内只有
+  // remote/proto（+全局 managed 指令）时摊平成带已公开协议后缀的
+  // remote 行；含专属指令（proxy/bind 等）时整块保留、只剥 managed。
+  String connectionUnit(List<String> lines) {
+    const connKeep = <String>{
+      'http-proxy', 'socks-proxy', 'bind', 'lport', 'local',
+      'connect-timeout',
+    };
+    String headOf(String l) =>
+        l.toLowerCase().split(_whitespace).first;
+    final remotes = lines.where((l) => headOf(l) == 'remote').toList();
+    var blockProto = '';
+    for (final l in lines) {
+      final parts = l.toLowerCase().split(_whitespace);
+      if (parts.first == 'proto' && parts.length == 2) {
+        final family = ovpnProtoFamily(parts[1]);
+        if (family.isNotEmpty) blockProto = family;
+      }
+    }
+    final others = lines.where((l) {
+      if (l.isEmpty || l.startsWith('#') || l.startsWith(';')) return false;
+      final head = headOf(l);
+      if (head == 'remote' || head == 'proto') return false;
+      return !managed.contains(head) || connKeep.contains(head);
+    }).toList();
+    if (remotes.length == 1 && others.isEmpty) {
+      final parts = remotes.single.toLowerCase().split(_whitespace);
+      if (parts.length >= 2 && parts.length <= 4) {
+        var port = 1194;
+        var proto = '';
+        var valid = true;
+        for (final token in parts.skip(2)) {
+          if (RegExp(r'^[0-9]+$').hasMatch(token)) {
+            port = int.parse(token);
+          } else if (ovpnProtoFamily(token).isNotEmpty) {
+            proto = ovpnProtoFamily(token);
+          } else {
+            valid = false;
+          }
+        }
+        if (valid && port >= 1 && port <= 65535) {
+          final eff = proto.isNotEmpty ? proto : blockProto;
+          return 'remote ${parts[1]} $port${eff.isEmpty ? '' : ' $eff'}';
+        }
+      }
+    }
+    final inner = lines.where((l) {
+      if (l.isEmpty) return false;
+      final head = headOf(l);
+      return !managed.contains(head) || connKeep.contains(head);
+    }).toList();
+    return '<connection>\n${inner.join('\n')}\n</connection>';
+  }
+
   for (final raw in ovpn.split(_lineBreaks)) {
     final line = raw.trim();
-    if (inBlock && !line.startsWith('<')) {
+    final lower = line.toLowerCase();
+    if (inBlock) {
+      kept.add(raw);
+      if (lower.startsWith('</')) inBlock = false;
+      continue;
+    }
+    if (connLines != null) {
+      if (lower == '</connection>') {
+        remoteLines.add(connectionUnit(connLines));
+        connLines = null;
+      } else if (line.isNotEmpty) {
+        connLines.add(line);
+      }
+      continue;
+    }
+    if (lower == '<connection>') {
+      connLines = <String>[];
+      continue;
+    }
+    if (lower.startsWith('<') && !lower.startsWith('</')) {
+      inBlock = true;
       kept.add(raw);
       continue;
     }
-    final lower = line.toLowerCase();
-    if (lower.startsWith('<') && !lower.startsWith('</')) inBlock = true;
-    final wasBlock = inBlock;
-    if (lower.startsWith('</')) inBlock = false;
-    if (!wasBlock && line.isNotEmpty && !line.startsWith('#') && !line.startsWith(';')) {
-      final head = lower.split(_whitespace).first;
+    if (line.isNotEmpty && !line.startsWith('#') && !line.startsWith(';')) {
+      final parts = lower.split(_whitespace);
+      final head = parts.first;
       if (head == 'remote') {
         remoteLines.add(line);
         continue;
       }
-      if (managed.contains(head)) continue;
-      if (b.stripComp && (head == 'comp-lzo' || head == 'compress')) continue;
-      if (b.cipherPref != 'keep' && head == 'data-ciphers') continue;
-      // Re-emitted below from the original cipher; keeping the original
-      // too would duplicate the directive.
-      if (b.cipherNegotiate && a.cipher.isNotEmpty &&
+      // cipher/data-ciphers/fallback 统一在下面只发一份，绝不重复。
+      if (head == 'cipher' ||
+          head == 'data-ciphers' ||
           head == 'data-ciphers-fallback') {
+        if (head == 'data-ciphers-fallback' && parts.length >= 2) {
+          origFallback = line.split(_whitespace)[1];
+        }
         continue;
       }
+      if (managed.contains(head)) {
+        if (parts.length == 2) {
+          if (head == 'reneg-sec') origReneg = parts[1];
+          if (head == 'tls-version-min') origTlsMin = parts[1];
+          if (head == 'tls-version-max') origTlsMax = parts[1];
+        }
+        continue;
+      }
+      if (b.stripComp && (head == 'comp-lzo' || head == 'compress')) continue;
       if ((b.dnsFast || b.dnsRace) &&
           head == 'dhcp-option' &&
           lower.contains('dns')) continue;
@@ -715,37 +878,53 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
               lower.contains('route-ipv6'))) {
         continue;
       }
-      if (b.cipherNegotiate && head == 'cipher') {
-        // 保留为 fallback 并允许协商更强算法，不删原 cipher。
-        kept.add(line);
-        continue;
-      }
     }
     kept.add(raw);
   }
-  // 探测排序优先：只重排已公开 remote，不增删不改端口/协议。
+  if (connLines != null) remoteLines.add(connectionUnit(connLines));
+
+  // remote 单元（单行或 <connection> 块）的 host/port/已公开协议。
+  (String, int, String)? remoteInfoOf(String unit) {
+    var blockProto = '';
+    String? host;
+    var port = 1194;
+    var proto = '';
+    for (final l in unit.split('\n')) {
+      final parts = l.trim().toLowerCase().split(_whitespace);
+      if (parts.first == 'proto' && parts.length == 2) {
+        final family = ovpnProtoFamily(parts[1]);
+        if (family.isNotEmpty) blockProto = family;
+      } else if (parts.first == 'remote' && parts.length >= 2) {
+        host = parts[1];
+        for (final token in parts.skip(2)) {
+          if (RegExp(r'^[0-9]+$').hasMatch(token)) {
+            port = int.parse(token);
+          } else if (ovpnProtoFamily(token).isNotEmpty) {
+            proto = ovpnProtoFamily(token);
+          }
+        }
+      }
+    }
+    if (host == null) return null;
+    final eff = proto.isNotEmpty
+        ? proto
+        : (blockProto.isNotEmpty ? blockProto : a.globalProto);
+    return (host, port, eff);
+  }
+
+  // 探测排序优先：只重排已公开 remote（含 connection 单元），
+  // key 带协议，同 host:port 双公开不串位。
   if (rankedRemotes != null && rankedRemotes.isNotEmpty) {
     final rankByKey = <String, int>{
       for (var i = 0; i < rankedRemotes.length; i++)
-        '${rankedRemotes[i].host}:${rankedRemotes[i].port}'
-            ':${rankedRemotes[i].proto}': i,
+        '${rankedRemotes[i].host}:${rankedRemotes[i].port}:'
+            '${rankedRemotes[i].proto.isEmpty ? a.globalProto : rankedRemotes[i].proto}': i,
     };
-    int rankOf(String line) {
-      final parts = line.toLowerCase().split(_whitespace);
-      if (parts.length < 2) return rankedRemotes.length;
-      var port = 1194;
-      var proto = '';
-      for (final token in parts.skip(2)) {
-        final parsed = int.tryParse(token);
-        if (parsed != null) {
-          port = parsed;
-        } else if (token.startsWith('tcp')) {
-          proto = 'tcp';
-        } else if (token.startsWith('udp')) {
-          proto = 'udp';
-        }
-      }
-      return rankByKey['${parts[1]}:$port:$proto'] ?? rankedRemotes.length;
+    int rankOf(String unit) {
+      final info = remoteInfoOf(unit);
+      if (info == null) return rankedRemotes.length;
+      return rankByKey['${info.$1}:${info.$2}:${info.$3}'] ??
+          rankedRemotes.length;
     }
 
     final rankedLines = <(String, int, int)>[
@@ -762,19 +941,8 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   }
   // 双公开时按偏好重排 remote（只重排，不增删不改端口/协议）。
   if (b.preferProto != 'auto' && a.publishedProtos.length > 1) {
-    bool usesPreferred(String line) {
-      // Match the protocol token only: a hostname containing "tcp"
-      // must not count as a TCP remote.
-      final parts = line.toLowerCase().split(_whitespace);
-      final tokens = parts.skip(2);
-      if (tokens.any((token) => token.startsWith(b.preferProto))) {
-        return true;
-      }
-      final hasProto = tokens.any(
-          (token) => token.startsWith('tcp') || token.startsWith('udp'));
-      return !hasProto && a.globalProto == b.preferProto;
-    }
-
+    bool usesPreferred(String unit) =>
+        remoteInfoOf(unit)?.$3 == b.preferProto;
     final preferred = <(String, int, int)>[
       for (var i = 0; i < remoteLines.length; i++)
         (remoteLines[i], usesPreferred(remoteLines[i]) ? 0 : 1, i),
@@ -787,6 +955,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       ..addAll(preferred.map((entry) => entry.$1));
   }
   final isTcp = a.isTcp;
+  final isUdp = a.isUdp; // 双公开/未写明时两者皆 false，专属指令不猜
   final ranked = b.dialStrategy == 'ranked';
   var effConnectTimeout = ranked && b.connectTimeout > 10 ? 10 : b.connectTimeout;
   if (isTcp && b.tcpFastFailover && effConnectTimeout > 8) effConnectTimeout = 8;
@@ -823,13 +992,36 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       ..writeln('persist-tun')
       ..writeln('persist-key');
   }
-  if (b.reneg >= 0) out.writeln('reneg-sec ${b.reneg}');
+  final origRenegSec = int.tryParse(origReneg ?? '');
+  if (b.reneg >= 0) {
+    out.writeln('reneg-sec ${b.reneg}');
+  } else if (origRenegSec != null && origRenegSec >= 0) {
+    // Buff 不写时尊重原配置 reneg-sec（含 0=不断），不丢成默认 3600。
+    out.writeln('reneg-sec $origRenegSec');
+  }
   if (b.authRetry) out.writeln('auth-retry nointeract');
-  if (effServerPoll > 0 && !(!isTcp && b.udpFastReconnect)) out.writeln('server-poll-timeout $effServerPoll');
+  if (effServerPoll > 0 && !(isUdp && b.udpFastReconnect)) out.writeln('server-poll-timeout $effServerPoll');
   if (b.inactiveSec > 0) out.writeln('inactive ${b.inactiveSec}');
   if (b.dco == 'off') out.writeln('disable-dco');
-  if (b.cipherNegotiate && a.cipher.isNotEmpty) {
-    out.writeln('data-ciphers-fallback ${a.cipher}');
+  // cipher 家族只发一份：data-ciphers（生成或原样）+ fallback；
+  // 原 cipher 转 fallback，不与 data-ciphers 并存重复。
+  final emitDataCiphers = b.cipherPref != 'keep'
+      ? switch (b.cipherPref) {
+          'chacha' => 'CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM',
+          'aesgcm' => 'AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305',
+          _ => 'AES-256-GCM:CHACHA20-POLY1305:AES-128-GCM',
+        }
+      : (a.dataCiphers.isNotEmpty ? a.dataCiphers : null);
+  if (emitDataCiphers != null) out.writeln('data-ciphers $emitDataCiphers');
+  final fallback = (origFallback != null && origFallback.isNotEmpty)
+      ? origFallback
+      : ((b.cipherNegotiate || emitDataCiphers != null) && a.cipher.isNotEmpty
+          ? a.cipher
+          : null);
+  if (fallback != null) {
+    out.writeln('data-ciphers-fallback $fallback');
+  } else if (a.cipher.isNotEmpty) {
+    out.writeln('cipher ${a.cipher}');
   }
   // 保活：keepalive = ping + ping-restart 合写。
   final ka = switch (b.keepalive) {
@@ -838,31 +1030,21 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
     _ => isTcp ? '10 60' : '5 30',
   };
   out.writeln('keepalive $ka');
-  if (!isTcp) {
+  // tun-mtu/mssfix 与协议无关：TCP 也要写（旧版 TCP 分支漏 tun-mtu）。
+  if (b.mtu > 0) out.writeln('tun-mtu ${b.mtu}');
+  if (b.mssfix && (b.mtu == 0 || b.mtu > 576)) {
+    out.writeln('mssfix ${b.mtu > 0 ? b.mtu - 40 : 1360}');
+  }
+  if (isUdp) {
     if (b.explicitExit) out.writeln('explicit-exit-notify 1');
     if (b.replay) out.writeln('replay-window ${b.replayWindow} 60');
-    if (b.mtu > 0) out.writeln('tun-mtu ${b.mtu}');
-    // mssfix 防外层分片；不写 fragment（与 DCO 冲突）。
-    if (b.mssfix && (b.mtu == 0 || b.mtu > 576)) {
-      out.writeln('mssfix ${b.mtu > 0 ? b.mtu - 40 : 1360}');
-    }
     if (b.fastIo) {
       out.writeln('# fast-io  # Linux/macOS 可取消注释；Windows 不支持');
     }
-  } else {
-    if (b.mssfix && (b.mtu == 0 || b.mtu > 576)) {
-      out.writeln('mssfix ${b.mtu > 0 ? b.mtu - 40 : 1360}');
-    }
+  }
+  if (isTcp) {
     if (b.tcpNoDelay) out.writeln('tcp-nodelay');
     if (b.mode == 'warp') out.writeln('socks-proxy 127.0.0.1 1080');
-  }
-  if (b.cipherPref != 'keep') {
-    final ciphers = switch (b.cipherPref) {
-      'chacha' => 'CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM',
-      'aesgcm' => 'AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305',
-      _ => 'AES-256-GCM:CHACHA20-POLY1305:AES-128-GCM',
-    };
-    out.writeln('data-ciphers $ciphers');
   }
   if (b.watchdog) {
     // 看门狗与 keepalive 取更灵敏的一组：旧版无条件覆盖会把 aggressive
@@ -907,12 +1089,25 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   if (const {'yes', 'maybe', 'no'}.contains(b.mtuDisc)) {
     out.writeln('mtu-disc ${b.mtuDisc}');
   }
-  if (!isTcp && b.muteReplayWarnings) out.writeln('mute-replay-warnings');
+  if (isUdp && b.muteReplayWarnings) out.writeln('mute-replay-warnings');
   if (b.allowCompressionNo && b.stripComp) out.writeln('allow-compression no');
   if (b.authNocache) out.writeln('auth-nocache');
-  if (const {'1.2', '1.3'}.contains(b.tlsVersionMin)) {
-    out.writeln('tls-version-min ${b.tlsVersionMin}');
+  // tls-version-min/max 成对处理：Buff min 优先，原 max 若小于 min
+  // 冲突丢弃并注释说明；Buff 不设时原 min/max 原样保留不丢。
+  final effTlsMin = const {'1.2', '1.3'}.contains(b.tlsVersionMin)
+      ? b.tlsVersionMin
+      : (const {'1.2', '1.3'}.contains(origTlsMin) ? origTlsMin : null);
+  var effTlsMax =
+      const {'1.2', '1.3'}.contains(origTlsMax) ? origTlsMax : null;
+  if (effTlsMin != null &&
+      effTlsMax != null &&
+      double.parse(effTlsMax) < double.parse(effTlsMin)) {
+    out.writeln('# tls-version-max $effTlsMax 与 tls-version-min '
+        '$effTlsMin 冲突，已丢弃 max');
+    effTlsMax = null;
   }
+  if (effTlsMin != null) out.writeln('tls-version-min $effTlsMin');
+  if (effTlsMax != null) out.writeln('tls-version-max $effTlsMax');
   if (b.singleSession) out.writeln('single-session');
   if (const {'SIGTERM', 'SIGHUP'}.contains(b.remapUsr1)) {
     out.writeln('remap-usr1 ${b.remapUsr1}');
@@ -921,7 +1116,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   if (b.ignoreUnknown) out.writeln('ignore-unknown-option');
   if (b.mlock) out.writeln('mlock');
   if (b.nice != 0) out.writeln('nice ${b.nice}');
-  if (!isTcp && b.udpFastReconnect) {
+  if (isUdp && b.udpFastReconnect) {
     out..writeln('server-poll-timeout 3')..writeln('# UDP快重连: ping-restart 见看门狗');
   }
   if (isTcp && b.tcpFastFailover) out.writeln('# TCP快故障转移: connect-timeout/retry 已收紧');
@@ -966,26 +1161,44 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   // --- remote：单协议族 + 探测排序（只重排已公开） ---
   String effProto(OvpnRemote r) => effectiveProto(r, a);
   final families = a.remotes.map(effProto).toSet();
-  var chosenProto = families.isEmpty ? 'udp' : effProto(a.remotes.first);
-  if (families.length > 1) {
-    if (b.preferProto != 'auto' && families.contains(b.preferProto)) {
+  final knownFamilies = families.where((f) => f.isNotEmpty).toSet();
+  // 未写明协议保持未知：不猜 UDP、不写 proto 指令，如实报告。
+  var chosenProto = knownFamilies.isEmpty
+      ? ''
+      : a.remotes.map(effProto).firstWhere((f) => f.isNotEmpty);
+  if (knownFamilies.length > 1) {
+    if (b.preferProto != 'auto' && knownFamilies.contains(b.preferProto)) {
       chosenProto = b.preferProto;
-    } else if (rankedRemotes != null && rankedRemotes.isNotEmpty) {
+    } else if (rankedRemotes != null &&
+        rankedRemotes.isNotEmpty &&
+        effProto(rankedRemotes.first).isNotEmpty) {
       chosenProto = effProto(rankedRemotes.first);
     }
     drop('配置双公开 TCP/UDP：链引擎只接受单协议，已选 $chosenProto，'
         '另一族 remote 未导入（不猜协议，只取已公开的一族）');
   }
+  if (families.contains('')) {
+    drop(chosenProto.isEmpty
+        ? '配置未写明协议：不猜 UDP，未写 proto 指令；'
+            '链引擎可能拒绝，需换已公开协议的配置'
+        : '部分 remote 未写明协议：未知不猜，未导入（只取已公开的 '
+            '$chosenProto 一族）');
+  }
   var remotes = a.remotes.where((r) => effProto(r) == chosenProto).toList();
   if (rankedRemotes != null && rankedRemotes.isNotEmpty) {
     final rank = <String, int>{
       for (var i = 0; i < rankedRemotes.length; i++)
-        '${rankedRemotes[i].host}:${rankedRemotes[i].port}': i,
+        '${rankedRemotes[i].host}:${rankedRemotes[i].port}:'
+            '${effProto(rankedRemotes[i])}': i,
     };
     final indexed = remotes.asMap().entries.toList()
       ..sort((x, y) {
-        final rx = rank['${x.value.host}:${x.value.port}'] ?? 1 << 30;
-        final ry = rank['${y.value.host}:${y.value.port}'] ?? 1 << 30;
+        final rx =
+            rank['${x.value.host}:${x.value.port}:${effProto(x.value)}'] ??
+                1 << 30;
+        final ry =
+            rank['${y.value.host}:${y.value.port}:${effProto(y.value)}'] ??
+                1 << 30;
         return rx != ry ? rx.compareTo(ry) : x.key.compareTo(y.key);
       });
     remotes = indexed.map((e) => e.value).toList();
@@ -996,6 +1209,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       .take(16)
       .toList();
   final isTcp = chosenProto == 'tcp';
+  final isUdp = chosenProto == 'udp';
 
   // --- 原配置保留项（白名单内、去重、参数合法才留） ---
   const allowedCiphers = <String>{
@@ -1011,7 +1225,9 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   var inBlock = false;
   var blockKept = false;
   var hasClient = false, hasDev = false, hasAuthUserPass = false;
-  String? origCipher, origReneg;
+  String? origCipher, origDataCiphers, origFallback, origReneg;
+  String? origTlsMin, origTlsMax;
+  var inConnection = false;
   for (final raw in ovpn.split(_lineBreaks)) {
     final line = raw.trim();
     final lower = line.toLowerCase();
@@ -1025,6 +1241,23 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       continue;
     }
     if (line.isEmpty || line.startsWith('#') || line.startsWith(';')) continue;
+    if (lower == '<connection>') {
+      // 块内 remote/proto 已由 analyze 收齐统一重发；专属指令链内
+      // 不支持，如实报告不静默吞。
+      inConnection = true;
+      continue;
+    }
+    if (inConnection) {
+      if (lower == '</connection>') {
+        inConnection = false;
+      } else {
+        final head = lower.split(_whitespace).first;
+        if (head != 'remote' && head != 'proto') {
+          drop('<connection> 块内 $head 链引擎不支持，已丢弃');
+        }
+      }
+      continue;
+    }
     if (lower.startsWith('<')) {
       final name = lower.replaceAll(RegExp(r'[<>]'), '').split(_whitespace).first;
       inBlock = true;
@@ -1072,7 +1305,6 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
         if (args.length == 1 &&
             allowedCiphers.contains(args.first.toUpperCase())) {
           origCipher = args.first.toUpperCase();
-          if (b.cipherPref == 'keep') keep(head, 'cipher $origCipher');
         } else {
           drop('cipher ${args.join(' ')} 不在链引擎支持列表，已丢弃');
         }
@@ -1082,17 +1314,14 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
                 .toUpperCase()
                 .split(':')
                 .every(allowedCiphers.contains)) {
-          if (b.cipherPref == 'keep') {
-            keep(head, 'data-ciphers ${args.first.toUpperCase()}');
-          }
+          origDataCiphers = args.first.toUpperCase();
         } else {
           drop('data-ciphers 含不支持的算法，已丢弃');
         }
       case 'data-ciphers-fallback':
         if (args.length == 1 &&
-            allowedCiphers.contains(args.first.toUpperCase()) &&
-            b.cipherPref == 'keep') {
-          keep(head, 'data-ciphers-fallback ${args.first.toUpperCase()}');
+            allowedCiphers.contains(args.first.toUpperCase())) {
+          origFallback = args.first.toUpperCase();
         }
       case 'auth':
         if (args.length == 1 &&
@@ -1114,14 +1343,12 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
           drop('verify-x509-name 形式不支持，已丢弃');
         }
       case 'tls-version-min':
-        if (b.tlsVersionMin == 'keep' &&
-            args.length == 1 &&
-            const {'1.2', '1.3'}.contains(args.first)) {
-          keep(head, 'tls-version-min ${args.first}');
+        if (args.length == 1 && const {'1.2', '1.3'}.contains(args.first)) {
+          origTlsMin = args.first;
         }
       case 'tls-version-max':
         if (args.length == 1 && const {'1.2', '1.3'}.contains(args.first)) {
-          keep(head, 'tls-version-max ${args.first}');
+          origTlsMax = args.first;
         }
       case 'key-direction':
         if (args.length == 1 && const {'0', '1'}.contains(args.first)) {
@@ -1175,7 +1402,9 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   for (final r in remotes) {
     out.writeln('remote ${r.host} ${r.port}');
   }
-  out.writeln('proto ${isTcp ? 'tcp-client' : 'udp'}');
+  if (chosenProto.isNotEmpty) {
+    out.writeln('proto ${isTcp ? 'tcp-client' : 'udp'}');
+  }
   if (b.dialStrategy == 'random' && remotes.length > 1) {
     out.writeln('remote-random');
   }
@@ -1193,7 +1422,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   out.writeln('connect-retry ${b.reconnect == 'aggressive' ? 1 : 2}');
   // server-poll 从尝试开始计时（含 WARP 拨号），3-5s 会在首包发出前
   // 就重启死循环：下限 12s。
-  var serverPoll = b.udpFastReconnect && !isTcp ? 3 : b.serverPoll;
+  var serverPoll = b.udpFastReconnect && isUdp ? 3 : b.serverPoll;
   if (serverPoll > 0 && serverPoll < 12) {
     drop('server-poll-timeout ${serverPoll}s 含 WARP 拨号耗时太短，链内抬到 12s');
     serverPoll = 12;
@@ -1209,16 +1438,31 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       ..writeln('persist-key');
   }
   if (b.authNocache) out.writeln('auth-nocache');
-  // Buff 默认 reneg=0 不应覆盖原配置的 reneg-sec（可能是服务器要求）；
-  // 两者都没有则不写，用 OpenVPN3 默认 3600。
+  // reneg：Buff 正值优先；Buff 0/不写时尊重原配置（含 0=不断，
+  // 旧版把原 reneg-sec 0 丢成默认 3600）；无原值且 Buff 0 写 0。
   final origRenegSec = int.tryParse(origReneg ?? '');
   final reneg = b.reneg > 0
-      ? '${b.reneg}'
-      : (origRenegSec != null && origRenegSec > 0 ? '$origRenegSec' : null);
+      ? b.reneg
+      : (origRenegSec != null && origRenegSec >= 0
+          ? origRenegSec
+          : (b.reneg == 0 ? 0 : null));
   if (reneg != null) out.writeln('reneg-sec $reneg');
-  if (const {'1.2', '1.3'}.contains(b.tlsVersionMin)) {
-    out.writeln('tls-version-min ${b.tlsVersionMin}');
+  // tls-version-min/max 成对：Buff min 优先，冲突的原 max 丢弃报告。
+  final effTlsMin = const {'1.2', '1.3'}.contains(b.tlsVersionMin)
+      ? b.tlsVersionMin
+      : origTlsMin;
+  var effTlsMax = origTlsMax;
+  if (effTlsMin != null &&
+      effTlsMax != null &&
+      double.parse(effTlsMax) < double.parse(effTlsMin)) {
+    drop('tls-version-max $effTlsMax 与 tls-version-min $effTlsMin '
+        '冲突，已丢弃 max');
+    effTlsMax = null;
   }
+  if (effTlsMin != null) out.writeln('tls-version-min $effTlsMin');
+  if (effTlsMax != null) out.writeln('tls-version-max $effTlsMax');
+  // cipher 家族只发一份：data-ciphers + fallback，原 cipher 转
+  // fallback 不与 data-ciphers 并存重复。
   if (b.cipherPref != 'keep') {
     final ciphers = switch (b.cipherPref) {
       'chacha' => 'CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM',
@@ -1226,9 +1470,20 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       _ => 'AES-256-GCM:CHACHA20-POLY1305:AES-128-GCM',
     };
     out.writeln('data-ciphers $ciphers');
-    if (origCipher != null) {
-      out.writeln('data-ciphers-fallback $origCipher');
+    final fb = origFallback ?? origCipher;
+    if (fb != null) out.writeln('data-ciphers-fallback $fb');
+  } else if (origDataCiphers != null) {
+    out.writeln('data-ciphers $origDataCiphers');
+    final fb = origFallback ?? origCipher;
+    if (fb != null) out.writeln('data-ciphers-fallback $fb');
+    if (origCipher != null && origFallback == null) {
+      drop('cipher 与 data-ciphers 并存：cipher 已转 '
+          'data-ciphers-fallback，不重复写');
     }
+  } else if (origFallback != null) {
+    out.writeln('data-ciphers-fallback $origFallback');
+  } else if (origCipher != null) {
+    out.writeln('cipher $origCipher');
   }
   // 保活：只写 ping/ping-restart 一组（keepalive 在 OpenVPN3 是
   // push-only 语义，重复写只会互相覆盖）；服务器 push 可再覆盖。
@@ -1245,7 +1500,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   out
     ..writeln('ping $ping')
     ..writeln('ping-restart $pingRestart');
-  if (!isTcp && b.explicitExit) out.writeln('explicit-exit-notify 1');
+  if (isUdp && b.explicitExit) out.writeln('explicit-exit-notify 1');
   // 双层封装（WARP+OpenVPN）tun-mtu 封顶 1400 防外层分片，下限 1280
   // 是链引擎白名单下限；mssfix 再留 IP/TCP 头 40。
   var mtu = b.mtu;
@@ -1271,9 +1526,10 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
 // 连接前探测结果 / 排序 / MTU 建议 / 失败诊断（纯逻辑，探测在界面层）
 // ---------------------------------------------------------------------------
 
-/// remote 实际协议：后缀 > 全局 proto > 默认 udp（OpenVPN 默认）。
+/// remote 实际协议：后缀 > 全局 proto > ''（未写明保持未知，
+/// 绝不猜 UDP——猜错就是拿错协议拨号）。
 String effectiveProto(OvpnRemote r, OvpnAnalysis a) =>
-    r.proto.isNotEmpty ? r.proto : (a.globalProto.isNotEmpty ? a.globalProto : 'udp');
+    r.proto.isNotEmpty ? r.proto : a.globalProto;
 
 class RemoteProbe {
   const RemoteProbe({
@@ -1350,7 +1606,7 @@ String probeRecommendation(List<RemoteProbe> ranked, OvpnAnalysis a) {
   final best = ranked.isEmpty ? null : ranked.first;
   if (a.isTcp) return (1400, 'TCP 配置 mssfix 1400 即可，分片由 TCP 处理。');
   if (best == null || best.reachable != true) {
-    return (1280, 'UDP 探测不佳：tun-mtu 1280+mssfix 1240 最抗分片黑洞，代价是吞吐略降。');
+    return (1280, '探测不佳（或协议未写明）：tun-mtu 1280+mssfix 1240 最抗分片黑洞，代价是吞吐略降。');
   }
   final ms = best.latencyMs ?? 0;
   if (ms > 300) return (1360, '延迟 ${ms}ms 偏高：1360 平衡分片风险与吞吐。');

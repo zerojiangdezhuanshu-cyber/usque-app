@@ -441,10 +441,17 @@ fn decode_event(raw: RawEvent, data: Vec<u8>) -> Result<Event, Error> {
         4 => {
             let ipv4 = optional_address(&raw.ipv4)?;
             let ipv6 = optional_address(&raw.ipv6)?;
-            let mtu = u16::try_from(raw.mtu).map_err(|_| Error::InvalidPacket)?;
-            if ipv4.is_none() && ipv6.is_none() || mtu < 576 {
+            let pushed_mtu = u16::try_from(raw.mtu).map_err(|_| Error::InvalidPacket)?;
+            if ipv4.is_none() && ipv6.is_none() || pushed_mtu < 576 {
                 return Err(Error::InvalidPacket);
             }
+            // A server may push tun-mtu below the IPv6 minimum (1280) or
+            // above the platform cap (9000). The chain is already
+            // connected; clamping here keeps the session instead of the
+            // caller's network validation rejecting it outright (the
+            // Android-side clamp alone never saw these values). Platform
+            // TUN setup additionally caps this by the profile MTU.
+            let mtu = pushed_mtu.clamp(1280, 9000);
             let dns_servers = raw
                 .dns
                 .iter()

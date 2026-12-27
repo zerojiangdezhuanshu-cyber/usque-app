@@ -472,6 +472,97 @@ class Client final : public ClientAPI::OpenVPNClient {
         }
     }
 };
+
+// Timer floors for a profile that will run over the caller's WARP transport.
+// OpenVPN3 ignores the profile's connect-timeout directive; the only
+// whole-connect timer is connTimeout, and it starts before the WARP dial
+// (the caller's TCP dial alone may take 15s) and is not restarted by a
+// server-poll restart. Honour the profile value but clamp it to 15..60s
+// (default 30s): a Buff "fast failover" 8s would kill handshakes that
+// merely had a slow dial.
+//
+// server-poll also counts from attempt start, including the dial, and
+// fires until the first server packet arrives. Its floor must therefore
+// clear a slow dial plus handshake, yet stay below connTimeout so a poll
+// restart (recoverable) pre-empts the fatal connection timeout: the floor
+// is clamp(connTimeout - 5, 12, 20). A flat 12s floor restarted attempts
+// whose dial was still legitimately in flight, then connTimeout killed
+// the session mid-retry.
+//
+// Floors rewrite values the profile already carries (the chain allowlist
+// passes server-poll-timeout through, so a Buff 3-5s poll would
+// otherwise survive); lines are rebuilt only when a value is raised and
+// everything else, including inline blocks, is copied verbatim. Defaults
+// the allowlist cannot express are appended. hand-window must outlive
+// connTimeout. tcp-queue-limit is the real send-buffer knob for the
+// external transport; sndbuf/rcvbuf are ignored by OpenVPN3. reneg-sec
+// is deliberately not floored: a short interval may be required by the
+// server, and a pushed value overrides the profile anyway. Profile
+// ping/ping-restart/keepalive are pull-only in OpenVPN3 and ignored, so
+// they are not floored either.
+std::string rewrite_profile_timers(const std::string &content, int &conn_timeout) {
+    struct Line {
+        std::string text;
+        std::string name;
+        int value = 0;
+        bool directive = false;
+    };
+    std::vector<Line> lines;
+    bool in_block = false;
+    conn_timeout = 30;
+    size_t pos = 0;
+    while (pos < content.size()) {
+        const size_t eol = content.find('\n', pos);
+        Line line;
+        line.text = content.substr(
+            pos, (eol == std::string::npos ? content.size() : eol) - pos);
+        pos = eol == std::string::npos ? content.size() : eol + 1;
+        const size_t first = line.text.find_first_not_of(" \t\r");
+        if (first != std::string::npos && line.text[first] != '#'
+            && line.text[first] != ';') {
+            if (line.text[first] == '<') {
+                in_block = line.text.compare(first, 2, "</") != 0;
+            } else if (!in_block) {
+                const size_t sep = line.text.find_first_of(" \t\r", first);
+                line.name = line.text.substr(first, sep - first);
+                line.value = sep == std::string::npos
+                                 ? 0
+                                 : std::atoi(line.text.c_str() + sep);
+                line.directive = true;
+                if (line.name == "connect-timeout" && line.value > 0)
+                    conn_timeout = std::clamp(line.value, 15, 60);
+            }
+        }
+        lines.push_back(std::move(line));
+    }
+    const int poll_floor = std::clamp(conn_timeout - 5, 12, 20);
+    bool has_server_poll = false, has_queue_limit = false, has_hand_window = false;
+    std::string rewritten;
+    rewritten.reserve(content.size() + 64);
+    for (const Line &line : lines) {
+        std::string emitted = line.text;
+        if (line.directive) {
+            const auto floor_directive = [&](const char *directive, int floor,
+                                             bool &present) {
+                if (line.name != directive)
+                    return;
+                present = true;
+                if (line.value > 0 && line.value < floor)
+                    emitted = std::string(directive) + " " + std::to_string(floor);
+            };
+            floor_directive("server-poll-timeout", poll_floor, has_server_poll);
+            floor_directive("hand-window", 120, has_hand_window);
+            floor_directive("tcp-queue-limit", 256, has_queue_limit);
+        }
+        rewritten += emitted;
+        rewritten += '\n';
+    }
+    if (!has_server_poll)
+        rewritten += "server-poll-timeout " + std::to_string(poll_floor) + "\n";
+    if (!has_hand_window) rewritten += "hand-window 120\n";
+    if (!has_queue_limit) rewritten += "tcp-queue-limit 256\n";
+    return rewritten;
+}
 } // namespace
 
 struct usque_ovpn_session {
@@ -493,69 +584,10 @@ extern "C" usque_ovpn_session *usque_ovpn_create(const uint8_t *config, size_t l
         settings.content.assign(reinterpret_cast<const char *>(config), length);
         settings.serverOverride = remote;
         settings.portOverride = std::to_string(port);
-        // OpenVPN3 ignores the profile's connect-timeout directive; the
-        // only whole-attempt timer is connTimeout, and it starts before
-        // the caller's WARP transport dial. Honour the profile value but
-        // floor it: a Buff "fast failover" 8s would kill handshakes that
-        // merely had a slow WARP dial. Default 30s.
-        settings.connTimeout = 30;
-        {
-            bool in_block = false;
-            bool has_server_poll = false, has_queue_limit = false, has_hand_window = false;
-            // Floors must also rewrite values the profile already carries:
-            // the chain allowlist passes server-poll-timeout through, so a
-            // Buff 3-5s value would otherwise survive and restart-loop
-            // during a slow WARP dial (see below). Lines are rebuilt only
-            // when a value is raised; everything else is copied verbatim.
-            std::string rewritten;
-            rewritten.reserve(settings.content.size() + 64);
-            size_t pos = 0;
-            while (pos < settings.content.size()) {
-                const size_t eol = settings.content.find('\n', pos);
-                const std::string line = settings.content.substr(
-                    pos, (eol == std::string::npos ? settings.content.size() : eol) - pos);
-                pos = eol == std::string::npos ? settings.content.size() : eol + 1;
-                std::string emitted = line;
-                const size_t first = line.find_first_not_of(" \t\r");
-                if (first != std::string::npos && line[first] != '#' && line[first] != ';') {
-                    if (line[first] == '<') {
-                        in_block = line.compare(first, 2, "</") != 0;
-                    } else if (!in_block) {
-                        const size_t sep = line.find_first_of(" \t\r", first);
-                        const std::string name = line.substr(first, sep - first);
-                        const int value = sep == std::string::npos
-                                              ? 0
-                                              : std::atoi(line.c_str() + sep);
-                        const auto floor_directive = [&](const char *directive, int floor,
-                                                         bool &present) {
-                            if (name != directive)
-                                return;
-                            present = true;
-                            if (value > 0 && value < floor)
-                                emitted = std::string(directive) + " " + std::to_string(floor);
-                        };
-                        floor_directive("server-poll-timeout", 12, has_server_poll);
-                        floor_directive("hand-window", 120, has_hand_window);
-                        floor_directive("tcp-queue-limit", 256, has_queue_limit);
-                        if (name == "connect-timeout" && value > 0)
-                            settings.connTimeout = std::clamp(value, 15, 60);
-                    }
-                }
-                rewritten += emitted;
-                rewritten += '\n';
-            }
-            settings.content = std::move(rewritten);
-            // Defaults the profile cannot express through the chain
-            // allowlist. server-poll counts from attempt start, including
-            // the WARP dial, so the Core default of 10s (and Buff's 3-5s)
-            // can restart-loop before the first packet is even sent: 12s.
-            // hand-window must outlive connTimeout. tcp-queue-limit is
-            // the real send-buffer knob for the external transport;
-            // sndbuf/rcvbuf are ignored by OpenVPN3.
-            if (!has_server_poll) settings.content += "server-poll-timeout 12\n";
-            if (!has_hand_window) settings.content += "hand-window 120\n";
-            if (!has_queue_limit) settings.content += "tcp-queue-limit 256\n";
-        }
+        // See rewrite_profile_timers: connTimeout and the server-poll
+        // floor are derived together so a slow WARP dial cannot
+        // restart-loop into the fatal connection timeout.
+        settings.content = rewrite_profile_timers(settings.content, settings.connTimeout);
         settings.tunPersist = false;
         settings.compressionMode = "no";
         // The allowlisted profile always sets a minimum of TLS 1.2 or 1.3.
@@ -710,5 +742,20 @@ extern "C" int usque_test_input_capacity_wakeup(void) {
     shared.scheduled = true;
     shared.drain();
     return shared.input.size() == 1 && notifications == 2 && !shared.scheduled;
+}
+
+// Exercise timer floors without a protocol worker. Returns the rewritten
+// length, or -1 when the output buffer is too small.
+extern "C" int usque_test_rewrite_timers(const uint8_t *config, size_t length,
+                                         uint8_t *out, size_t capacity,
+                                         int *conn_timeout) {
+    try {
+        if (!config || !out || !conn_timeout) return -1;
+        const std::string rewritten = rewrite_profile_timers(
+            std::string(reinterpret_cast<const char *>(config), length), *conn_timeout);
+        if (rewritten.size() > capacity) return -1;
+        std::memcpy(out, rewritten.data(), rewritten.size());
+        return static_cast<int>(rewritten.size());
+    } catch (...) { return -1; }
 }
 #endif

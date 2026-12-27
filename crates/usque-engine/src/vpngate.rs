@@ -15,6 +15,7 @@ use usque_transport::{
 pub(crate) struct FetchTask {
     task: tokio::task::JoinHandle<()>,
     cancellation: CancellationToken,
+    node_operation: bool,
 }
 
 impl ControlService {
@@ -520,7 +521,15 @@ impl ControlService {
         node_request: Option<NodeRequest>,
     ) -> Result<(), ControlServiceError> {
         let mut running = self.gate_fetch_task.lock().await;
-        if running.as_ref().is_some_and(|job| !job.task.is_finished()) {
+        if let Some(job) = running.as_ref().filter(|job| !job.task.is_finished()) {
+            // A duplicate refresh coalesces with the running one. A refresh
+            // requested during a node operation must not silently vanish
+            // (the caller would poll progress that never starts) nor cancel
+            // the user's node preparation: report it as unavailable so the
+            // caller can retry once the node operation settles.
+            if node_request.is_none() && job.node_operation {
+                return Err(error(DirectoryError::Unavailable));
+            }
             return Ok(());
         }
         // The normal lifecycle cancels this job before waiting on the lock.
@@ -624,6 +633,7 @@ impl ControlService {
             self.gate_directory.begin_node(request);
         }
         *running = Some(FetchTask {
+            node_operation: node_request.is_some(),
             cancellation,
             task: tokio::spawn(async move {
                 let _lifecycle = lifecycle;

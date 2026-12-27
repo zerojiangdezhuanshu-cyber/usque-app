@@ -247,6 +247,11 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
   void didUpdateWidget(covariant ZeroConnectButton oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.phase != widget.phase) _syncSweep();
+    // Disabling mid-press must not leave the button scaled/focus-ringed.
+    if (widget.onPressed == null) {
+      _pressed = false;
+      _focused = false;
+    }
   }
 
   void _syncSweep() {

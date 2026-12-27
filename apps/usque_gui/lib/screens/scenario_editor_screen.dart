@@ -10,6 +10,7 @@ import '../models/scenarios.dart';
 import '../state/app_controller.dart';
 import '../state/scenario_gate_leases.dart';
 import '../widgets/common.dart';
+import '../widgets/controller_selector.dart';
 import '../widgets/profiles_status.dart'
     show profilesSelectedAccountLabel, scenarioErrorKey;
 import '../widgets/save_changes_bar.dart';
@@ -285,8 +286,27 @@ class _ScenarioEditorScreenState extends State<ScenarioEditorScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: app,
+  // Selector, not AnimatedBuilder: the stats tick must not rebuild the
+  // whole editor (and its text fields) every second while it is open.
+  Widget build(BuildContext context) => ControllerSelector<Object?>(
+    controller: app,
+    selector: (controller) => (
+      controller.strings.catalogId,
+      controller.profiles,
+      controller.activeProfileId,
+      controller.sharedNetwork,
+      controller.profileIdentityStatuses,
+      controller.engineCapabilities,
+      controller.scenarios.supported,
+      controller.scenarios.busy,
+      controller.scenarios.catalog,
+      controller.scenarios.errorCode,
+      controller.scenarios.queryUnconfirmed,
+      controller.endpointSubscriptions.supported,
+      controller.endpointSubscriptions.busy,
+      controller.endpointSubscriptions.catalog,
+      controller.chainLibraryRevision,
+    ),
     builder: (context, _) => _buildEditor(context),
   );
 

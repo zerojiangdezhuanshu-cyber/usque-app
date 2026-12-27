@@ -36,7 +36,9 @@ class _ListenableSelectorState<T> extends State<ListenableSelector<T>> {
   void initState() {
     super.initState();
     _value = widget.selector();
-    for (final listenable in widget.listenables) {
+    // A duplicated listenable would fire _changed twice per notification
+    // and leak one registration on dispose (removeListener drops one).
+    for (final listenable in widget.listenables.toSet()) {
       listenable.addListener(_changed);
     }
   }
@@ -45,10 +47,10 @@ class _ListenableSelectorState<T> extends State<ListenableSelector<T>> {
   void didUpdateWidget(covariant ListenableSelector<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!listEquals(oldWidget.listenables, widget.listenables)) {
-      for (final listenable in oldWidget.listenables) {
+      for (final listenable in oldWidget.listenables.toSet()) {
         listenable.removeListener(_changed);
       }
-      for (final listenable in widget.listenables) {
+      for (final listenable in widget.listenables.toSet()) {
         listenable.addListener(_changed);
       }
     }
@@ -57,7 +59,10 @@ class _ListenableSelectorState<T> extends State<ListenableSelector<T>> {
     if (!widget.listenables.any(
       (value) => value is AppController && !value.uiVisible,
     )) {
-      _value = widget.selector();
+      final next = widget.selector();
+      if (!(widget.equals?.call(_value, next) ?? next == _value)) {
+        _value = next;
+      }
     }
   }
 
@@ -76,7 +81,7 @@ class _ListenableSelectorState<T> extends State<ListenableSelector<T>> {
 
   @override
   void dispose() {
-    for (final listenable in widget.listenables) {
+    for (final listenable in widget.listenables.toSet()) {
       listenable.removeListener(_changed);
     }
     super.dispose();

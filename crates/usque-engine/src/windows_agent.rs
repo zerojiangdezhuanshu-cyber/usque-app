@@ -2221,7 +2221,7 @@ impl WindowsVpnRuntime {
         let finalization = async {
             let network = tunnel.network_parameters();
             let mut final_profile = profile.clone();
-            final_profile.mtu = network.mtu;
+            final_profile.mtu = final_tun_mtu(profile, network.mtu);
             if profile.dns_mode == usque_core::DnsMode::Tunnel || profile.custom_chain().is_some() {
                 final_profile.dns_servers = network.dns_servers;
             }
@@ -3117,6 +3117,27 @@ pub(crate) async fn catalogue_physical_network_permitted() -> bool {
     }
 }
 
+/// Wintun MTU for the negotiated chain network, mirroring Android's
+/// establish-time `min(profile, pushed)` and the transport's final MTU.
+/// A pushed tun-mtu above the profile MTU (often 1500 vs a 1400 profile)
+/// must not raise the interface: full-size inner packets then fragment or
+/// blackhole inside the WARP encapsulation. A pushed value below 1280
+/// must not lower it either: the Agent plan rejects MTU < 1280, so the
+/// whole finalize failed, and IPv6 needs 1280 anyway. The imported
+/// WireGuard MTU describes the inner interface separately from the WARP
+/// MTU (its parser enforces 1280..=9000), so it is honoured as-is.
+fn final_tun_mtu(profile: &Profile, negotiated: u16) -> u16 {
+    let negotiated = negotiated.clamp(1280, 9000);
+    if profile
+        .custom_chain()
+        .is_some_and(|chain| chain.source.is_wireguard())
+    {
+        negotiated
+    } else {
+        profile.mtu.min(negotiated)
+    }
+}
+
 fn attached_tunnel_plan(
     profile: &Profile,
     network: &usque_core::vpngate::FinalNetworkParameters,
@@ -3127,7 +3148,7 @@ fn attached_tunnel_plan(
 ) -> agent_v1::TunnelPlan {
     let mut effective = profile.clone();
     if profile.chain_enabled() {
-        effective.mtu = network.mtu;
+        effective.mtu = final_tun_mtu(profile, network.mtu);
         if profile.dns_mode == usque_core::DnsMode::Tunnel || profile.custom_chain().is_some() {
             effective.dns_servers.clone_from(&network.dns_servers);
         }
@@ -7749,12 +7770,30 @@ mod tests {
             usque_core::EndpointPool::WarpPlus,
             false,
         );
-        assert_eq!(plan.mtu, 1200);
+        // A pushed 1200 is clamped to the 1280 floor the Agent plan
+        // accepts; using it verbatim failed finalize outright.
+        assert_eq!(plan.mtu, 1280);
         assert_eq!(plan.assigned_ipv4, "10.8.0.2/32");
         assert!(plan.assigned_ipv6.is_empty());
         assert!(plan.split_dns);
         assert_eq!(plan.dns_servers, [SPLIT_DNS_IPV4.to_string()]);
         assert!(plan.automatic_endpoint_policy.is_some());
+
+        // A pushed MTU above the profile MTU must not raise the Wintun
+        // interface above what the WARP encapsulation was sized for.
+        let oversized = usque_core::vpngate::FinalNetworkParameters {
+            mtu: 1500,
+            ..network.clone()
+        };
+        let capped = attached_tunnel_plan(
+            &profile,
+            &oversized,
+            (network.ipv4.unwrap(), Ipv6Addr::UNSPECIFIED),
+            &[],
+            usque_core::EndpointPool::WarpPlus,
+            false,
+        );
+        assert_eq!(capped.mtu, u32::from(profile.mtu));
 
         profile.dns_mode = usque_core::DnsMode::LocalConfigured;
         let local = attached_tunnel_plan(

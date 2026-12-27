@@ -1571,7 +1571,7 @@ where
         };
         match joined {
             Some(Ok(Ok(member))) if member.is_alive() => members.push(member),
-            Some(Ok(Ok(member))) => member.shutdown().await,
+            Some(Ok(Ok(member))) => crate::endpoint_race::shutdown_bounded(member).await,
             Some(Ok(Err(error))) => {
                 tracing::debug!(%error, "parallel MASQUE member dial failed");
             }
@@ -1588,7 +1588,7 @@ where
     cancellation.cancel();
     for joined in crate::endpoint_race::drain_candidates(&mut tasks).await {
         if let Ok(Ok(member)) = joined {
-            member.shutdown().await;
+            crate::endpoint_race::shutdown_bounded(member).await;
         }
     }
     members

@@ -43,10 +43,31 @@ pub(crate) async fn drain_candidates<T: Send + 'static>(
             },
         }
     }
-    while let Some(result) = tasks.join_next().await {
-        joined.push(result);
+    // Bounded too: abort only lands at the next await point, so a task
+    // stuck in synchronous protector/DNS code would otherwise hold this
+    // join forever despite the abort. Dropping the JoinSet re-aborts it;
+    // already-completed results are collected first because join_next
+    // returns any finished task before the stuck one.
+    let settle = tokio::time::sleep(CANDIDATE_CLEANUP_GRACE);
+    tokio::pin!(settle);
+    while !tasks.is_empty() {
+        tokio::select! {
+            biased;
+            _ = &mut settle => break,
+            next = tasks.join_next() => match next {
+                Some(result) => joined.push(result),
+                None => break,
+            },
+        }
     }
     joined
+}
+
+/// Shut a losing/dead connection down without letting a stuck shutdown
+/// hold the winner or the next batch. Dropping the timed-out future
+/// drops the connection, whose drivers abort on drop.
+pub(crate) async fn shutdown_bounded<T: RaceConnection>(connection: T) {
+    let _ = tokio::time::timeout(CANDIDATE_CLEANUP_GRACE, connection.shutdown()).await;
 }
 
 mod automatic;
@@ -170,7 +191,7 @@ pub(crate) async fn finish_generation<T: RaceConnection>(
     }
     if protector.network_generation() != expected {
         if let Ok(connection) = result {
-            connection.shutdown().await;
+            shutdown_bounded(connection).await;
         }
         return Err(TransportError::UnderlyingNetworkChanged);
     }
@@ -352,6 +373,21 @@ where
         match joined {
             Some(Ok((index, Ok(connection)))) => {
                 cancellations.0[index].take();
+                if preferred_indices[index] {
+                    preferred_remaining = preferred_remaining.saturating_sub(1);
+                    if preferred_remaining == 0 {
+                        alternate_start.cancel();
+                    }
+                }
+                if !connection.is_alive() {
+                    // Dead on arrival: do not cancel healthy siblings
+                    // for a winner that is already gone.
+                    shutdown_bounded(connection).await;
+                    if failure.is_none() {
+                        failure = Some(TransportError::TunnelClosed);
+                    }
+                    continue;
+                }
                 winner = Some(connection);
                 break;
             }
@@ -388,7 +424,7 @@ where
     let mut terminal_failure = None;
     for joined in drain_candidates(&mut tasks).await {
         match joined {
-            Ok((_, Ok(connection))) => connection.shutdown().await,
+            Ok((_, Ok(connection))) => shutdown_bounded(connection).await,
             Ok((_, Err(error)))
                 if !matches!(error, TransportError::TunnelClosed)
                     && (policy.stops(&error)
@@ -412,19 +448,19 @@ where
     }
     if cancellation.is_cancelled() {
         if let Some(connection) = winner {
-            connection.shutdown().await;
+            shutdown_bounded(connection).await;
         }
         return Err(TransportError::TunnelClosed);
     }
     if let Some(connection) = winner {
         if let Some(error) = terminal_failure.filter(|error| policy.stops(error)) {
-            connection.shutdown().await;
+            shutdown_bounded(connection).await;
             return Err(error);
         }
         if connection.is_alive() {
             return Ok(connection);
         }
-        connection.shutdown().await;
+        shutdown_bounded(connection).await;
         return Err(TransportError::TunnelClosed);
     }
     if let Some(error) = terminal_failure
@@ -629,6 +665,49 @@ mod tests {
             started.elapsed()
         );
         assert_eq!(shutdowns.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dead_on_arrival_winner_does_not_cancel_healthy_sibling() {
+        struct MaybeAlive(bool, Arc<AtomicUsize>);
+        #[async_trait]
+        impl RaceConnection for MaybeAlive {
+            async fn shutdown(self) {
+                self.1.fetch_add(1, Ordering::SeqCst);
+            }
+            fn is_alive(&self) -> bool {
+                self.0
+            }
+        }
+        let shutdowns = Arc::new(AtomicUsize::new(0));
+        let targets = vec![
+            RaceTarget {
+                endpoint: "192.0.2.1:443".parse().unwrap(),
+                delay: Duration::ZERO,
+            },
+            RaceTarget {
+                endpoint: "192.0.2.2:443".parse().unwrap(),
+                delay: Duration::ZERO,
+            },
+        ];
+        let winner = race_batch(targets, None, {
+            let shutdowns = shutdowns.clone();
+            move |endpoint, _cancellation| {
+                let shutdowns = shutdowns.clone();
+                async move {
+                    if endpoint.ip() == "192.0.2.1".parse::<std::net::IpAddr>().unwrap() {
+                        Ok(MaybeAlive(false, shutdowns))
+                    } else {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        Ok(MaybeAlive(true, shutdowns))
+                    }
+                }
+            }
+        })
+        .await
+        .expect("healthy sibling must win after dead-on-arrival candidate");
+        assert!(winner.is_alive());
+        assert_eq!(shutdowns.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

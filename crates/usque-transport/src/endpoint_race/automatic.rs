@@ -107,7 +107,7 @@ async fn settle_candidate<T: RaceConnection>(
     };
     match tokio::time::timeout(CANDIDATE_CLEANUP_GRACE, &mut *operation).await {
         Ok(Ok(Ok(connection))) => {
-            connection.shutdown().await;
+            shutdown_bounded(connection).await;
             Err(fallback)
         }
         Ok(Ok(Err(error))) => Err(
@@ -123,7 +123,9 @@ async fn settle_candidate<T: RaceConnection>(
         Ok(Err(error)) => Err(TransportError::Driver(error.to_string())),
         Err(_) => {
             operation.abort();
-            let _ = operation.await;
+            // Bounded: a candidate stuck in synchronous code does not
+            // observe the abort until it yields; do not hold the slot.
+            let _ = tokio::time::timeout(CANDIDATE_CLEANUP_GRACE, &mut *operation).await;
             Err(fallback)
         }
     }
@@ -146,7 +148,6 @@ where
     let policy = AutomaticEndpointPolicy::for_profile(&profile, pool);
     let (h3_targets, mut h2) = targets(&profile, policy, protector.as_ref())?;
     let mut h3: VecDeque<_> = h3_targets.iter().copied().collect();
-    let mut h3_completed = h3.is_empty();
     let mut h3_restart = None;
     let mut h3_restarts = 0u32;
     let h2_start = Instant::now()
@@ -169,7 +170,12 @@ where
             terminal = Some(TransportError::UnderlyingNetworkChanged);
             break;
         }
-        if h3_completed && h2.is_empty() && in_flight[1] == 0 {
+        // Finite when both carriers are exhausted. A pending H3 restart
+        // alone does not extend the race once H2 is done, but H3 work
+        // already queued/in flight must not be cancelled by H2 finishing
+        // first (the old h3_completed flag did exactly that after a
+        // restart refill).
+        if h2.is_empty() && in_flight[1] == 0 && h3.is_empty() && in_flight[0] == 0 {
             break;
         }
         if h3.is_empty() && in_flight[0] == 0 && !h3_targets.is_empty() {
@@ -273,9 +279,16 @@ where
                     Some(Ok((id, lane, result))) => {
                         cancellations.0.remove(&id);
                         in_flight[lane] -= 1;
-                        if lane == 0 && h3.is_empty() && in_flight[0] == 0 { h3_completed = true; }
                         match result {
-                            Ok(connection) => { winner = Some(connection); break; },
+                            Ok((connection, slot)) if connection.is_alive() => {
+                                winner = Some((connection, slot));
+                                break;
+                            },
+                            Ok((connection, _slot)) => {
+                                // Dead on arrival; keep racing siblings.
+                                shutdown_bounded(connection).await;
+                                let _ = failures.record(TransportError::TunnelClosed);
+                            },
                             Err(error) => if let Err(error) = failures.record(error) { terminal = Some(error); break; },
                         }
                     },
@@ -287,7 +300,7 @@ where
     drop(cancellations);
     for joined in drain_candidates(&mut tasks).await {
         match joined {
-            Ok((_, _, Ok((connection, _slot)))) => connection.shutdown().await,
+            Ok((_, _, Ok((connection, _slot)))) => shutdown_bounded(connection).await,
             Ok((_, _, Err(error))) if !matches!(error, TransportError::TunnelClosed) => {
                 if let Err(error) = failures.record(error)
                     && terminal.as_ref().is_none_or(|previous| {
@@ -314,7 +327,7 @@ where
         if terminal.is_none() && connection.is_alive() {
             return finish_generation(Ok(connection), protector.as_ref(), generation).await;
         }
-        connection.shutdown().await;
+        shutdown_bounded(connection).await;
     }
     Err(terminal.unwrap_or_else(|| failures.exhausted()))
 }

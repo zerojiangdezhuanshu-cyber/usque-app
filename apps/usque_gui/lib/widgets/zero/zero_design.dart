@@ -179,11 +179,7 @@ class OrbitBackdrop extends StatelessWidget {
           height: size,
           child: CustomPaint(
             isComplex: true,
-            painter: _OrbitPainter(
-              ink: tokens.glow,
-              hairline: tokens.hairlineStrong,
-              turn: 0.5,
-            ),
+            painter: _OrbitPainter(ink: tokens.glow, turn: 0.5),
           ),
         ),
       ),
@@ -192,14 +188,9 @@ class OrbitBackdrop extends StatelessWidget {
 }
 
 class _OrbitPainter extends CustomPainter {
-  const _OrbitPainter({
-    required this.ink,
-    required this.hairline,
-    required this.turn,
-  });
+  const _OrbitPainter({required this.ink, required this.turn});
 
   final Color ink;
-  final Color hairline;
 
   /// 0..1 breathing phase (not a rotation any more).
   final double turn;
@@ -228,7 +219,7 @@ class _OrbitPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_OrbitPainter old) =>
-      old.turn != turn || old.ink != ink || old.hairline != hairline;
+      old.turn != turn || old.ink != ink;
 }
 
 /// Page masthead: quiet ZERO eyebrow, then the title. No logo mark.
@@ -527,7 +518,9 @@ class ZeroInkColumn extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 18),
             child: Text(
-              'v1.7.4',
+              // No hardcoded version: it went stale (v1.7.4) across
+              // releases. Settings carries the real version readout.
+              'ZERO',
               textAlign: TextAlign.center,
               style: theme.textTheme.labelSmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,

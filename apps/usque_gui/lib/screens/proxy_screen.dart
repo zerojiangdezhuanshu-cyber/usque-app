@@ -87,9 +87,24 @@ class _ProxyScreenState extends State<ProxyScreen> {
   Object? _notifySignature() {
     final controller = widget.controller;
     final settings = controller.networkSettings;
+    final profile = controller.activeProfile;
     return (
       controller.strings.catalogId,
-      controller.activeProfile,
+      // Primitives, never activeProfile: a fresh hydrated copy per read
+      // made this signature differ on every stats tick.
+      profile.id,
+      profile.frontends.socks5,
+      profile.frontends.http,
+      profile.dataPlane,
+      profile.chainExit?.enabled,
+      profile.chainSource,
+      profile.proxy.dnsMode,
+      profile.proxy.hasAuth,
+      profile.proxy.exposesLan,
+      profile.proxy.authUsername,
+      // External proxy edits refresh the clean fields above; their
+      // values must also repaint the form that shows them.
+      _proxyValues(profile.proxy).join('\u0000'),
       controller.snapshot.phase,
       controller.snapshot.frontends
           .map((item) => '${item.kind.name}:${item.phase.name}')

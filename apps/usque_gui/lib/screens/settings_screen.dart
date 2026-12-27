@@ -673,14 +673,28 @@ class _UpdateActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      ControllerSelector<({int downloaded, int total, bool busy})>(
+      ControllerSelector<Object?>(
         controller: controller,
         active: (controller) =>
             controller.section == AppSection.settings,
+        // Every field _build reads, as primitives: phase/result changes
+        // with unchanged byte counts previously left stale actions when
+        // the parent page selector deduped the same notification.
         selector: (controller) => (
-          downloaded: controller.updateDownloadedBytes,
-          total: controller.updateTotalBytes,
-          busy: controller.busy,
+          controller.strings.catalogId,
+          controller.updateDownloadedBytes,
+          controller.updateTotalBytes,
+          controller.busy,
+          controller.updateOperationActive,
+          controller.updatePhase,
+          controller.updateError,
+          controller.downloadedUpdatePath,
+          controller.updateResult?.available,
+          controller.updateResult?.version,
+          controller.updateResult?.releaseUrl,
+          controller.updateResult?.package?.variant,
+          controller.updateResult?.package?.size,
+          controller.updateResult?.package?.platform,
         ),
         builder: (context, _) => _build(context),
       );

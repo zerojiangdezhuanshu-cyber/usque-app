@@ -13,6 +13,13 @@ import '../models/app_models.dart';
 /// be filtered while OpenVPN works — never treated as dead).
 /// Concurrency is capped at 16: the WARP hunt showed 96 parallel connects
 /// manufacture their own latency on mobile/CGNAT links.
+///
+/// RST bias guards: a middlebox/local firewall can inject a RST far
+/// closer than the host, making a blocked or distant node look like a
+/// 1 ms winner. An RST-derived RTT is therefore only trusted when it
+/// is not implausibly instant (<3 ms to a public IP is local stack,
+/// not the host) and a second probe confirms it; the conservative
+/// (larger) of the confirming samples is reported, never the min.
 class VpnGateHostProbe {
   VpnGateHostProbe({this.concurrency = 16, this.timeoutMs = 1500});
   final int concurrency, timeoutMs;
@@ -27,6 +34,28 @@ class VpnGateHostProbe {
   /// RST error codes: Linux 111/104, macOS 61/54, Windows 10061/10054.
   static const _refusedCodes = <int>{111, 104, 61, 54, 10061, 10054};
 
+  /// Pure RST-RTT judgement (unit-tested): refused/reset error codes
+  /// only, not near the timeout (that elapsed includes retransmits),
+  /// and not implausibly instant. Null = unmeasured, never a fake RTT.
+  static int? rstRttMs({
+    required int? errorCode,
+    required int elapsedMs,
+    required int timeoutMs,
+  }) {
+    if (!_refusedCodes.contains(errorCode)) return null;
+    if (elapsedMs < 3 || elapsedMs >= timeoutMs - 100) return null;
+    return elapsedMs;
+  }
+
+  /// Confirming samples for an RST result: at least two successful
+  /// measurements, reported conservatively as their max (a single
+  /// fast injected RST must not win). Fewer = unmeasured.
+  static int? confirmedRttMs(List<int?> samples) {
+    final ok = samples.whereType<int>().toList()..sort();
+    if (ok.length < 2) return null;
+    return ok.last;
+  }
+
   Future<int?> _one(String ip) {
     final hit = _cache[ip];
     if (hit != null) {
@@ -39,7 +68,13 @@ class VpnGateHostProbe {
     // one socket per IP instead of racing duplicate connects.
     return _inflight.putIfAbsent(ip, () async {
       try {
-        final rtt = await _measure(ip);
+        var (rtt, viaRst) = await _measure(ip);
+        if (viaRst && rtt != null) {
+          // Confirm once more; an injected RST that does not repeat
+          // (or repeats much slower) must not rank as a fast host.
+          final (again, _) = await _measure(ip);
+          rtt = confirmedRttMs([rtt, again]);
+        }
         if (_cache.length >= 1024) _cache.clear();
         _cache[ip] = (DateTime.now(), rtt);
         return rtt;
@@ -49,7 +84,8 @@ class VpnGateHostProbe {
     });
   }
 
-  Future<int?> _measure(String ip) async {
+  /// (rttMs, viaRst): viaRst marks results that need confirmation.
+  Future<(int?, bool)> _measure(String ip) async {
     final timeout = timeoutMs < 100 ? 100 : timeoutMs;
     final watch = Stopwatch()..start();
     try {
@@ -60,16 +96,18 @@ class VpnGateHostProbe {
       );
       final rtt = watch.elapsedMilliseconds;
       socket.destroy();
-      return rtt < 1 ? 1 : rtt;
+      return (rtt < 1 ? 1 : rtt, false);
     } on SocketException catch (e) {
-      final elapsed = watch.elapsedMilliseconds;
-      final refused = _refusedCodes.contains(e.osError?.errorCode);
-      // Refused/reset = host answered; timeout and local routing
+      // Refused/reset = something answered; timeout and local routing
       // errors = unmeasured (an instant "no route" is not a 2 ms RTT).
-      if (!refused || elapsed >= timeout - 100) return null;
-      return elapsed < 1 ? 1 : elapsed;
+      final rtt = rstRttMs(
+        errorCode: e.osError?.errorCode,
+        elapsedMs: watch.elapsedMilliseconds,
+        timeoutMs: timeout,
+      );
+      return (rtt, rtt != null);
     } on Object {
-      return null;
+      return (null, false);
     }
   }
 

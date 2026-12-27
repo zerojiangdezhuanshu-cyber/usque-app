@@ -7,6 +7,7 @@ import '../core/usque_theme.dart';
 import '../models/app_models.dart';
 import '../state/app_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/controller_selector.dart';
 import '../widgets/profile_identity_dialog.dart';
 import '../widgets/profiles_status.dart';
 import '../widgets/tv_text_input.dart';
@@ -39,8 +40,11 @@ class _AccountsPageState extends State<AccountsPage> {
     if (oldWidget.controller != controller) {
       oldWidget.controller.removeListener(_changed);
       controller.addListener(_changed);
+      _lastSignature = null;
     }
   }
+
+  Object? _lastSignature;
 
   void _changed() {
     if (!mounted ||
@@ -48,6 +52,28 @@ class _AccountsPageState extends State<AccountsPage> {
         controller.section != AppSection.profiles) {
       return;
     }
+    // Dedupe the stats tick: only account/identity/banner inputs below
+    // can change what this page shows.
+    final signature = (
+      controller.strings.catalogId,
+      controller.profiles,
+      controller.activeProfileId,
+      controller.profileIdentityStatuses,
+      controller.profileIdentitiesLoading,
+      controller.profileWritesAllowed,
+      controller.supportsConfigImport,
+      controller.busy,
+      controller.lastError,
+      controller.lastNotice,
+      controller.keychainAccessPending,
+      controller.snapshot.isConnected,
+      controller.scenarios.catalog,
+      controller.scenarios.busy,
+      controller.scenarios.queryUnconfirmed,
+      controller.scenarios.runtimeConfirmed,
+    );
+    if (signature == _lastSignature) return;
+    _lastSignature = signature;
     setState(() {});
   }
 
@@ -169,12 +195,13 @@ class AccountsScreen extends StatelessWidget {
   ) async {
     final updated = await showDialog<UsqueProfile>(
       context: context,
-      builder: (context) => AnimatedBuilder(
-        animation: controller,
-        builder: (context, _) => _ProfileEditDialog(
+      builder: (context) => ControllerSelector<bool>(
+        controller: controller,
+        selector: (controller) => controller.profileWritesAllowed,
+        builder: (context, enabled) => _ProfileEditDialog(
           strings: strings,
           profile: profile,
-          enabled: controller.profileWritesAllowed,
+          enabled: enabled,
         ),
       ),
     );
@@ -282,8 +309,17 @@ class ScenarioAccountPicker extends StatelessWidget {
   final ValueChanged<String?> onSelected;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
+  Widget build(BuildContext context) => ControllerSelector<Object?>(
+    controller: controller,
+    selector: (controller) => (
+      controller.strings.catalogId,
+      controller.profiles,
+      controller.activeProfileId,
+      controller.profileIdentityStatuses,
+      controller.profileIdentitiesLoading,
+      controller.scenarios.catalog,
+      controller.scenarios.queryUnconfirmed,
+    ),
     builder: (context, _) {
       final strings = controller.strings;
       return SubPage(

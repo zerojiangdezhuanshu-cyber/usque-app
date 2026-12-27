@@ -93,9 +93,15 @@ class HomeScreen extends StatelessWidget {
               Stack(
                 alignment: Alignment.center,
                 children: [
+                  // Pinned to both edges and centred: a bare top-only
+                  // Positioned left the 360dp glow's horizontal place
+                  // to Stack alignment and clipped it off-centre on
+                  // narrow phones.
                   const Positioned(
                     top: -40,
-                    child: OrbitBackdrop(size: 360),
+                    left: 0,
+                    right: 0,
+                    child: Center(child: OrbitBackdrop(size: 360)),
                   ),
                   HomeConnectionHero(
                     controller: controller,

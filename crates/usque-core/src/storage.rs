@@ -189,7 +189,12 @@ impl ConfigStore {
             self.back_up_existing()?;
             let mut legacy: LegacyStoredConfig = serde_json::from_value(value)?;
             migrate_legacy(&mut legacy)?;
-            let config = AppConfig::from_legacy(legacy);
+            let mut config = AppConfig::from_legacy(legacy);
+            // from_legacy lands at schema 8; run the same steps a schema 8
+            // file takes so later one-time upgrades (e.g. schema 31's
+            // MTU/congestion/parallel-connection defaults) are not skipped
+            // just because the install predates the slim-account format.
+            migrate_app_config(&mut config);
             self.save(&config)?;
             config
         } else if schema < CURRENT_SCHEMA_VERSION {
@@ -354,7 +359,8 @@ impl AppConfig {
             .routing
             .migrate_direct(&mut network.split_exclusions, &mut network.bypass_domains);
         Self {
-            schema_version: CURRENT_SCHEMA_VERSION,
+            // migrate_legacy stops at 8; the caller runs migrate_app_config.
+            schema_version: 8,
             active_profile_id: legacy.active_profile_id,
             network,
             scenarios: Vec::new(),
@@ -1668,6 +1674,23 @@ mod tests {
         assert_eq!(loaded.network.mtu, 1500);
         assert_eq!(loaded.network.congestion_control, Algorithm::Reno);
         assert_eq!(loaded.network.masque_connections, 2);
+    }
+
+    #[test]
+    fn pre_schema_nine_legacy_also_gets_the_schema_thirty_one_default_upgrade() {
+        use crate::CongestionControlAlgorithm as Algorithm;
+        let directory = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(directory.path().join("config.json"));
+        let mut legacy = fat_legacy(8);
+        legacy.network.mtu = 1280;
+        legacy.network.congestion_control = Algorithm::Cubic;
+        legacy.network.masque_connections = 1;
+        fs::write(store.path(), serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+        let migrated = store.load().unwrap();
+        assert_eq!(migrated.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(migrated.network.mtu, crate::config::DEFAULT_MTU);
+        assert_eq!(migrated.network.congestion_control, Algorithm::Bbr3);
+        assert_eq!(migrated.network.masque_connections, 8);
     }
 
     #[test]

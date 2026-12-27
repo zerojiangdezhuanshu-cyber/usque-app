@@ -24,6 +24,59 @@ class WarpEndpointCandidate {
   final bool ipv6Only;
   String get probeHost => ipv6Only ? ipv6 : ipv4;
   String get key => ipv6Only ? '[$ipv6]:$port' : '$ipv4:$port';
+
+  /// .1/::1 只服务普通 HTTPS 证书 + QUIC，引擎 H2 候选明确排除 .1：
+  /// QUIC 未实测通时选它等于选一个 H2 连不上的端点。只认真实 WARP
+  /// 网段（198/199、103/104），不误伤其他地址的 .1。
+  bool get isDotOne => ipv6Only
+      ? ipv6 == '2606:4700:103::1' || ipv6 == '2606:4700:104::1'
+      : ipv4 == '162.159.198.1' || ipv4 == '162.159.199.1';
+}
+
+/// 已保存 profile 的端点身份：IPv6 候选保存时 ipv4 填同段 .2 回退、
+/// ipv6 填 ::host（host≠2），与普通 .2 候选（ipv6=::2）靠此区分。
+/// 测速/看门狗/当前节点判定共用，避免多个 IPv6 节点共用同一
+/// ipv4:port key 互相冒充。普通候选 ipv6 主机号与 ipv4 相同。
+bool _profileIsIpv6Only(String ipv4, String ipv6) {
+  final v4Host = int.tryParse(ipv4.split('.').last);
+  final v6Host =
+      ipv6.contains('::') ? int.tryParse(ipv6.split('::').last) : null;
+  return (ipv6.startsWith('2606:4700:103::') ||
+          ipv6.startsWith('2606:4700:104::')) &&
+      v4Host == 2 &&
+      v6Host != null &&
+      v6Host != 2;
+}
+
+String warpEndpointKeyForProfile(
+        {required String ipv4, required String ipv6, required int port}) =>
+    _profileIsIpv6Only(ipv4, ipv6) ? '[$ipv6]:$port' : '$ipv4:$port';
+
+String warpProbeHostForProfile(
+        {required String ipv4, required String ipv6}) =>
+    _profileIsIpv6Only(ipv4, ipv6) ? ipv6 : ipv4;
+
+/// Cloudflare trace 响应严格解析：证书为探测而放行，内容必须自证——
+/// 状态行 HTTP 200、body 内整行 `h=www.cloudflare.com`、整行锚定
+/// `colo=XXX`（且以换行结尾，防截断/头部注入/子串冒充）。任一不符
+/// 返回 null，绝不拿可疑 colo 标四国。
+String? parseWarpTraceColo(String response) {
+  final lines = response.split(RegExp(r'\r?\n'));
+  if (lines.isEmpty ||
+      !RegExp(r'^HTTP/1\.[01] 200(?: |$)').hasMatch(lines.first)) {
+    return null;
+  }
+  final bodyStart = lines.indexWhere((line) => line.isEmpty);
+  if (bodyStart < 0) return null;
+  final body = lines.sublist(bodyStart + 1);
+  // h/colo 行必须已被完整接收（后面还有换行），截断的尾行不算。
+  final terminated = body.length > 1 ? body.sublist(0, body.length - 1) : body;
+  if (!terminated.contains('h=www.cloudflare.com')) return null;
+  final colos = <String>{
+    for (final line in terminated)
+      if (RegExp(r'^colo=[A-Z]{3}$').hasMatch(line)) line.substring(5),
+  };
+  return colos.length == 1 ? colos.single : null;
 }
 
 /// 候选池：443 主端口铺开 H2 网段采样 + H3 的 .1/.2 + 8443/4443 备用端口
@@ -85,6 +138,16 @@ class WarpEndpointProbe {
       : samplesMs.reduce((a, b) => a + b) ~/ samplesMs.length;
   int? get minMs =>
       samplesMs.isEmpty ? null : samplesMs.reduce((a, b) => a < b ? a : b);
+
+  /// 中位数：偶发一个低样本拉不动它，不稳定节点不能靠 min 冒充低延迟。
+  int? get medianMs {
+    if (samplesMs.isEmpty) return null;
+    final sorted = List<int>.of(samplesMs)..sort();
+    final mid = sorted.length ~/ 2;
+    return sorted.length.isOdd
+        ? sorted[mid]
+        : (sorted[mid - 1] + sorted[mid]) ~/ 2;
+  }
   int? get p95Ms {
     if (samplesMs.isEmpty) return null;
     final sorted = List<int>.of(samplesMs)..sort();
@@ -125,6 +188,10 @@ class WarpEndpointProbe {
   /// 不算，QUIC 被封时它实际只能走 H2。
   bool get quicOk => candidate.h3 && udpResponded == true;
 
+  /// 可被自动/手动选中：.1 只有 QUIC 实测通才可选（走 H3），
+  /// 否则 H2 连不上，绝不进选择名单冒充可用节点。
+  bool get endpointSelectable => !candidate.isDotOne || quicOk;
+
   String get label => '${candidate.label} · ${candidate.key}';
   String detail(int? ovpnMs, {bool china = false}) {
     final avg = avgMs;
@@ -144,6 +211,8 @@ class WarpEndpointProbe {
 int compareWarpProbes(
     WarpEndpointProbe a, WarpEndpointProbe b, double scoreA, double scoreB) {
   var c = scoreA.compareTo(scoreB);
+  if (c != 0) return c;
+  c = (a.medianMs ?? 1 << 30).compareTo(b.medianMs ?? 1 << 30);
   if (c != 0) return c;
   c = (a.minMs ?? 1 << 30).compareTo(b.minMs ?? 1 << 30);
   if (c != 0) return c;
@@ -177,7 +246,10 @@ List<WarpEndpointProbe> rankWarpEndpoints(
 /// 故障转移名单：排名前 [n] 个可达端点，当前死了按序顶上。
 List<WarpEndpointProbe> warpFailoverList(List<WarpEndpointProbe> ranked,
         {int n = 5}) =>
-    ranked.where((p) => p.avgMs != null).take(n).toList();
+    ranked
+        .where((p) => p.avgMs != null && p.endpointSelectable)
+        .take(n)
+        .toList();
 
 /// 粘性防抖：当前端点不轻易换——最优须好 25% 且差 >25 分、且连续
 /// [streak] 次复测都胜出才切换，避免端点来回跳导致链式 OpenVPN 反复重连。
@@ -209,7 +281,13 @@ bool warpEndpointDegraded(WarpEndpointProbe current, WarpEndpointProbe best,
 /// 未响应→http2。返回 'automatic' / 'http2' / 'http3'。
 String warpTransportAdvice(WarpEndpointProbe selected,
     {bool china = false, WarpBuffSettings? settings}) {
-  if (settings?.preferH2 ?? false) return 'http2';
+  // .1 只有 H3 一条活路：自动竞速的 H2 腿必然失败、强制 H2 更连不上，
+  // 选中它（QUIC 已实测通）就只能 http3，偏好也压不过可用性。
+  if (selected.candidate.isDotOne) {
+    return selected.quicOk ? 'http3' : 'http2';
+  }
+  // 抗封锁预设（china）真强制 H2，不被选中节点的 QUIC 通/自动竞速覆盖。
+  if (china || (settings?.preferH2 ?? false)) return 'http2';
   if (!selected.quicOk) return 'http2';
   if (settings?.preferH3 ?? false) return 'http3';
   // H3/H2 自动竞速选更快者（引擎竞速），大陆也不强制 H2 拖速度；
@@ -333,10 +411,16 @@ String warpColoLabel(String? colo) => colo == null || colo.isEmpty
     ? '机房未确认'
     : '${warpColoZh[colo.toUpperCase()] ?? colo.toUpperCase()} ($colo)';
 
-/// 严格低延迟排名：最低延迟为主，抖动/丢包重罚，其余偏好只作微调。
+/// 严格低延迟排名：中位数为主（偶发低样本拉不动），平均高出中位数的
+/// 部分再罚，抖动/丢包重罚——[30,70,70,70,70] 不能压过稳定 ≤50。
 double warpLatencyScore(WarpEndpointProbe p) {
-  final min = p.minMs; if (min == null) return double.infinity;
-  return min + (p.avgMs! - min) * 0.5 + p.jitterMs * 2 + p.lossPercent * 10;
+  final median = p.medianMs;
+  if (median == null) return double.infinity;
+  final spread = p.avgMs! - median;
+  return median +
+      (spread > 0 ? spread * 0.5 : 0) +
+      p.jitterMs * 2 +
+      p.lossPercent * 10;
 }
 
 /// WARP Buff（v1.8）：与 OpenVPN TCP/UDP Buff 独立叠加，可同时开。
@@ -602,12 +686,14 @@ List<WarpEndpointProbe> rankWarpBuff(List<WarpEndpointProbe> probes,
 }
 
 /// H2 / H3 分组（手动选择列表）：H3 只认 QUIC 实测有响应的节点；
-/// .1/.2 但 QUIC 未响应实际只能走 H2，归 H2 组不冒充。组内保序。
+/// .2 但 QUIC 未响应实际只能走 H2，归 H2 组不冒充；.1 QUIC 未通
+/// H2 也连不上，直接排除不进手动名单。组内保序。
 ({List<WarpEndpointProbe> h3, List<WarpEndpointProbe> h2}) warpH2H3Groups(
     List<WarpEndpointProbe> ranked) {
   final h3 = <WarpEndpointProbe>[];
   final h2 = <WarpEndpointProbe>[];
   for (final probe in ranked) {
+    if (!probe.endpointSelectable) continue;
     (probe.quicOk ? h3 : h2).add(probe);
   }
   return (h3: h3, h2: h2);
@@ -625,15 +711,20 @@ Map<String, List<WarpEndpointProbe>> warpCountryGroups(
 }
 
 
-/// 达标判定：最低、平均、丢包三项都过才算（最低 40 但平均 200/丢包
-/// 60% 的节点不是 ≤50ms 节点，不许混进达标区）。平均容忍 target+50%
-/// （至少 +10ms）给正常抖动留余地，丢包 ≤20%。
+/// 达标判定：最低、中位数、平均、丢包都过才算（最低偶发 30 但
+/// 中位数/平均 70 的节点不是 ≤50ms 节点，不许混进达标区压过稳定
+/// ≤50）。中位数与平均上限 target+20%（至少 +5ms），丢包 ≤20%。
 bool warpIsQualified(WarpEndpointProbe p, int targetMs) {
   final min = p.minMs;
+  final median = p.medianMs;
   final avg = p.avgMs;
-  if (min == null || avg == null) return false;
-  final avgCap = targetMs + (targetMs ~/ 2 > 10 ? targetMs ~/ 2 : 10);
-  return min <= targetMs && avg <= avgCap && p.lossPercent <= 20;
+  if (min == null || median == null || avg == null) return false;
+  if (!p.endpointSelectable) return false;
+  final cap = targetMs + (targetMs ~/ 5 > 5 ? targetMs ~/ 5 : 5);
+  return min <= targetMs &&
+      median <= cap &&
+      avg <= cap &&
+      p.lossPercent <= 20;
 }
 
 /// 四国目标分：严格延迟 + Buff 偏好调整（自动选择用；纯展示排名不传
@@ -649,7 +740,9 @@ List<WarpEndpointProbe> rankWarpTarget(
     List<WarpEndpointProbe> probes, Map<String, String> coloByKey,
     {WarpBuffSettings? settings}) {
   return _rankByScore(
-    probes.where((p) => warpIsTargetColo(coloByKey[p.candidate.key])),
+    probes.where((p) =>
+        p.endpointSelectable &&
+        warpIsTargetColo(coloByKey[p.candidate.key])),
     settings == null
         ? warpLatencyScore
         : (p) => warpTargetScore(p, settings),
@@ -663,17 +756,22 @@ List<WarpEndpointProbe> warpAutoRanked(List<WarpEndpointProbe> probes,
     Map<String, String> coloByKey, WarpBuffSettings w) {
   // Scores/qualification computed once per probe, not per comparison:
   // warpTargetScore re-derives min/avg/jitter from the samples each call.
-  final scored = <(WarpEndpointProbe, int, double)>[
-    for (final p in probes)
-      if (warpCountryOfColo(coloByKey[p.candidate.key]) case final country?
-          when w.sameCountry.isEmpty || country == w.sameCountry)
-        (p, warpIsQualified(p, w.targetMs) ? 0 : 1, warpTargetScore(p, w)),
-  ]..sort((a, b) {
-      final tier = a.$2.compareTo(b.$2);
-      return tier != 0
-          ? tier
-          : compareWarpProbes(a.$1, b.$1, a.$3, b.$3);
-    });
+  final scored = <(WarpEndpointProbe, int, double)>[];
+  for (final p in probes) {
+    // .1 非 QUIC 通不进自动名单；偏好 H2 时 .1 即使 QUIC 通也不选
+    // （它只能走 H3，与抗封锁强制 H2 冲突）。
+    if (!p.endpointSelectable) continue;
+    if (w.preferH2 && p.candidate.isDotOne) continue;
+    final country = warpCountryOfColo(coloByKey[p.candidate.key]);
+    if (country == null) continue;
+    if (w.sameCountry.isNotEmpty && country != w.sameCountry) continue;
+    scored.add(
+        (p, warpIsQualified(p, w.targetMs) ? 0 : 1, warpTargetScore(p, w)));
+  }
+  scored.sort((a, b) {
+    final tier = a.$2.compareTo(b.$2);
+    return tier != 0 ? tier : compareWarpProbes(a.$1, b.$1, a.$3, b.$3);
+  });
   return [for (final entry in scored) entry.$1];
 }
 
@@ -700,8 +798,9 @@ List<WarpEndpointProbe> warpDisplayOrder(
 /// 绕回在后（逐个复测，复测不过换下一个）；当前不在榜则全榜可达。
 List<WarpEndpointProbe> warpFailoverBackups(
     List<WarpEndpointProbe> ranked, String currentKey) {
-  final reachable =
-      ranked.where((p) => p.avgMs != null).toList(growable: false);
+  final reachable = ranked
+      .where((p) => p.avgMs != null && p.endpointSelectable)
+      .toList(growable: false);
   final idx = reachable.indexWhere((p) => p.candidate.key == currentKey);
   if (idx < 0) return reachable;
   return <WarpEndpointProbe>[
@@ -801,7 +900,8 @@ List<WarpEndpointProbe> rankWarpJapan(
   Map<String, WarpSpeedResult> speedByKey,
 ) {
   return _rankByScore(
-    probes.where((p) => warpIsJapanColo(coloByKey[p.candidate.key])),
+    probes.where((p) =>
+        p.endpointSelectable && warpIsJapanColo(coloByKey[p.candidate.key])),
     (p) => warpCombinedScore(p, speedByKey[p.candidate.key]),
   );
 }
@@ -809,8 +909,9 @@ List<WarpEndpointProbe> rankWarpJapan(
 /// 故障转移下一个日本节点：排名中当前之后的第一个可达；当前不在榜取榜首。
 WarpEndpointProbe? warpNextJapanFailover(
     List<WarpEndpointProbe> rankedJapan, String currentKey) {
-  final reachable =
-      rankedJapan.where((p) => p.avgMs != null).toList(growable: false);
+  final reachable = rankedJapan
+      .where((p) => p.avgMs != null && p.endpointSelectable)
+      .toList(growable: false);
   if (reachable.isEmpty) return null;
   final idx = reachable.indexWhere((p) => p.candidate.key == currentKey);
   if (idx < 0) return reachable.first;
