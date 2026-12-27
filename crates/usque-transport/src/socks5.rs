@@ -2459,7 +2459,7 @@ mod tests {
         // address is explicitly configured direct; the geo-direct tests
         // resolve direct.test to a loopback server, so configure it.
         let profile = usque_core::Profile {
-            split_exclusions: vec!["127.0.0.0/8".parse().unwrap()],
+            split_exclusions: vec!["127.0.0.0/8".parse().unwrap(), "::1/128".parse().unwrap()],
             ..Default::default()
         };
         Arc::new(

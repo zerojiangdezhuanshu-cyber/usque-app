@@ -316,7 +316,8 @@ fn drain_engine_packets(
             .ring()
             .try_pop_into(PacketDirection::EngineToAgent, packet)?
     {
-        if drained > 0 && drained.is_multiple_of(PACKET_WAKE_BATCH) && shutdown_requested(mapping)? {
+        if drained > 0 && drained.is_multiple_of(PACKET_WAKE_BATCH) && shutdown_requested(mapping)?
+        {
             return Ok(None);
         }
         drained += 1;

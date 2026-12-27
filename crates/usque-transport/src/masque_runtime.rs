@@ -2213,10 +2213,17 @@ mod tests {
         .await
         .unwrap();
         let mut services = runtime.proxy_services(&profile);
-        services.geo_policy = Arc::new(GeoDirectPolicy::with_classifier(
-            Arc::new(LocalDirect),
-            [usque_geo::CountryCode::parse("JP").unwrap()],
-        ));
+        services.geo_policy = Arc::new(
+            GeoDirectPolicy::with_classifier(
+                Arc::new(LocalDirect),
+                [usque_geo::CountryCode::parse("JP").unwrap()],
+            )
+            .with_custom_rules(&Profile {
+                split_exclusions: vec!["127.0.0.0/8".parse().unwrap()],
+                ..Default::default()
+            })
+            .unwrap(),
+        );
         let pending = PendingFrontends::start(&profile, services).unwrap();
         let policy = pending.traffic_policy.clone();
         assert!(policy.blocks_udp(443));
@@ -2595,10 +2602,17 @@ mod tests {
         let policy = Arc::new(
             crate::application_traffic::ApplicationTrafficPolicy::for_loopback_quic(direct_port),
         );
-        let geo = Arc::new(GeoDirectPolicy::with_classifier(
-            Arc::new(LocalGeo),
-            [usque_geo::CountryCode::parse("JP").unwrap()],
-        ));
+        let geo = Arc::new(
+            GeoDirectPolicy::with_classifier(
+                Arc::new(LocalGeo),
+                [usque_geo::CountryCode::parse("JP").unwrap()],
+            )
+            .with_custom_rules(&Profile {
+                split_exclusions: vec!["127.0.0.0/8".parse().unwrap()],
+                ..Default::default()
+            })
+            .unwrap(),
+        );
         let (router, incoming) = DirectGatewayRouter::start(
             &Profile::default(),
             geo,

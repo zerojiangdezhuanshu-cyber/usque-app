@@ -1411,8 +1411,10 @@ mod tests {
             .unwrap();
         assert!(gateway.route_outgoing(&mut packet.clone()).await);
         let new_remote = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        // Strict-LAN: loopback with no explicit direct rule is rejected
+        // (consumed), never tunnelled; the admitted flow is retained.
         assert!(
-            !gateway
+            gateway
                 .route_outgoing(&mut diagnostic_datagram(new_remote.local_addr().unwrap()))
                 .await
         );
@@ -1794,10 +1796,18 @@ mod tests {
     }
 
     fn direct_policy() -> Arc<GeoDirectPolicy> {
-        Arc::new(GeoDirectPolicy::with_classifier(
-            Arc::new(LoopbackClassifier),
-            [CountryCode::parse("CN").unwrap()],
-        ))
+        let profile = Profile {
+            split_exclusions: vec!["127.0.0.0/8".parse().unwrap(), "::1/128".parse().unwrap()],
+            ..Default::default()
+        };
+        Arc::new(
+            GeoDirectPolicy::with_classifier(
+                Arc::new(LoopbackClassifier),
+                [CountryCode::parse("CN").unwrap()],
+            )
+            .with_custom_rules(&profile)
+            .unwrap(),
+        )
     }
 
     async fn diagnostic_gateway(

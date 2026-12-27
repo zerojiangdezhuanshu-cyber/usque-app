@@ -294,6 +294,20 @@ impl GeoDirectPolicy {
         let host = usque_core::config::canonical_bypass_domain(host)?;
         self.routing_snapshot().domain_action(&host).map(Into::into)
     }
+    fn explicit_direct_host(&self, host: &str) -> bool {
+        if self.custom_host(host) == Some(GeoRoute::Direct) {
+            return true;
+        }
+        let Some(host) = usque_core::config::canonical_bypass_domain(host) else {
+            return false;
+        };
+        self.domains.iter().any(|domain| {
+            host == *domain
+                || host
+                    .strip_suffix(domain)
+                    .is_some_and(|prefix| prefix.ends_with('.'))
+        })
+    }
     pub(crate) fn custom_ip(&self, ip: IpAddr) -> Option<GeoRoute> {
         self.routing_snapshot().ip_action(ip).map(Into::into)
     }
@@ -314,11 +328,14 @@ impl GeoDirectPolicy {
         // address (e.g. cloud metadata 169.254.169.254) is rejected even
         // when a domain rule would send it direct or through the tunnel,
         // unless the user explicitly configured that exact address/network
-        // as direct. This closes DNS-rebinding to metadata/loopback via a
-        // direct-routed name.
+        // as direct. This closes DNS-rebinding to metadata via a
+        // direct-routed name. Loopback is the one exception when the user
+        // explicitly direct-routed this hostname (custom rule or bypass
+        // domain): that is an intentional local service, not metadata.
         if non_routable_destination(ip)
             && policy.custom_ip(ip) != Some(GeoRoute::Direct)
             && !policy.networks.iter().any(|network| network.contains(&ip))
+            && !(ip.is_loopback() && policy.explicit_direct_host(host))
         {
             return GeoRoute::Reject;
         }
