@@ -409,8 +409,7 @@ class UsqueVpnService : VpnService() {
         if (clearAllRequested.get() || phase !in setOf("disconnected", "connected", "degraded")) return
         // JNI admits the current download route again and runs the due work
         // outside the status executor. A UI client need not be bound.
-        val _ =
-            val _ = runCatching {
+                    val _ = runCatching {
                 val envelope =
                     JSONObject()
                         .put("request", JSONObject().put("action", "refresh_due"))
