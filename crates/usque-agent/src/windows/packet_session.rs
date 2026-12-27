@@ -256,7 +256,6 @@ fn run_packet_pump(
     let mut wintun_capped = false;
     loop {
         if wintun_capped {
-            wintun_capped = false;
             if drain_engine_packets(&session, mapping, &mut engine_packet)?.is_none() {
                 return Ok(());
             }
@@ -317,7 +316,7 @@ fn drain_engine_packets(
             .ring()
             .try_pop_into(PacketDirection::EngineToAgent, packet)?
     {
-        if drained > 0 && drained % PACKET_WAKE_BATCH == 0 && shutdown_requested(mapping)? {
+        if drained > 0 && drained.is_multiple_of(PACKET_WAKE_BATCH) && shutdown_requested(mapping)? {
             return Ok(None);
         }
         drained += 1;
