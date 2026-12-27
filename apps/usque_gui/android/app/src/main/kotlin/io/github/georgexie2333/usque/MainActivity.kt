@@ -561,7 +561,7 @@ class MainActivity : FlutterFragmentActivity() {
                     AndroidPolicyStore.recovery(this).edit()
                         .putBoolean(UsqueVpnService.WAKE_LOCK_DESIRED, enabled)
                         .commit()
-                    runCatching {
+                    val _ = runCatching {
                         startService(
                             Intent(this, UsqueVpnService::class.java)
                                 .setAction(UsqueVpnService.ACTION_SET_WAKE_LOCK)
