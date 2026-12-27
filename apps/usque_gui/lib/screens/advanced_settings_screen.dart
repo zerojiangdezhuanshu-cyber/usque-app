@@ -154,8 +154,32 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
       _maxMasqueConnections >= UsqueProfile.defaultMasqueConnections &&
       (_dataPlane != DataPlaneMode.l4Proxy ||
           (widget.controller.engineCapabilities?.l4MasqueConnections ?? false));
+  (bool, String?)? _lastEditSignature;
+
   void _edited() {
     if (_loading || _saving) return;
+    // Typing must not rebuild this whole form per keystroke. Rebuild only
+    // when build() derives something new from the text: dirty state
+    // (save bar / leave guard) or the DNS preset chips' selected state.
+    final signature = (
+      _dirty,
+      dnsPresets
+          .where(
+            (preset) =>
+                preset.id != 'custom' &&
+                _dnsV4.text == preset.plainV4 &&
+                _dnsV6.text == preset.plainV6,
+          )
+          .map((preset) => preset.id)
+          .firstOrNull,
+    );
+    if (signature == _lastEditSignature &&
+        !_saved &&
+        _validationError == null &&
+        _saveError == null) {
+      return;
+    }
+    _lastEditSignature = signature;
     setState(() {
       _saved = false;
       _validationError = null;
@@ -365,6 +389,15 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant AdvancedSettingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_accountChanged);
+      widget.controller.addListener(_accountChanged);
+    }
+  }
+
+  @override
   void dispose() {
     widget.controller.removeListener(_accountChanged);
     for (final controller in <TextEditingController>[
@@ -394,6 +427,7 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
           String accountId,
           ProfileIdentityStatus identity,
           EndpointSubscriptionCatalog? subscriptions,
+          String catalogId,
         })
       >(
         controller: widget.controller,
@@ -405,6 +439,7 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
             identity: controller.identityStatus(profile.id),
             managedQuic: profile.chainEnabled && profile.chainSource.isProxy,
             subscriptions: controller.endpointSubscriptions.catalog,
+            catalogId: controller.strings.catalogId,
           );
         },
         builder: (context, view) =>
@@ -431,8 +466,32 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
             label: Text(strings.get('reset_defaults')),
           ),
         ],
-        bottomBar: AnimatedBuilder(
-          animation: widget.controller,
+        // Selector, not AnimatedBuilder: the stats tick must not rebuild
+        // the save bar (and recompute _dirty/_driftingScene) every second.
+        bottomBar: ControllerSelector<
+          ({
+            bool unconfirmed,
+            String? saveError,
+            bool canRefresh,
+            bool refreshing,
+            String? message,
+            bool canReconnect,
+            String? sceneName,
+          })
+        >(
+          controller: widget.controller,
+          selector: (controller) {
+            final settings = controller.networkSettings;
+            return (
+              unconfirmed: settings.unconfirmed,
+              saveError: settings.saveError,
+              canRefresh: settings.canRefresh,
+              refreshing: settings.refreshing,
+              message: controller.networkSettingsMessage,
+              canReconnect: controller.networkSettingsCanReconnect,
+              sceneName: controller.scenarios.catalog?.selected?.name,
+            );
+          },
           builder: (context, _) {
             final settings = widget.controller.networkSettings;
             final statusLabel =
@@ -1127,8 +1186,23 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
 
   /// Congestion control and MTU share a row; the congestion-control status
   /// follows the live session, so this part rebuilds with the controller.
-  Widget _transportTuning() => AnimatedBuilder(
-    animation: widget.controller,
+  Widget _transportTuning() => ControllerSelector<
+    ({
+      EngineCapabilities? capabilities,
+      CongestionControlAlgorithm? session,
+      CongestionControlAlgorithm shared,
+      String? transport,
+      String catalogId,
+    })
+  >(
+    controller: widget.controller,
+    selector: (controller) => (
+      capabilities: controller.engineCapabilities,
+      session: controller.snapshot.sessionCongestionControl,
+      shared: controller.sharedNetwork.congestionControl,
+      transport: controller.snapshot.transport,
+      catalogId: controller.strings.catalogId,
+    ),
     builder: (context, _) {
       final controller = widget.controller;
       final strings = controller.strings;

@@ -40,11 +40,29 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
   /// already-built rows rebuild instead of the whole page.
   final ValueNotifier<int> _iconTick = ValueNotifier<int>(0);
 
+  /// Bumped when the draft selection changes, so a checkbox toggle
+  /// rebuilds the rows/count/save button only — not the whole page.
+  final ValueNotifier<int> _selectionTick = ValueNotifier<int>(0);
+
+  // Icons load on demand for rows the sliver actually builds, through a
+  // small bounded queue: firing hundreds of platform calls at once for
+  // apps that may never scroll into view janked first paint and held
+  // every icon's bytes in memory for the page's lifetime.
+  final Set<String> _iconRequested = <String>{};
+  final List<String> _iconQueue = <String>[];
+  int _iconLoadsActive = 0;
+  static const int _iconConcurrency = 6;
+
   // Memoised [_visible] filter, keyed by everything it reads.
   List<InstalledAppInfo>? _visibleApps;
   String? _visibleQuery;
   bool? _visibleShowSystem;
   List<InstalledAppInfo> _visibleCache = const <InstalledAppInfo>[];
+
+  // Lowercased label/package per app, built once per loaded list so each
+  // search keystroke does not re-lowercase hundreds of strings.
+  List<InstalledAppInfo>? _searchIndexApps;
+  List<String> _searchIndex = const <String>[];
 
   @override
   void initState() {
@@ -61,6 +79,7 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
     _searchDebounce?.cancel();
     _iconFlush?.cancel();
     _iconTick.dispose();
+    _selectionTick.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -73,9 +92,6 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
         _apps = apps;
         _loading = false;
       });
-      for (final app in apps) {
-        unawaited(_loadIcon(app.packageName));
-      }
     } on Object catch (error) {
       if (!mounted) return;
       setState(() {
@@ -85,12 +101,40 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
     }
   }
 
+  /// Called from row builds for visible rows only; never setState.
+  void _requestIcon(String packageName) {
+    if (_icons.containsKey(packageName) ||
+        !_iconRequested.add(packageName)) {
+      return;
+    }
+    _iconQueue.add(packageName);
+    _pumpIcons();
+  }
+
+  void _pumpIcons() {
+    while (_iconLoadsActive < _iconConcurrency && _iconQueue.isNotEmpty) {
+      final packageName = _iconQueue.removeAt(0);
+      _iconLoadsActive++;
+      unawaited(
+        _loadIcon(packageName).whenComplete(() {
+          _iconLoadsActive--;
+          if (mounted) _pumpIcons();
+        }),
+      );
+    }
+  }
+
   Future<void> _loadIcon(String packageName) async {
-    final bytes = await widget.controller.getAppIcon(packageName);
+    final Uint8List? bytes;
+    try {
+      bytes = await widget.controller.getAppIcon(packageName);
+    } on Object {
+      return; // A missing icon keeps the placeholder tile.
+    }
     if (!mounted || bytes == null) return;
     _icons[packageName] = bytes;
-    // Icons arrive one by one for hundreds of apps; batch the updates and
-    // repaint only icon tiles, never the whole page per icon.
+    // Icons arrive one by one; batch the updates and repaint only icon
+    // tiles, never the whole page per icon.
     _iconFlush ??= Timer(const Duration(milliseconds: 120), () {
       _iconFlush = null;
       if (mounted) _iconTick.value++;
@@ -109,15 +153,22 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
     _visibleApps = _apps;
     _visibleQuery = query;
     _visibleShowSystem = _showSystem;
-    return _visibleCache = _apps
-        .where((app) {
-          if (!app.hasInternet) return false;
-          if (!_showSystem && app.isSystem) return false;
-          if (query.isEmpty) return true;
-          return app.label.toLowerCase().contains(query) ||
-              app.packageName.toLowerCase().contains(query);
-        })
-        .toList(growable: false);
+    if (!identical(_searchIndexApps, _apps)) {
+      _searchIndexApps = _apps;
+      _searchIndex = <String>[
+        for (final app in _apps)
+          '${app.label.toLowerCase()}\n${app.packageName.toLowerCase()}',
+      ];
+    }
+    final visible = <InstalledAppInfo>[];
+    for (var i = 0; i < _apps.length; i++) {
+      final app = _apps[i];
+      if (!app.hasInternet) continue;
+      if (!_showSystem && app.isSystem) continue;
+      if (query.isNotEmpty && !_searchIndex[i].contains(query)) continue;
+      visible.add(app);
+    }
+    return _visibleCache = visible;
   }
 
   bool get _enabled => _mode != PerAppMode.off;
@@ -178,10 +229,13 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
       subtitle: _modeHelp(_mode),
       backLabel: strings.get('back'),
       actions: <Widget>[
-        FilledButton.icon(
-          onPressed: _canSave && !_saving ? _save : null,
-          icon: const Icon(LucideIcons.save),
-          label: Text(strings.get('save')),
+        ValueListenableBuilder<int>(
+          valueListenable: _selectionTick,
+          builder: (context, _, _) => FilledButton.icon(
+            onPressed: _canSave && !_saving ? _save : null,
+            icon: const Icon(LucideIcons.save),
+            label: Text(strings.get('save')),
+          ),
         ),
       ],
       // Slivers, not a shrink-wrapped list inside the page column: with
@@ -268,7 +322,9 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                               setState(() => _showSystem = value),
                         ),
                         const SizedBox(height: 4),
-                        Column(
+                        ValueListenableBuilder<int>(
+                          valueListenable: _selectionTick,
+                          builder: (context, _, _) => Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
                             Text(
@@ -289,13 +345,14 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                                 TextButton(
                                   onPressed: visible.isEmpty || _saving
                                       ? null
-                                      : () => setState(() {
+                                      : () {
                                           _selected.addAll(
                                             visible.map(
                                               (app) => app.packageName,
                                             ),
                                           );
-                                        }),
+                                          _selectionTick.value++;
+                                        },
                                   child: Text(
                                     strings.get('per_app_select_visible'),
                                   ),
@@ -303,13 +360,14 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                                 TextButton(
                                   onPressed: visible.isEmpty || _saving
                                       ? null
-                                      : () => setState(() {
+                                      : () {
                                           _selected.removeAll(
                                             visible.map(
                                               (app) => app.packageName,
                                             ),
                                           );
-                                        }),
+                                          _selectionTick.value++;
+                                        },
                                   child: Text(
                                     strings.get('per_app_clear_visible'),
                                   ),
@@ -317,19 +375,23 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                               ],
                             ),
                           ],
+                          ),
                         ),
-                        BannerSlot(
-                          spacing: 0,
-                          child: !_canSave
-                              ? Padding(
-                                  padding: const EdgeInsets.only(top: 12),
-                                  child: WarningBanner(
-                                    title: strings.get('per_app_proxy'),
-                                    message: strings.get('per_app_need_one'),
-                                    danger: true,
-                                  ),
-                                )
-                              : null,
+                        ValueListenableBuilder<int>(
+                          valueListenable: _selectionTick,
+                          builder: (context, _, _) => BannerSlot(
+                            spacing: 0,
+                            child: !_canSave
+                                ? Padding(
+                                    padding: const EdgeInsets.only(top: 12),
+                                    child: WarningBanner(
+                                      title: strings.get('per_app_proxy'),
+                                      message: strings.get('per_app_need_one'),
+                                      danger: true,
+                                    ),
+                                  )
+                                : null,
+                          ),
                         ),
                       ],
                     ],
@@ -454,8 +516,11 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
   }
 
   Widget _appRow(BuildContext context, InstalledAppInfo app) {
-    return CheckboxListTile(
+    _requestIcon(app.packageName);
+    return ValueListenableBuilder<int>(
       key: ValueKey<String>(app.packageName),
+      valueListenable: _selectionTick,
+      builder: (context, _, _) => CheckboxListTile(
       contentPadding: const EdgeInsets.symmetric(
         horizontal: RowInsets.horizontal,
       ),
@@ -464,13 +529,12 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
       onChanged: _saving
           ? null
           : (checked) {
-              setState(() {
-                if (checked ?? false) {
-                  _selected.add(app.packageName);
-                } else {
-                  _selected.remove(app.packageName);
-                }
-              });
+              if (checked ?? false) {
+                _selected.add(app.packageName);
+              } else {
+                _selected.remove(app.packageName);
+              }
+              _selectionTick.value++;
             },
       // Only this tile rebuilds when its icon lands (see [_iconTick]).
       secondary: ValueListenableBuilder<int>(
@@ -496,8 +560,12 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                       icon,
                       gaplessPlayback: true,
                       // 36dp tile: decode near display size, not full icon.
-                      cacheWidth: 108,
-                      cacheHeight: 108,
+                      cacheWidth:
+                          (36 * MediaQuery.devicePixelRatioOf(context))
+                              .round(),
+                      cacheHeight:
+                          (36 * MediaQuery.devicePixelRatioOf(context))
+                              .round(),
                     ),
                   ),
           );
@@ -511,6 +579,7 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
           size: 11.5,
           color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
+      ),
       ),
     );
   }

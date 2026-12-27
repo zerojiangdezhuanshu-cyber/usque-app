@@ -329,14 +329,20 @@ double vpnGateStability(VpnGateServer s) {
       _ => 0.5,
     };
   }
-  return (successes + 2) / (attempts + 4);
+  // Pool data is remote: corrupt counts must not yield stability > 1.
+  final ok = successes.clamp(0, attempts);
+  return ((ok + 2) / (attempts + 4)).clamp(0.0, 1.0);
 }
 
 /// Composite rank with a locally measured host RTT (ms, null = unmeasured
-/// or timed out). Measured RTT dominates reported ping; stability breaks
-/// near-ties (within 15 ms); speed is the final tiebreak. Timed-out hosts
-/// sink below every measured one but stay selectable (443 may be filtered
-/// while OpenVPN still works — never declare dead from one probe).
+/// or timed out). Measured RTT dominates reported ping; stability is
+/// worth up to 15 ms of latency; speed is the final tiebreak. Timed-out
+/// hosts sink below every measured one but stay selectable (443 may be
+/// filtered while OpenVPN still works — never declare dead from one
+/// probe). The latency/stability trade is a single score, not a
+/// "within 15 ms" branch: that branch is non-transitive (A<B<C<A cycles
+/// exist), and Dart's sort on an inconsistent comparator orders
+/// arbitrarily, so the ranking shuffled between rebuilds.
 int compareVpnGateComposite(
   VpnGateServer a,
   VpnGateServer b, {
@@ -354,12 +360,16 @@ int compareVpnGateComposite(
   int? lat(VpnGateServer s) =>
       measuredRttMs.containsKey(s.id) ? measuredRttMs[s.id] : _effectivePingMs(s);
   final la = lat(a), lb = lat(b);
-  if (la != null && lb != null && (la - lb).abs() > 15) return la.compareTo(lb);
   if ((la == null) != (lb == null)) return la == null ? 1 : -1;
-  r = vpnGateStability(b).compareTo(vpnGateStability(a));
-  if (r != 0) return r;
   if (la != null && lb != null) {
+    double score(VpnGateServer s, int ms) =>
+        ms - vpnGateStability(s) * 15;
+    r = score(a, la).compareTo(score(b, lb));
+    if (r != 0) return r;
     r = la.compareTo(lb);
+    if (r != 0) return r;
+  } else {
+    r = vpnGateStability(b).compareTo(vpnGateStability(a));
     if (r != 0) return r;
   }
   r = (b.speedBps ?? -1).compareTo(a.speedBps ?? -1);
@@ -403,7 +413,7 @@ class VpnGateCountryGroup {
 }
 
 List<VpnGateCountryGroup> groupVpnGateByCountry(
-    List<VpnGateServer> servers) {
+    List<VpnGateServer> servers, {bool l4 = false}) {
   final byCode = <String, List<VpnGateServer>>{};
   for (final s in servers) {
     byCode.putIfAbsent(s.countryCode?.toUpperCase() ?? '??', () => []).add(s);
@@ -413,7 +423,10 @@ List<VpnGateCountryGroup> groupVpnGateByCountry(
       final r = (_fourCountryRank[a] ?? 99).compareTo(
         _fourCountryRank[b] ?? 99,
       );
-      return r != 0 ? r : byCode[b]!.length.compareTo(byCode[a]!.length);
+      if (r != 0) return r;
+      final byCount = byCode[b]!.length.compareTo(byCode[a]!.length);
+      // Equal counts: code tiebreak, else unstable sort shuffles groups.
+      return byCount != 0 ? byCount : a.compareTo(b);
     });
   return [
     for (final code in codes)
@@ -423,7 +436,7 @@ List<VpnGateCountryGroup> groupVpnGateByCountry(
             byCode[code]!.first.countryName ??
             code,
         List.unmodifiable([...byCode[code]!]
-          ..sort((a, b) => compareVpnGateComposite(a, b, l4: false))),
+          ..sort((a, b) => compareVpnGateComposite(a, b, l4: l4))),
       ),
   ];
 }

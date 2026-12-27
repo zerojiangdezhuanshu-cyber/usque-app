@@ -14,6 +14,41 @@ use crate::recovery_policy::RecoveryDecision;
 
 pub(crate) const FAMILY_DELAY: Duration = Duration::from_millis(250);
 
+/// How long cancelled candidates get to stop cooperatively (releasing
+/// sockets and exact-egress leases) before they are aborted. Cleanup
+/// joins used to be unbounded: one candidate stuck in a protector/DNS
+/// call that ignores cancellation held the proven winner, the race
+/// deadline, and every later batch hostage indefinitely.
+pub(crate) const CANDIDATE_CLEANUP_GRACE: Duration = Duration::from_secs(2);
+
+/// Join every task, aborting whatever is still running after the grace
+/// period. Aborted tasks surface as cancelled `JoinError`s, which
+/// callers must not mistake for candidate panics.
+pub(crate) async fn drain_candidates<T: Send + 'static>(
+    tasks: &mut JoinSet<T>,
+) -> Vec<Result<T, tokio::task::JoinError>> {
+    let mut joined = Vec::with_capacity(tasks.len());
+    let grace = tokio::time::sleep(CANDIDATE_CLEANUP_GRACE);
+    tokio::pin!(grace);
+    while !tasks.is_empty() {
+        tokio::select! {
+            biased;
+            _ = &mut grace => {
+                tasks.abort_all();
+                break;
+            },
+            next = tasks.join_next() => match next {
+                Some(result) => joined.push(result),
+                None => break,
+            },
+        }
+    }
+    while let Some(result) = tasks.join_next().await {
+        joined.push(result);
+    }
+    joined
+}
+
 mod automatic;
 pub(crate) use automatic::race_automatic;
 
@@ -351,7 +386,7 @@ where
         token.cancel();
     }
     let mut terminal_failure = None;
-    while let Some(joined) = tasks.join_next().await {
+    for joined in drain_candidates(&mut tasks).await {
         match joined {
             Ok((_, Ok(connection))) => connection.shutdown().await,
             Ok((_, Err(error)))
@@ -364,6 +399,9 @@ where
             {
                 terminal_failure = Some(error);
             }
+            // Aborted by the bounded cleanup after ignoring cancellation;
+            // not a panic and not evidence against the winner.
+            Err(error) if error.is_cancelled() => {}
             Err(_) => {
                 terminal_failure = Some(TransportError::Netstack(
                     "endpoint candidate task failed".to_owned(),
@@ -550,6 +588,47 @@ mod tests {
             tcp: true,
             udp: true,
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn winner_is_not_held_by_a_loser_ignoring_cancellation() {
+        // The loser never observes its token (a stuck protector/DNS
+        // call). Cleanup used to join it unboundedly, so the proven
+        // winner was never returned.
+        let shutdowns = Arc::new(AtomicUsize::new(0));
+        let targets = vec![
+            RaceTarget {
+                endpoint: "192.0.2.1:443".parse().unwrap(),
+                delay: Duration::ZERO,
+            },
+            RaceTarget {
+                endpoint: "192.0.2.2:443".parse().unwrap(),
+                delay: Duration::ZERO,
+            },
+        ];
+        let started = tokio::time::Instant::now();
+        let winner = race_batch(targets, None, {
+            let shutdowns = shutdowns.clone();
+            move |endpoint, _cancellation| {
+                let shutdowns = shutdowns.clone();
+                async move {
+                    if endpoint.ip() == "192.0.2.1".parse::<std::net::IpAddr>().unwrap() {
+                        Ok(FakeConnection(shutdowns))
+                    } else {
+                        std::future::pending::<Result<FakeConnection, TransportError>>().await
+                    }
+                }
+            }
+        })
+        .await
+        .expect("winner must survive bounded loser cleanup");
+        assert!(winner.is_alive());
+        assert!(
+            started.elapsed() <= CANDIDATE_CLEANUP_GRACE + Duration::from_secs(1),
+            "cleanup took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(shutdowns.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

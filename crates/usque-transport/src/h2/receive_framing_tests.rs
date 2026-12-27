@@ -56,6 +56,7 @@ async fn capsule_larger_than_receive_window_keeps_returning_capacity_once_per_da
     let mut loopback = connect_h2_loopback_with_config(H2FlowControlConfig {
         stream_receive_window: 1024,
         connection_receive_window: 1024,
+        max_frame_size: 16_384,
     })
     .await;
     let packet = sized_ipv4_packet(65_535);

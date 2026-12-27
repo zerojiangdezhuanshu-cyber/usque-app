@@ -96,6 +96,9 @@ const CAPSULE_PROTOCOL_HEADER: &[u8] = b"capsule-protocol";
 const CAPSULE_PROTOCOL_VALUE: &[u8] = b"?1";
 const CONNECTION_ID_LENGTH: usize = 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// Grace for the actor to observe startup cancellation/timeout and
+/// release its sockets before the abort-on-drop handle is dropped.
+const ACTOR_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 // Below the common 30s NAT UDP-mapping lifetime, with margin for a
 // delayed tick; 30s exactly races mapping expiry on idle tunnels.
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
@@ -667,7 +670,10 @@ async fn connect_h3_application(
     let startup = tokio::select! {
         biased;
         _ = cancellation.cancelled() => {
-            let _ = task.await;
+            // Bounded: an actor stuck in a migration/protector await
+            // must not hold the cancelled candidate (and its race slot)
+            // forever. Dropping the handle aborts the actor.
+            let _ = timeout(ACTOR_SHUTDOWN_GRACE, task).await;
             return Err(TransportError::TunnelClosed);
         }
         result = timeout(CONNECT_TIMEOUT, startup_rx) => result,
@@ -704,7 +710,9 @@ async fn connect_h3_application(
         }
         Err(_) => {
             actor_cancellation.cancel();
-            let _ = task.await;
+            // Same bound as the cancellation path: the 8s connect
+            // timeout is meaningless if joining the actor can hang.
+            let _ = timeout(ACTOR_SHUTDOWN_GRACE, task).await;
             if pin_state.rejected() {
                 Err(TransportError::EndpointPinMismatch)
             } else {

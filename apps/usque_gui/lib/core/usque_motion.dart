@@ -30,7 +30,7 @@ class UsqueMotion {
 
   /// True when the platform asks for reduced motion.
   static bool reduced(BuildContext context) =>
-      MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
   /// Collapses [value] to zero when the platform asks for reduced motion.
   static Duration of(BuildContext context, Duration value) =>
@@ -103,6 +103,9 @@ class UsquePageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    // Route animations are driven by the navigator, not by our durations:
+    // honour reduced motion explicitly instead of fading/sliding anyway.
+    if (UsqueMotion.reduced(context)) return child;
     return FadeTransition(
       opacity: animation.drive(_fade),
       child: SlideTransition(position: animation.drive(_slide), child: child),

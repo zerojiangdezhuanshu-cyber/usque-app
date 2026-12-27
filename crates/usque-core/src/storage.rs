@@ -579,6 +579,24 @@ fn migrate_app_config(config: &mut AppConfig) {
     if config.schema_version < 30 {
         config.schema_version = 30;
     }
+    if config.schema_version < 31 {
+        // One-time performance-default upgrade. Serde defaults alone never
+        // reach existing installs: the old defaults (MTU 1280, Cubic, one
+        // MASQUE connection) were serialized explicitly, so without this
+        // step upgraded users silently keep the slow values forever. Only
+        // exact old-default values move; any other explicit choice is kept,
+        // and re-selecting an old value at schema 31 is preserved.
+        if config.network.mtu == 1280 {
+            config.network.mtu = crate::config::DEFAULT_MTU;
+        }
+        if config.network.congestion_control == crate::CongestionControlAlgorithm::Cubic {
+            config.network.congestion_control = crate::CongestionControlAlgorithm::default();
+        }
+        if config.network.masque_connections == 1 {
+            config.network.masque_connections = crate::config::default_masque_connections();
+        }
+        config.schema_version = 31;
+    }
 }
 
 pub(crate) fn lock_exclusive_file(file: &File) -> io::Result<()> {
@@ -1597,6 +1615,59 @@ mod tests {
         assert_eq!(config.network.congestion_control, Algorithm::Bbr3);
         legacy["network"]["congestion_control"] = serde_json::json!("future_algorithm");
         assert!(serde_json::from_value::<AppConfig>(legacy).is_err());
+    }
+
+    #[test]
+    fn schema_thirty_old_defaults_upgrade_once_and_explicit_choices_survive() {
+        use crate::CongestionControlAlgorithm as Algorithm;
+        let directory = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(directory.path().join("config.json"));
+        // An existing install serialized the old defaults explicitly.
+        let mut config = AppConfig {
+            schema_version: 30,
+            ..AppConfig::default()
+        };
+        config.network.mtu = 1280;
+        config.network.congestion_control = Algorithm::Cubic;
+        config.network.masque_connections = 1;
+        fs::write(
+            store.path(),
+            serde_json::to_vec(&serde_json::to_value(&config).unwrap()).unwrap(),
+        )
+        .unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(loaded.network.mtu, crate::config::DEFAULT_MTU);
+        assert_eq!(loaded.network.congestion_control, Algorithm::Bbr3);
+        assert_eq!(loaded.network.masque_connections, 8);
+        // Re-selecting the old values at the current schema is a real
+        // choice now and must not be upgraded again on the next load.
+        let mut reselected = loaded;
+        reselected.network.mtu = 1280;
+        reselected.network.congestion_control = Algorithm::Cubic;
+        reselected.network.masque_connections = 1;
+        store.save(&reselected).unwrap();
+        let reloaded = store.load().unwrap();
+        assert_eq!(reloaded.network.mtu, 1280);
+        assert_eq!(reloaded.network.congestion_control, Algorithm::Cubic);
+        assert_eq!(reloaded.network.masque_connections, 1);
+        // Non-default explicit choices at schema 30 are untouched.
+        let mut explicit = AppConfig {
+            schema_version: 30,
+            ..AppConfig::default()
+        };
+        explicit.network.mtu = 1500;
+        explicit.network.congestion_control = Algorithm::Reno;
+        explicit.network.masque_connections = 2;
+        fs::write(
+            store.path(),
+            serde_json::to_vec(&serde_json::to_value(&explicit).unwrap()).unwrap(),
+        )
+        .unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.network.mtu, 1500);
+        assert_eq!(loaded.network.congestion_control, Algorithm::Reno);
+        assert_eq!(loaded.network.masque_connections, 2);
     }
 
     #[test]

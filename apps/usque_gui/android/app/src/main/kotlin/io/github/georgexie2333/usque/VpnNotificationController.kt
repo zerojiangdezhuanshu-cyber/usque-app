@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import java.util.Locale
 
 /**
@@ -105,9 +106,16 @@ internal class VpnNotificationController(
                     .setAction(UsqueVpnService.ACTION_DISCONNECT),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-        return Notification
-            .Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_usque)
+        val builder =
+            Notification
+                .Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_usque)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // VPN state must be visible immediately, not after Android
+            // 12+'s deferred foreground-service notification window.
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        return builder
             .setContentTitle("Usque")
             .setContentText(status)
             .setContentIntent(contentIntent)

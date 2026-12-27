@@ -16,6 +16,9 @@ internal object VpnRoutePlanner {
             CidrBlock.parse("10.0.0.0/8"),
             CidrBlock.parse("172.16.0.0/12"),
             CidrBlock.parse("192.168.0.0/16"),
+            // RFC 6598 shared address space: Tailscale and similar overlays
+            // live in 100.64.0.0/10 and must stay reachable under Allow LAN.
+            CidrBlock.parse("100.64.0.0/10"),
             CidrBlock.parse("169.254.0.0/16"),
             CidrBlock.parse("fc00::/7"),
             CidrBlock.parse("fe80::/10"),

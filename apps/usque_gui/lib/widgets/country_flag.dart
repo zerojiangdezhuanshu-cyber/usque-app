@@ -30,12 +30,7 @@ class CountryFlag extends StatelessWidget {
       size: dimensions.shortestSide,
       color: Theme.of(context).colorScheme.onSurfaceVariant,
     );
-    return ExcludeSemantics(
-      child: SizedBox.fromSize(
-        size: dimensions,
-        child: Opacity(
-          opacity: enabled ? 1 : 0.38,
-          child: kCountryFlagCodes.contains(code)
+    final flag = kCountryFlagCodes.contains(code)
               ? Container(
                   foregroundDecoration: BoxDecoration(
                     border: Border.all(color: UsqueTokens.of(context).hairline),
@@ -55,8 +50,13 @@ class CountryFlag extends StatelessWidget {
                     errorBuilder: (context, error, stackTrace) => fallback(),
                   ),
                 )
-              : fallback(),
-        ),
+              : fallback();
+    return ExcludeSemantics(
+      child: SizedBox.fromSize(
+        size: dimensions,
+        // Opacity at 1.0 still costs a compositing layer per flag in a
+        // scrolling server list; only dimmed flags pay for it.
+        child: enabled ? flag : Opacity(opacity: 0.38, child: flag),
       ),
     );
   }

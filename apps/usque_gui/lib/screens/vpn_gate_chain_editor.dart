@@ -871,18 +871,21 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
       _selectServer(best);
       await _load();
       if (!mounted || !_foreground) return;
-      final probe = best.pool;
-      final probeText = switch (probe?.vpnStatus) {
-        VpnGateProbeStatus.verified =>
-          '池探测已验证（检测于 ${_time(probe?.checkedAt)}）',
-        VpnGateProbeStatus.failed => '池探测失败',
-        _ => '池探测未验证',
-      };
-      final summary =
-          '${best.countryCode ?? ''} · ${best.ip} · ${best.protocol?.toUpperCase() ?? '协议未报告'} · '
-          '${best.pingMs == null ? 'ping 未报告' : '${best.pingMs} ms'} · '
-          '${vpnGateResidentialLabel(best)} · $probeText'
-          '（已扫描 ${scanned.length}/$total 个四国节点，实测主机RTT ${_measuredRtt[best.id]?.toString() ?? '超时'}ms）';
+      String summaryOf(VpnGateServer node) {
+        final probe = node.pool;
+        final probeText = switch (probe?.vpnStatus) {
+          VpnGateProbeStatus.verified =>
+            '池探测已验证（检测于 ${_time(probe?.checkedAt)}）',
+          VpnGateProbeStatus.failed => '池探测失败',
+          _ => '池探测未验证',
+        };
+        return '${node.countryCode ?? ''} · ${node.ip} · ${node.protocol?.toUpperCase() ?? '协议未报告'} · '
+            '${node.pingMs == null ? 'ping 未报告' : '${node.pingMs} ms'} · '
+            '${vpnGateResidentialLabel(node)} · $probeText'
+            '（已扫描 ${scanned.length}/$total 个四国节点，实测主机RTT ${_measuredRtt[node.id]?.toString() ?? '超时'}ms）';
+      }
+
+      final summary = summaryOf(best);
       if (!_sceneDraft && _draft == _baseline && _draft.enabled) {
         setState(
           () => _japanNotice =
@@ -906,9 +909,11 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
       final applied =
           _sceneDraft ? _accepted : _saveError == null && appliedNode.matches(_baseline);
       setState(() {
+        // Name the node actually applied: after a failover that is a
+        // backup, not the originally picked best in [summary].
         _japanNotice = applied
-            ? '${refreshNote ?? ''}已一键应用四国最优链式：$summary（失败自动转移备选 ${chain.length - 1} 个）。'
-            : '一键四国链式未确认应用（已选 $summary），请看下方错误后重试。';
+            ? '${refreshNote ?? ''}已一键应用四国最优链式：${summaryOf(appliedNode)}（失败自动转移备选 ${chain.length - 1} 个）。'
+            : '一键四国链式未确认应用（已选 ${summaryOf(appliedNode)}），请看下方错误后重试。';
       });
     } on Object catch (error) {
       if (mounted) {
@@ -1007,7 +1012,8 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
       // radio keys), so selection and paging behave as before.
       final visibleServers = _visibleServers;
       final groupedItems = <(VpnGateCountryGroup?, VpnGateServer?)>[
-        for (final group in groupVpnGateByCountry(visibleServers)) ...[
+        for (final group in groupVpnGateByCountry(visibleServers,
+            l4: _profile.dataPlane == DataPlaneMode.l4Proxy)) ...[
           (group, null),
           for (final server in group.servers) (null, server),
         ],

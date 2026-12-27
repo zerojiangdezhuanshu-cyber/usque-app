@@ -849,4 +849,45 @@ mod tests {
         drop(_mutation);
         service.disconnect().await.unwrap();
     }
+
+    #[tokio::test]
+    async fn first_connect_network_failure_shows_reconnecting_during_backoff() {
+        let directory = tempfile::tempdir().unwrap();
+        let service = ControlService::open_with_vault(
+            ConfigStore::new(directory.path().join("config.json")),
+            Arc::new(crate::tests::MemoryVault::default()),
+        )
+        .unwrap();
+        let profile_id = service.config_snapshot().await.active_profile_id.unwrap();
+        *service.continuous_connection.lock().await = Some(ConnectionIntent {
+            enabled: true,
+            profile_id,
+            cancellation: CancellationToken::new(),
+            wake: Arc::new(tokio::sync::Notify::new()),
+            #[cfg(target_os = "macos")]
+            macos_agent_dial: Default::default(),
+            task: AbortOnDropHandle::new(tokio::spawn(std::future::pending::<()>())),
+        });
+        service
+            .state
+            .lock()
+            .await
+            .transition(ConnectionPhase::Preparing)
+            .unwrap();
+        // No transport was ever established; the snapshot must still move
+        // to Reconnecting instead of sitting in Preparing through backoff.
+        service
+            .mark_connection_error(&ControlServiceError::PlatformRecovery {
+                code: "DNS_UNAVAILABLE",
+                message: "dns unavailable".into(),
+                retryable: true,
+            })
+            .await;
+        let snapshot = service.state.lock().await.snapshot().clone();
+        assert_eq!(snapshot.phase, ConnectionPhase::Reconnecting);
+        assert!(snapshot.transport.is_none());
+        // Drop the intent (aborting its pending task via AbortOnDropHandle);
+        // retire_continuous_startup would await that pending task forever.
+        drop(service.continuous_connection.lock().await.take());
+    }
 }

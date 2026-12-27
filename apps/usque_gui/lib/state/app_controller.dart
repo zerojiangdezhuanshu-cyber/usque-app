@@ -1064,6 +1064,9 @@ class AppController extends ChangeNotifier {
   }
 
   void _acceptNetworkSettings() {
+    // A late settings notification must not mutate (or notify through) a
+    // disposed controller.
+    if (_disposed) return;
     final state = networkSettings.state;
     if (identical(state, _acceptedSettings)) {
       _notifyListeners();
@@ -4090,6 +4093,9 @@ class AppController extends ChangeNotifier {
         _startPolling(force: snapshotStreamDegraded);
       }
       unawaited(_finishBootstrap());
+      // Selectors that skipped updates while backgrounded catch up now,
+      // not whenever the next snapshot happens to land.
+      _notifyListeners();
     }
   }
 
@@ -4308,6 +4314,9 @@ class AppController extends ChangeNotifier {
     unawaited(_cancelSnapshotSubscription());
     diagnostics.dispose();
     quality.dispose();
+    scenarios.removeListener(_notifyListeners);
+    endpointSubscriptions.removeListener(_notifyListeners);
+    networkSettings.removeListener(_acceptNetworkSettings);
     scenarios.dispose();
     endpointSubscriptions.dispose();
     networkSettings.dispose();

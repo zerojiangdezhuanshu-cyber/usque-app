@@ -558,9 +558,7 @@ impl CatalogueStore {
         let pool = match self.load_pool() {
             // A seeded bundled snapshot must not shadow a real legacy
             // directory cache saved afterwards.
-            Ok(Some(pool))
-                if pool.2 != BUNDLED_SOURCE || self.load().ok().flatten().is_none() =>
-            {
+            Ok(Some(pool)) if pool.2 != BUNDLED_SOURCE || self.load().ok().flatten().is_none() => {
                 Some(pool)
             }
             Ok(Some(_)) => None,

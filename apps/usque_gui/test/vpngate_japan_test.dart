@@ -222,6 +222,9 @@ void main() {
     expect(VpnGateJapanPreset.values.map((p) => p.label), [
       '🇯🇵日本最优',
       '日本TCP已验证',
+      '🇰🇷韩国最优',
+      '🇹🇼台湾最优',
+      '🇭🇰香港最优',
       '全部',
     ]);
     final best = VpnGateJapanPreset.japanBest;
@@ -287,5 +290,31 @@ void main() {
       expect(groups.first.servers.first.id, 'jp1');
       expect(groups.first.bestPingMs, 25);
     });
+  });
+
+  test('composite ranking is transitive (no stability cycles)', () {
+    VpnGateServer withStab(String id, int att, int ok) => VpnGateServer(
+          id: id, ip: '203.0.113.$id', hostname: 'h$id',
+          configSha256: 'h$id', countryCode: 'JP', protocol: 'tcp',
+          pool: VpnGatePoolMetadata(
+              scheduled: VpnGateProbeResult(attempts: att, successes: ok)),
+        );
+    // Latencies 0/14/28 with rising stability cycled under the old
+    // "within 15 ms stability wins" branch (b<a, c<b, a<c).
+    final a = withStab('1', 20, 0);
+    final b = withStab('2', 20, 18);
+    final c = withStab('3', 20, 20);
+    final rtt = {'1': 0, '2': 14, '3': 28};
+    int cmp(VpnGateServer x, VpnGateServer y) =>
+        compareVpnGateComposite(x, y, l4: false, measuredRttMs: rtt);
+    final sorted = [c, a, b]..sort(cmp);
+    for (var i = 0; i < sorted.length; i++) {
+      for (var j = i + 1; j < sorted.length; j++) {
+        expect(cmp(sorted[i], sorted[j]), lessThanOrEqualTo(0));
+        expect(cmp(sorted[j], sorted[i]), greaterThanOrEqualTo(0));
+      }
+    }
+    // Corrupt pool counts cannot push stability above 1.
+    expect(vpnGateStability(withStab('9', 2, 99)), lessThanOrEqualTo(1));
   });
 }

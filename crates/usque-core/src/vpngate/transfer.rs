@@ -140,10 +140,16 @@ impl DirectoryDownloader {
         if let Some(summary) = preparation.prepare_local(cancel)? {
             return Ok(summary);
         }
-        let (pool, _, _, mut skip_raw) = self
-            .store
-            .load_pool()?
-            .ok_or(DirectoryError::StaleSelection)?;
+        // A missing/corrupt pool cache must not strand a selection that the
+        // bundled snapshot can resolve (e.g. prepare before any list call,
+        // or a read-only cache where seeding could not persist).
+        let (pool, _, _, mut skip_raw) = match self.store.load_pool() {
+            Ok(Some(pool)) => pool,
+            _ => self
+                .store
+                .pool_or_bundled()
+                .ok_or(DirectoryError::StaleSelection)?,
+        };
         let node = pool.selected(selection)?.clone();
         if node.summary()?.unsupported_reason.is_some() {
             return Err(DirectoryError::UnsupportedProfile);
@@ -197,7 +203,12 @@ impl DirectoryDownloader {
             // Every mirror failed. Keep any existing cache untouched; on a
             // first run seed the bundled snapshot so the list is usable
             // offline instead of blank. Progress keeps the mirror failures.
-            if self.store.load_pool().ok().flatten().is_none()
+            if self
+                .store
+                .load_pool()
+                .ok()
+                .flatten()
+                .is_none_or(|(_, _, source, _)| source == BUNDLED_SOURCE)
                 && self.store.load().ok().flatten().is_none()
                 && let Some((_, fetched_at, source, _)) = self.store.pool_or_bundled()
             {
@@ -333,7 +344,9 @@ impl DirectoryDownloader {
         let stagger = tokio::time::sleep(Duration::from_secs(3));
         tokio::pin!(stagger);
         let deadline = tokio::time::sleep(
-            urls.first().map(|u| fetch_timeout(u)).unwrap_or(RESPONSE_TIMEOUT)
+            urls.first()
+                .map(|u| fetch_timeout(u))
+                .unwrap_or(RESPONSE_TIMEOUT)
                 + Duration::from_secs(5),
         );
         tokio::pin!(deadline);

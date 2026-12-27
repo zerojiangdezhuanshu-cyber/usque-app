@@ -107,8 +107,13 @@ class ZeroEmotionArea extends StatelessWidget {
                     child: RepaintBoundary(child: child),
                   ),
                 ),
-                child: Column(
+                // Narrow column beside the button / large text: shrink
+                // the emotion block as one piece instead of wrapping
+                // ゼロ or 大好きだよ character by character.
+                child: FittedBox(
                   key: ValueKey<ZeroEmotionState>(state),
+                  fit: BoxFit.scaleDown,
+                  child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
@@ -152,6 +157,7 @@ class ZeroEmotionArea extends StatelessWidget {
                       ),
                     ),
                   ],
+                  ),
                 ),
               ),
             ],
@@ -294,6 +300,10 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
       button: true,
       enabled: enabled,
       label: widget.semanticLabel,
+      onTap: widget.onPressed,
+      // The InkWell below would otherwise announce a second button with
+      // the action text; one node carries label, state and action.
+      excludeSemantics: true,
       // Isolate the halo + large soft shadows from page repaints/scroll.
       child: RepaintBoundary(
         child: SizedBox.square(
@@ -432,7 +442,8 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (widget.busy || _transitional)
+                                  if ((widget.busy || _transitional) &&
+                                      !UsqueMotion.reduced(context))
                                     SizedBox(
                                       width: 30,
                                       height: 30,

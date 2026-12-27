@@ -356,12 +356,16 @@ class _RateReadout extends StatelessWidget {
         if (rate == null)
           Text('—', key: valueKey, style: style)
         else
-          TweenAnimationBuilder<double>(
-            tween: Tween<double>(end: rate.toDouble()),
-            duration: UsqueMotion.of(context, UsqueMotion.gentle),
-            curve: UsqueMotion.standard,
-            builder: (context, value, _) =>
-                Text(formatRate(value.round()), key: valueKey, style: style),
+          // Own layer: the 300ms ease between 1s samples repaints only
+          // this readout, not the whole traffic panel around it.
+          RepaintBoundary(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: rate.toDouble()),
+              duration: UsqueMotion.of(context, UsqueMotion.gentle),
+              curve: UsqueMotion.standard,
+              builder: (context, value, _) =>
+                  Text(formatRate(value.round()), key: valueKey, style: style),
+            ),
           ),
       ],
       ),

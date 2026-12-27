@@ -76,13 +76,18 @@ fn editing_connection_count_requires_a_reconnect() {
 }
 
 #[test]
-fn migration_defaults_old_schemas_and_preserves_explicit_schema_28_counts() {
+fn migration_defaults_old_schemas_and_upgrades_the_old_default_count_once() {
     for (schema, count, expected) in [
         (27, None, 8),
         (27, Some(1), 8),
         (28, None, 8),
-        (28, Some(1), 1),
+        // Schema 31 one-time upgrade: the serialized old default (1) moves
+        // to the parallel default; non-default explicit counts survive.
+        (28, Some(1), 8),
+        (28, Some(2), 2),
         (28, Some(8), 8),
+        (30, Some(1), 8),
+        (31, Some(1), 1),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("config.json");

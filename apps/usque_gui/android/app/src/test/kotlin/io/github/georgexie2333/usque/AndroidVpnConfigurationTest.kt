@@ -291,6 +291,27 @@ class AndroidVpnConfigurationTest {
     }
 
     @Test
+    fun finalNetworkCoercesPushedMtuAndDropsUnusableDns() {
+        val network =
+            VpnGateNetwork.parse(
+                JSONObject()
+                    .put("ipv4", "10.8.0.2")
+                    .put("ipv6", JSONObject.NULL)
+                    .put("mtu", 1200)
+                    .put(
+                        "dns_servers",
+                        JSONArray()
+                            .put("10.8.0.1")
+                            .put("fd00::1")
+                            .put("127.0.0.1")
+                            .put("not-an-address"),
+                    ),
+            )
+        assertEquals(1280, network.mtu)
+        assertEquals(listOf("10.8.0.1"), network.dns.map { it.hostAddress })
+    }
+
+    @Test
     fun gateRemoteDnsUsesInternalRoutesAndPreservesExplicitLocalDns() {
         val gate = profile("automatic").copy(vpnGateEnabled = true, allowLan = true)
         assertTrue(gate.splitDnsEnabled)

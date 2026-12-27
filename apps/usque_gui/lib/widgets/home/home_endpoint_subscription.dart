@@ -265,6 +265,12 @@ class _QuickSwitchContentState extends State<_QuickSwitchContent> {
   String _query = '';
   Timer? _searchDebounce;
 
+  // Memoised sort/filter: a subscription can hold hundreds of endpoints,
+  // and re-sorting + lowercasing every label on each rebuild (probe
+  // results landing, keyboard inset) made the sheet stutter.
+  Object? _listKey;
+  List<SubscriptionEndpoint> _filtered = const <SubscriptionEndpoint>[];
+
   @override
   void dispose() {
     _searchDebounce?.cancel();
@@ -281,26 +287,32 @@ class _QuickSwitchContentState extends State<_QuickSwitchContent> {
     final probeResults = subs.probeResultsFor(sub.id);
     final q = _query.trim().toLowerCase();
 
-    final sorted = List<SubscriptionEndpoint>.from(sub.endpoints)
-      ..sort((a, b) {
-        if (a.id == activeId && b.id != activeId) return -1;
-        if (b.id == activeId && a.id != activeId) return 1;
-        if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-        return 0;
-      });
-    final filtered = q.isEmpty
-        ? sorted
-        : sorted
-              .where(
-                (ep) =>
-                    ep.note.toLowerCase().contains(q) ||
-                    ep.host.toLowerCase().contains(q) ||
-                    ep
-                        .addressLabel(widget.defaultPort)
-                        .toLowerCase()
-                        .contains(q),
-              )
-              .toList(growable: false);
+    final listKey = (sub, q, activeId, widget.defaultPort);
+    if (listKey != _listKey) {
+      _listKey = listKey;
+      final sorted = List<SubscriptionEndpoint>.from(sub.endpoints)
+        ..sort((a, b) {
+          if (a.id == activeId && b.id != activeId) return -1;
+          if (b.id == activeId && a.id != activeId) return 1;
+          if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+          return 0;
+        });
+      _filtered = q.isEmpty
+          ? sorted
+          : sorted
+                .where(
+                  (ep) =>
+                      ep.note.toLowerCase().contains(q) ||
+                      ep.host.toLowerCase().contains(q) ||
+                      ep
+                          .addressLabel(widget.defaultPort)
+                          .toLowerCase()
+                          .contains(q),
+                )
+                .toList(growable: false);
+    }
+    final filtered = _filtered;
+    final retained = sub.retainedMissingEndpoint;
 
     final body = Column(
       mainAxisSize: MainAxisSize.min,
@@ -344,13 +356,14 @@ class _QuickSwitchContentState extends State<_QuickSwitchContent> {
           const SizedBox(height: 12),
         ],
         Flexible(
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (sub.retainedMissingEndpoint case final retained?) ...[
-                  ListTile(
+          // Lazy: only the rows on screen are built, however many
+          // endpoints the subscription holds.
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: filtered.length + (retained == null ? 0 : 1),
+            itemBuilder: (context, index) {
+              if (retained != null && index == 0) {
+                return ListTile(
                     key: ValueKey('home-sub-retained-${retained.id}'),
                     selected: activeId == retained.id,
                     leading: Icon(
@@ -361,10 +374,10 @@ class _QuickSwitchContentState extends State<_QuickSwitchContent> {
                     subtitle: Text(strings.get('sub_removed_upstream')),
                     trailing: const Icon(LucideIcons.check, size: 18),
                     onTap: () => Navigator.of(context).pop(retained.id),
-                  ),
-                ],
-                for (final ep in filtered)
-                  ListTile(
+                );
+              }
+              final ep = filtered[index - (retained == null ? 0 : 1)];
+              return ListTile(
                     key: ValueKey('home-sub-ep-${ep.id}'),
                     selected: ep.id == activeId,
                     leading: Icon(
@@ -398,9 +411,8 @@ class _QuickSwitchContentState extends State<_QuickSwitchContent> {
                       ep.id == activeId,
                     ),
                     onTap: () => Navigator.of(context).pop(ep.id),
-                  ),
-              ],
-            ),
+              );
+            },
           ),
         ),
         const Divider(height: 1),

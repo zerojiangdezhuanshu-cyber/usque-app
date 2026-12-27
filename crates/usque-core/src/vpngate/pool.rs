@@ -381,7 +381,9 @@ impl CatalogueStore {
         };
         let cache: PoolCache =
             serde_json::from_slice(&bytes).map_err(|_| DirectoryError::InvalidDirectory)?;
-        if cache.version != 2 || !(approved_url(&cache.source_url) || cache.source_url == BUNDLED_SOURCE) {
+        if cache.version != 2
+            || !(approved_url(&cache.source_url) || cache.source_url == BUNDLED_SOURCE)
+        {
             return Err(DirectoryError::InvalidDirectory);
         }
         Ok(Some((
@@ -436,9 +438,8 @@ struct BundledSnapshot {
     countries_json: String,
 }
 pub(super) fn bundled_catalogue() -> Result<(PoolCatalogue, u64), DirectoryError> {
-    let snapshot: BundledSnapshot =
-        serde_json::from_str(include_str!("bundled_snapshot.json"))
-            .map_err(|_| DirectoryError::InvalidDirectory)?;
+    let snapshot: BundledSnapshot = serde_json::from_str(include_str!("bundled_snapshot.json"))
+        .map_err(|_| DirectoryError::InvalidDirectory)?;
     let fetched_at = u64::try_from(timestamp(&snapshot.index.source_fetched_at)?)
         .map_err(|_| DirectoryError::InvalidDirectory)?;
     let catalogue = PoolCatalogue::parse(

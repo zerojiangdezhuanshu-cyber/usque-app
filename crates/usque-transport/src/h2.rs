@@ -72,6 +72,7 @@ const H2_CAPACITY_STALL_THRESHOLD: Duration = Duration::from_millis(1);
 pub(crate) struct H2FlowControlConfig {
     stream_receive_window: u32,
     connection_receive_window: u32,
+    max_frame_size: u32,
 }
 
 impl Default for H2FlowControlConfig {
@@ -92,6 +93,17 @@ impl H2FlowControlConfig {
                 8 * 1024 * 1024
             } else {
                 65_535
+            },
+            // The h2 default advertises 16KiB frames, chopping every
+            // download burst into small DATA frames (frame parsing,
+            // capsule assembly and syscalls per 16KiB) despite the
+            // multi-megabyte windows above. 64KiB keeps frame-level
+            // head-of-line bounded on this single-stream tunnel while
+            // quartering that overhead; rollback keeps the default.
+            max_frame_size: if features.h2_tuned_flow_control {
+                64 * 1024
+            } else {
+                16_384
             },
         }
     }
@@ -770,6 +782,7 @@ fn connect_ip_h2_builder(config: H2FlowControlConfig) -> h2::client::Builder {
     builder
         .initial_window_size(config.stream_receive_window)
         .initial_connection_window_size(config.connection_receive_window)
+        .max_frame_size(config.max_frame_size)
         .enable_push(false);
     builder
 }
@@ -2831,6 +2844,14 @@ mod tests {
                     8 * 1024 * 1024
                 } else {
                     65_535
+                }
+            );
+            assert_eq!(
+                config.max_frame_size,
+                if features.h2_tuned_flow_control {
+                    64 * 1024
+                } else {
+                    16_384
                 }
             );
         }

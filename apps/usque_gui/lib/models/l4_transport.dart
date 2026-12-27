@@ -143,9 +143,13 @@ class L4TransportDraft {
   bool get isHttp3 => !isL4 && transport == TransportPolicy.http3;
   bool get isAutomatic => !isL4 && transport == TransportPolicy.automatic;
 
+  /// 自动竞速 + 禁用 QUIC 实际只剩 H2/TCP，不再竞速。
+  bool get effectiveHttp2 =>
+      isHttp2 || (isAutomatic && disableQuic);
+
   /// 拥塞控制只在 QUIC（H3 / 自动竞速落 H3 / L4 的 QUIC 底座）上生效；
   /// H2 走 TCP 系统栈，此项不生效。
-  bool get congestionEffective => !isHttp2;
+  bool get congestionEffective => !effectiveHttp2;
 
   /// 应用预设得到新草稿；并行数按引擎上限夹取（[maxMasqueConnections]
   /// 为 null 表示引擎不支持调节，保留当前值）。
@@ -160,7 +164,11 @@ class L4TransportDraft {
       mtu: preset.mtu,
       masqueConnections: maxMasqueConnections == null
           ? masqueConnections
-          : preset.masqueConnections.clamp(1, maxMasqueConnections).toInt(),
+          // clamp(1, 0) throws: an engine reporting a 0 cap must not
+          // crash preset application.
+          : preset.masqueConnections
+              .clamp(1, maxMasqueConnections < 1 ? 1 : maxMasqueConnections)
+              .toInt(),
       // H3 与禁用 QUIC 冲突：预设若选 H3，禁用 QUIC 一律自动关。
       disableQuic:
           preset.dataPlane == DataPlaneMode.connectIp &&
@@ -214,6 +222,7 @@ L4TransportPreset? l4MatchingPreset(
 enum L4TransportConflictCode {
   congestionIneffectiveOnH2,
   disableQuicConflictsH3,
+  disableQuicForcesH2,
   l4BlocksUdpChain,
   mtuFragmentation,
   parallelBattery,
@@ -233,6 +242,14 @@ List<L4TransportConflict> l4TransportConflicts(L4TransportDraft draft) {
       const L4TransportConflict(
         L4TransportConflictCode.congestionIneffectiveOnH2,
         '当前 HTTP/2（TCP）：拥塞控制不生效，由 TCP 系统栈决定；切回 H3/自动才用得上 BBR。',
+      ),
+    );
+  }
+  if (draft.isAutomatic && draft.disableQuic) {
+    conflicts.add(
+      const L4TransportConflict(
+        L4TransportConflictCode.disableQuicForcesH2,
+        '自动竞速 + 禁用 QUIC：实际只剩 HTTP/2（TCP 443），不再竞速，拥塞控制也不生效。',
       ),
     );
   }

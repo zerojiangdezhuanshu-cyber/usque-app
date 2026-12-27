@@ -162,7 +162,13 @@ OvpnAnalysis analyzeOvpn(String ovpn) {
         }
       case 'proto':
         if (parts.length >= 2) {
-          globalProto = parts[1].startsWith('tcp') ? 'tcp' : 'udp';
+          // Only a published tcp/udp variant counts; an unknown proto
+          // value is not evidence for udp (never guess a protocol).
+          globalProto = parts[1].startsWith('tcp')
+              ? 'tcp'
+              : parts[1].startsWith('udp')
+                  ? 'udp'
+                  : '';
         }
       case 'cipher':
       case 'data-ciphers':
@@ -423,7 +429,11 @@ class OvpnBuffSettings {
     if (raw is! Map) return const OvpnBuffSettings();
     const d = OvpnBuffSettings();
     bool b(String k, bool v) => raw[k] is bool ? raw[k] as bool : v;
-    String s(String k, String v) => raw[k] is String ? raw[k] as String : v;
+    // Enum-like fields are written verbatim into generated configs
+    // (tls-version-min, mtu-disc, remap-usr1, ...): a corrupt save must
+    // fall back to the default instead of emitting an invalid directive.
+    String e(String k, Set<String> allowed, String v) =>
+        allowed.contains(raw[k]) ? raw[k] as String : v;
     int i(String k, int v, [int? lo, int? hi]) {
       final value = raw[k] is num && (raw[k] as num).isFinite
           ? (raw[k] as num).toInt()
@@ -432,13 +442,15 @@ class OvpnBuffSettings {
     }
 
     return OvpnBuffSettings(
-      preset: s('preset', d.preset), mode: s('mode', d.mode),
-      preferProto: s('preferProto', d.preferProto),
+      preset: e('preset', const {'speed', 'latency', 'antiblock', 'stable', 'allround', 'custom'}, d.preset),
+      mode: e('mode', const {'warp', 'direct'}, d.mode),
+      preferProto: e('preferProto', const {'auto', 'tcp', 'udp'}, d.preferProto),
       remoteRandom: b('remoteRandom', d.remoteRandom),
       bufKb: i('bufKb', d.bufKb, 64, 8192), mtu: i('mtu', d.mtu, 0, 9000),
-      mssfix: b('mssfix', d.mssfix), keepalive: s('keepalive', d.keepalive),
+      mssfix: b('mssfix', d.mssfix),
+      keepalive: e('keepalive', const {'off', 'normal', 'aggressive'}, d.keepalive),
       inactiveSec: i('inactiveSec', d.inactiveSec, 0, 86400),
-      reconnect: s('reconnect', d.reconnect),
+      reconnect: e('reconnect', const {'off', 'normal', 'aggressive'}, d.reconnect),
       connectTimeout: i('connectTimeout', d.connectTimeout, 1, 300),
       handWindow: i('handWindow', d.handWindow, 1, 3600),
       tranWindow: i('tranWindow', d.tranWindow, 0, 86400),
@@ -448,13 +460,14 @@ class OvpnBuffSettings {
       replay: b('replay', d.replay), tcpNoDelay: b('tcpNoDelay', d.tcpNoDelay),
       fastIo: b('fastIo', d.fastIo), float: b('float', d.float),
       nobind: b('nobind', d.nobind), localPort: i('localPort', d.localPort, 0, 65535),
-      dco: s('dco', d.dco), cipherNegotiate: b('cipherNegotiate', d.cipherNegotiate),
+      dco: e('dco', const {'auto', 'off'}, d.dco), cipherNegotiate: b('cipherNegotiate', d.cipherNegotiate),
       stripComp: b('stripComp', d.stripComp), dnsLeak: b('dnsLeak', d.dnsLeak),
-      routeMode: s('routeMode', d.routeMode), ipv6Mode: s('ipv6Mode', d.ipv6Mode),
+      routeMode: e('routeMode', const {'keep', 'redirect'}, d.routeMode),
+      ipv6Mode: e('ipv6Mode', const {'keep', 'block'}, d.ipv6Mode),
       killSwitch: b('killSwitch', d.killSwitch), verb: i('verb', d.verb, 0, 11),
       probeFirst: b('probeFirst', d.probeFirst),
-      dialStrategy: s('dialStrategy', d.dialStrategy),
-      cipherPref: s('cipherPref', d.cipherPref),
+      dialStrategy: e('dialStrategy', const {'ranked', 'sequential', 'random'}, d.dialStrategy),
+      cipherPref: e('cipherPref', const {'negotiate', 'aesgcm', 'chacha', 'keep'}, d.cipherPref),
       dnsFast: b('dnsFast', d.dnsFast), watchdog: b('watchdog', d.watchdog),
       replayWindow: i('replayWindow', d.replayWindow, 1, 8192),
       routeMetric: i('routeMetric', d.routeMetric, 0, 9999),
@@ -464,13 +477,13 @@ class OvpnBuffSettings {
       perAppReduce: b('perAppReduce', d.perAppReduce),
       sniffOff: b('sniffOff', d.sniffOff),
       tcpQueueLimit: i('tcpQueueLimit', d.tcpQueueLimit, 0, 65535),
-      mtuDisc: s('mtuDisc', d.mtuDisc),
+      mtuDisc: e('mtuDisc', const {'keep', 'yes', 'maybe', 'no'}, d.mtuDisc),
       muteReplayWarnings: b('muteReplayWarnings', d.muteReplayWarnings),
       allowCompressionNo: b('allowCompressionNo', d.allowCompressionNo),
       authNocache: b('authNocache', d.authNocache),
-      tlsVersionMin: s('tlsVersionMin', d.tlsVersionMin),
+      tlsVersionMin: e('tlsVersionMin', const {'keep', '1.2', '1.3'}, d.tlsVersionMin),
       singleSession: b('singleSession', d.singleSession),
-      remapUsr1: s('remapUsr1', d.remapUsr1),
+      remapUsr1: e('remapUsr1', const {'keep', 'SIGTERM', 'SIGHUP'}, d.remapUsr1),
       routeDelay: i('routeDelay', d.routeDelay, 0, 3600),
       ignoreUnknown: b('ignoreUnknown', d.ignoreUnknown),
       mlock: b('mlock', d.mlock), nice: i('nice', d.nice, -20, 19),
@@ -687,6 +700,12 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       if (managed.contains(head)) continue;
       if (b.stripComp && (head == 'comp-lzo' || head == 'compress')) continue;
       if (b.cipherPref != 'keep' && head == 'data-ciphers') continue;
+      // Re-emitted below from the original cipher; keeping the original
+      // too would duplicate the directive.
+      if (b.cipherNegotiate && a.cipher.isNotEmpty &&
+          head == 'data-ciphers-fallback') {
+        continue;
+      }
       if ((b.dnsFast || b.dnsRace) &&
           head == 'dhcp-option' &&
           lower.contains('dns')) continue;
@@ -781,7 +800,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
     ..writeln(remoteLines.join('\n'))
     ..writeln(kept.join('\n').trim())
     ..writeln()
-    ..writeln('verb ${b.verb}')
+    ..writeln('verb ${b.sniffOff && b.verb > 1 ? 1 : b.verb}')
     ..writeln('connect-timeout $effConnectTimeout')
     ..writeln('hand-window ${b.handWindow}')
     ..writeln('tran-window ${b.tranWindow}')
@@ -789,8 +808,8 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
         '${b.reconnect == 'aggressive' ? 5 : 10}')
     ..writeln('connect-retry-max $effRetryMax')
     ..writeln('resolv-retry ${b.reconnect == 'off' ? 0 : 5}')
-    ..writeln('sndbuf ${b.bufKb * 1024}')
-    ..writeln('rcvbuf ${b.bufKb * 1024}');
+    ..writeln(b.bufKb > 0 ? 'sndbuf ${b.bufKb * 1024}' : '# sndbuf 跟随系统')
+    ..writeln(b.bufKb > 0 ? 'rcvbuf ${b.bufKb * 1024}' : '# rcvbuf 跟随系统');
   if ((b.remoteRandom || b.dialStrategy == 'random') &&
       !ranked && remoteLines.length > 1) out.writeln('remote-random');
   if (b.nobind) {
@@ -824,12 +843,16 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
     if (b.replay) out.writeln('replay-window ${b.replayWindow} 60');
     if (b.mtu > 0) out.writeln('tun-mtu ${b.mtu}');
     // mssfix 防外层分片；不写 fragment（与 DCO 冲突）。
-    if (b.mssfix) out.writeln('mssfix ${b.mtu > 0 ? b.mtu - 40 : 1360}');
+    if (b.mssfix && (b.mtu == 0 || b.mtu > 576)) {
+      out.writeln('mssfix ${b.mtu > 0 ? b.mtu - 40 : 1360}');
+    }
     if (b.fastIo) {
       out.writeln('# fast-io  # Linux/macOS 可取消注释；Windows 不支持');
     }
   } else {
-    if (b.mssfix) out.writeln('mssfix ${b.mtu > 0 ? b.mtu - 40 : 1360}');
+    if (b.mssfix && (b.mtu == 0 || b.mtu > 576)) {
+      out.writeln('mssfix ${b.mtu > 0 ? b.mtu - 40 : 1360}');
+    }
     if (b.tcpNoDelay) out.writeln('tcp-nodelay');
     if (b.mode == 'warp') out.writeln('socks-proxy 127.0.0.1 1080');
   }
@@ -857,7 +880,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
       ..writeln('# 大陆专项: 已公开 TCP 优先(没公开不猜), UDP-only 靠 WARP 承载')
       ..writeln('# tls-crypt 原样保留; OpenVPN 无 SNI 字段, 不写假指令');
   }
-  if (b.dnsFast && !(b.dnsRace && b.preset != 'china')) {
+  if (b.dnsFast && !(b.dnsRace && b.preset != 'antiblock')) {
     if (b.preset == 'antiblock') {
       // 防污染：隧道内用国内解析（结果经隧道返回不易被投毒），DoH 见注释。
       out
@@ -871,8 +894,9 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
     }
   }
   if (b.routeMetric > 0) out.writeln('route-metric ${b.routeMetric}');
-  if (b.dnsRace) {
-    // 多 DNS 并行竞速: 解析器取先回者, 慢 DNS 不拖首包。
+  if (b.dnsRace && b.preset != 'antiblock') {
+    // 多 DNS 并行竞速: 解析器取先回者, 慢 DNS 不拖首包。抗封锁档上面
+    // 已下发防污染 DNS 组, 不再叠加境外解析器重复下发。
     out
       ..writeln('dhcp-option DNS 1.1.1.1')
       ..writeln('dhcp-option DNS 8.8.8.8')
@@ -880,13 +904,19 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   }
   // v1.8 TCP/UDP 叠加 Buff（与 WARP Buff 独立，可同时开）
   if (isTcp && b.tcpQueueLimit > 0) out.writeln('tcp-queue-limit ${b.tcpQueueLimit}');
-  if (b.mtuDisc != 'keep') out.writeln('mtu-disc ${b.mtuDisc}');
+  if (const {'yes', 'maybe', 'no'}.contains(b.mtuDisc)) {
+    out.writeln('mtu-disc ${b.mtuDisc}');
+  }
   if (!isTcp && b.muteReplayWarnings) out.writeln('mute-replay-warnings');
   if (b.allowCompressionNo && b.stripComp) out.writeln('allow-compression no');
   if (b.authNocache) out.writeln('auth-nocache');
-  if (b.tlsVersionMin != 'keep') out.writeln('tls-version-min ${b.tlsVersionMin}');
+  if (const {'1.2', '1.3'}.contains(b.tlsVersionMin)) {
+    out.writeln('tls-version-min ${b.tlsVersionMin}');
+  }
   if (b.singleSession) out.writeln('single-session');
-  if (b.remapUsr1 != 'keep') out.writeln('remap-usr1 ${b.remapUsr1}');
+  if (const {'SIGTERM', 'SIGHUP'}.contains(b.remapUsr1)) {
+    out.writeln('remap-usr1 ${b.remapUsr1}');
+  }
   if (b.routeDelay > 0) out.writeln('route-delay ${b.routeDelay}');
   if (b.ignoreUnknown) out.writeln('ignore-unknown-option');
   if (b.mlock) out.writeln('mlock');
@@ -1181,11 +1211,12 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   if (b.authNocache) out.writeln('auth-nocache');
   // Buff 默认 reneg=0 不应覆盖原配置的 reneg-sec（可能是服务器要求）；
   // 两者都没有则不写，用 OpenVPN3 默认 3600。
+  final origRenegSec = int.tryParse(origReneg ?? '');
   final reneg = b.reneg > 0
       ? '${b.reneg}'
-      : (origReneg != null && origReneg != '0' ? origReneg : null);
+      : (origRenegSec != null && origRenegSec > 0 ? '$origRenegSec' : null);
   if (reneg != null) out.writeln('reneg-sec $reneg');
-  if (b.tlsVersionMin != 'keep') {
+  if (const {'1.2', '1.3'}.contains(b.tlsVersionMin)) {
     out.writeln('tls-version-min ${b.tlsVersionMin}');
   }
   if (b.cipherPref != 'keep') {

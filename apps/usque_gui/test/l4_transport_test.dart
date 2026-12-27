@@ -162,4 +162,19 @@ void main() {
       contains('拥塞控制不生效'),
     );
   });
+
+  test('引擎并行上限为 0 不崩，自动+禁用QUIC 冲突提示', () {
+    final applied = draft().applyPreset(
+      l4RecommendedPreset,
+      maxMasqueConnections: 0,
+    );
+    expect(applied.masqueConnections, 1);
+    final autoNoQuic = draft(disableQuic: true, parallel: 4);
+    expect(autoNoQuic.effectiveHttp2, isTrue);
+    expect(autoNoQuic.congestionEffective, isFalse);
+    expect(
+      l4TransportConflicts(autoNoQuic).map((c) => c.code),
+      contains(L4TransportConflictCode.disableQuicForcesH2),
+    );
+  });
 }

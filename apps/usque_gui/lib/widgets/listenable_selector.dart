@@ -52,7 +52,13 @@ class _ListenableSelectorState<T> extends State<ListenableSelector<T>> {
         listenable.addListener(_changed);
       }
     }
-    _value = widget.selector();
+    // Match _changed: a parent rebuild while the app is hidden must not
+    // refresh (and repaint) this section behind the hidden window.
+    if (!widget.listenables.any(
+      (value) => value is AppController && !value.uiVisible,
+    )) {
+      _value = widget.selector();
+    }
   }
 
   void _changed() {

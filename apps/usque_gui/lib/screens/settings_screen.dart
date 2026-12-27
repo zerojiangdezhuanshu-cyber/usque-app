@@ -7,6 +7,7 @@ import '../models/app_models.dart';
 import '../models/network_settings.dart';
 import '../state/app_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/controller_selector.dart';
 import '../widgets/external_link.dart';
 import '../widgets/linux_service_section.dart';
 import '../widgets/macos_service_section.dart';
@@ -396,6 +397,7 @@ class _ProducerCredits extends StatelessWidget {
     final Color muted = theme.colorScheme.onSurfaceVariant;
     return Semantics(
       label: '制作人：${_names.join('、')}，${_capsules.join('、')}',
+      excludeSemantics: true,
       child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(UsqueRadii.card - 6),
@@ -475,6 +477,7 @@ class _ProducerCredits extends StatelessWidget {
                             Text(
                               _names[index],
                               maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.titleLarge?.copyWith(
                                 fontSize: 21,
                                 fontWeight: FontWeight.w600,
@@ -497,7 +500,8 @@ class _ProducerCredits extends StatelessWidget {
                     );
                   }
 
-                  if (constraints.maxWidth < 330) {
+                  if (constraints.maxWidth < 330 ||
+                      MediaQuery.textScalerOf(context).scale(21) > 30) {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
@@ -599,6 +603,8 @@ class _ProducerCapsule extends StatelessWidget {
   }
 }
 
+final RegExp _leadingV = RegExp(r'^v');
+
 void _open(BuildContext context, Widget page) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
@@ -666,7 +672,20 @@ class _UpdateActions extends StatelessWidget {
   final AppController controller;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ControllerSelector<({int downloaded, int total, bool busy})>(
+        controller: controller,
+        active: (controller) =>
+            controller.section == AppSection.settings,
+        selector: (controller) => (
+          downloaded: controller.updateDownloadedBytes,
+          total: controller.updateTotalBytes,
+          busy: controller.busy,
+        ),
+        builder: (context, _) => _build(context),
+      );
+
+  Widget _build(BuildContext context) {
     final strings = controller.strings;
     final UpdateCheckResult? update = controller.updateResult;
     final UpdatePackage? package = update?.package;
@@ -755,7 +774,7 @@ class _UpdateActions extends StatelessWidget {
               Expanded(
                 child: Text(
                   <String>[
-                    'v${(update?.version ?? '').replaceFirst(RegExp(r'^v'), '')}',
+                    'v${(update?.version ?? '').replaceFirst(_leadingV, '')}',
                     if (package != null) package.variant,
                     if (package != null) _formatUpdateBytes(package.size),
                   ].join('  •  '),

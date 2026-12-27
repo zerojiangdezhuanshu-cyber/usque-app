@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/usque_motion.dart';
 import '../../core/usque_theme.dart';
 
 /// ZERO v1.7 identity: OLED black, dark translucent glass cards, low-
@@ -157,61 +158,33 @@ class _EnsoPainter extends CustomPainter {
 }
 
 /// Soft white/grey glow backdrop behind the home hero. Pure decoration,
-/// pointer-transparent, one cheap painter; still under reduced motion.
-class OrbitBackdrop extends StatefulWidget {
+/// pointer-transparent, one cheap painter.
+///
+/// Deliberately static: a breathing loop repainted two 360dp radial
+/// gradients every frame for as long as Home was visible, even at rest
+/// on a disconnected phone. The mid-breath glow below is the same look
+/// with zero per-frame cost; motion stays reserved for state changes.
+class OrbitBackdrop extends StatelessWidget {
   const OrbitBackdrop({this.size = 340, super.key});
 
   final double size;
 
   @override
-  State<OrbitBackdrop> createState() => _OrbitBackdropState();
-}
-
-class _OrbitBackdropState extends State<OrbitBackdrop>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 9),
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Under reduced motion the glow is static: don't tick/repaint per frame.
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _controller.stop();
-    } else if (!_controller.isAnimating) {
-      _controller.repeat(reverse: true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final tokens = UsqueTokens.of(context);
-    final reduce = MediaQuery.disableAnimationsOf(context);
     return IgnorePointer(
       child: RepaintBoundary(
         child: SizedBox(
-        width: widget.size,
-        height: widget.size,
-        child: AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) => CustomPaint(
+          width: size,
+          height: size,
+          child: CustomPaint(
             isComplex: true,
-            willChange: true,
             painter: _OrbitPainter(
               ink: tokens.glow,
               hairline: tokens.hairlineStrong,
-              turn: reduce ? 0.5 : _controller.value,
+              turn: 0.5,
             ),
           ),
-        ),
         ),
       ),
     );
@@ -237,7 +210,6 @@ class _OrbitPainter extends CustomPainter {
     final base = size.shortestSide / 2;
     final breathe = 0.85 + 0.15 * turn;
     // Two soft white/grey radial glows, offset for depth. No rings/ticks.
-    // Unrolled with one reused Paint: this repaints every animation frame.
     final paint = Paint();
     void glow(Offset offset, double scale, double alpha) {
       final rect = Rect.fromCircle(
@@ -351,17 +323,22 @@ class ZeroCapsuleNav extends StatelessWidget {
               ),
             ],
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              for (var i = 0; i < icons.length; i++)
-                _CapsuleItem(
-                  icon: icons[i],
-                  label: labels[i],
-                  selected: i == selected,
-                  onTap: () => onSelect(i),
-                ),
-            ],
+          // Long labels / large text on a narrow phone scale the pill
+          // down instead of overflowing the capsule.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                for (var i = 0; i < icons.length; i++)
+                  _CapsuleItem(
+                    icon: icons[i],
+                    label: labels[i],
+                    selected: i == selected,
+                    onTap: () => onSelect(i),
+                  ),
+              ],
+            ),
           ),
           ),
         ),
@@ -400,6 +377,8 @@ class _CapsuleItemState extends State<_CapsuleItem> {
       button: true,
       selected: selected,
       label: label,
+      onTap: widget.onTap,
+      excludeSemantics: true,
       child: GestureDetector(
         onTap: widget.onTap,
         onTapDown: (_) => setState(() => _pressed = true),
@@ -408,12 +387,16 @@ class _CapsuleItemState extends State<_CapsuleItem> {
         behavior: HitTestBehavior.opaque,
         child: AnimatedScale(
           scale: _pressed ? 0.94 : 1,
-          duration: const Duration(milliseconds: 140),
+          duration: UsqueMotion.of(
+            context,
+            const Duration(milliseconds: 140),
+          ),
           curve: Curves.easeOutCubic,
-          // Press scale composites the cached pill instead of repainting it.
-          child: RepaintBoundary(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 320),
+          child: AnimatedContainer(
+              duration: UsqueMotion.of(
+                context,
+                const Duration(milliseconds: 320),
+              ),
               curve: Curves.easeOutCubic,
               padding: EdgeInsets.symmetric(
                 horizontal: selected ? 20 : 14,
@@ -438,7 +421,10 @@ class _CapsuleItemState extends State<_CapsuleItem> {
                               : Colors.black.withValues(alpha: 0.5)),
                   ),
                   AnimatedSize(
-                    duration: const Duration(milliseconds: 320),
+                    duration: UsqueMotion.of(
+                      context,
+                      const Duration(milliseconds: 320),
+                    ),
                     curve: Curves.easeOutCubic,
                     child: selected
                         ? Padding(
@@ -460,7 +446,6 @@ class _CapsuleItemState extends State<_CapsuleItem> {
             ),
           ),
         ),
-      ),
     );
   }
 }
@@ -579,13 +564,18 @@ class _InkNode extends StatelessWidget {
       button: true,
       selected: selected,
       label: label,
+      onTap: onTap,
+      excludeSemantics: true,
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
         child: Padding(
           padding: EdgeInsets.fromLTRB(extended ? 18 : 14, 7, 14, 7),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
+            duration: UsqueMotion.of(
+              context,
+              const Duration(milliseconds: 300),
+            ),
             curve: Curves.easeOutCubic,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
             decoration: BoxDecoration(

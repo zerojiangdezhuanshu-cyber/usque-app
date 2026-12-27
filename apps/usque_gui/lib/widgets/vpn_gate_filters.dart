@@ -34,18 +34,27 @@ class VpnGateFilters extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sortedCountries = [...countries]
-      ..sort((a, b) {
-        if (a.code == null) return b.code == null ? 0 : 1;
-        if (b.code == null) return -1;
-        final byName = strings
-            .countryName(a.code, fallback: a.name)
-            .toLowerCase()
-            .compareTo(
-              strings.countryName(b.code, fallback: b.name).toLowerCase(),
-            );
-        return byName != 0 ? byName : a.code!.compareTo(b.code!);
-      });
+    // Decorate-sort: resolve+lowercase each country name once, not on
+    // every comparator call.
+    final decorated = <(VpnGateCountry, String)>[
+      for (final country in countries)
+        (
+          country,
+          country.code == null
+              ? ''
+              : strings
+                    .countryName(country.code, fallback: country.name)
+                    .toLowerCase(),
+        ),
+    ]..sort((a, b) {
+      if (a.$1.code == null) return b.$1.code == null ? 0 : 1;
+      if (b.$1.code == null) return -1;
+      final byName = a.$2.compareTo(b.$2);
+      return byName != 0 ? byName : a.$1.code!.compareTo(b.$1.code!);
+    });
+    final sortedCountries = <VpnGateCountry>[
+      for (final entry in decorated) entry.$1,
+    ];
     final scopes = Wrap(
       key: const ValueKey('vpn-gate-scopes'),
       spacing: 8,

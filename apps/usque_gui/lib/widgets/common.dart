@@ -75,8 +75,10 @@ class PageFrame extends StatelessWidget {
     return Material(
       color: UsqueTokens.of(context).canvas,
       child: CustomScrollView(
-        // Pre-build a little further ahead so fast scrolls stay smooth.
-        cacheExtent: 600,
+        // Pre-build a little further ahead so fast scrolls stay smooth,
+        // without building 1200dp of heavy rows around the viewport on
+        // the first frame of a low-end phone.
+        cacheExtent: 320,
         key: PageStorageKey<String>(title),
         slivers: <Widget>[
           if (showHeading)
@@ -322,7 +324,7 @@ class _RenderFillColumn extends RenderBox
     var child = firstChild;
     while (child != null) {
       final data = child.parentData! as _FillColumnParentData;
-      final minHeight = child == lastChild
+      final minHeight = child == lastChild && constraints.minHeight.isFinite
           ? (constraints.minHeight - offset).clamp(0.0, _maxLastExtent)
           : 0.0;
       child.layout(
@@ -624,6 +626,7 @@ class _ActionRowState extends State<ActionRow> {
   Widget build(BuildContext context) => Semantics(
     button: true,
     enabled: widget.onTap != null,
+    onTap: widget.onTap,
     child: Material(
       color: Colors.transparent,
       shape: RoundedRectangleBorder(
@@ -644,13 +647,12 @@ class _ActionRowState extends State<ActionRow> {
           scale: _pressed ? 0.985 : 1,
           duration: UsqueMotion.of(context, UsqueMotion.fast),
           curve: UsqueMotion.standard,
-          // Press scale composites the cached row layer instead of
-          // re-rasterising its text/icons every animation frame.
-          child: RepaintBoundary(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: widget.minHeight),
-              child: Padding(padding: widget.padding, child: widget.child),
-            ),
+          // No RepaintBoundary here: rows already sit inside a Panel's
+          // boundary, and a cached layer per settings row costs far more
+          // GPU memory on low-end phones than the 120ms press repaint.
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: widget.minHeight),
+            child: Padding(padding: widget.padding, child: widget.child),
           ),
         ),
       ),
@@ -1176,9 +1178,10 @@ class StatusPill extends StatelessWidget {
       ),
     );
 
-    return AnimatedContainer(
-      duration: UsqueMotion.of(context, UsqueMotion.base),
-      curve: UsqueMotion.standard,
+    // Plain container, not AnimatedContainer: pills sit in dense rows by
+    // the dozen, and each implicit animation owns a controller even when
+    // its tone never changes. The label carries the state change.
+    return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: dim ? Colors.transparent : background,
@@ -1209,8 +1212,7 @@ class _StatusDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: UsqueMotion.of(context, UsqueMotion.base),
+    return Container(
       width: 7,
       height: 7,
       decoration: BoxDecoration(color: color, shape: BoxShape.circle),
@@ -1402,11 +1404,27 @@ class ReadoutRow extends StatelessWidget {
         color: theme.colorScheme.onSurfaceVariant,
       ),
     );
+    Widget row() => Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ...leadingWidgets,
+        Expanded(child: labelText),
+        const SizedBox(width: 14),
+        Flexible(
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: value,
+          ),
+        ),
+      ],
+    );
+    // Most rows never stack: skip the LayoutBuilder (and its extra
+    // layout pass) unless this row opted into narrow stacking.
+    if (!stackWhenNarrow) return row();
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (stackWhenNarrow &&
-            (constraints.maxWidth < 320 ||
-                MediaQuery.textScalerOf(context).scale(14) > 21)) {
+        if (constraints.maxWidth < 320 ||
+            MediaQuery.textScalerOf(context).scale(14) > 21) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1421,20 +1439,7 @@ class ReadoutRow extends StatelessWidget {
             ],
           );
         }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ...leadingWidgets,
-            Expanded(child: labelText),
-            const SizedBox(width: 14),
-            Flexible(
-              child: Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: value,
-              ),
-            ),
-          ],
-        );
+        return row();
       },
     );
   }

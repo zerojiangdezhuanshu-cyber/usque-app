@@ -1911,7 +1911,13 @@ class UsqueVpnService : VpnService() {
         val builder =
             Builder()
                 .setSession(profile.name)
-                .setMtu(finalNetwork?.mtu ?: profile.mtu)
+                // Never let a pushed chain MTU (often 1500) exceed the
+                // profile MTU: the native TUN read slot is profile.mtu, so
+                // larger device packets would be truncated on read, and
+                // full-size inner packets fragment/blackhole inside the
+                // WARP encapsulation. Oversized downloads are dropped by
+                // the native writer instead of killing the session.
+                .setMtu(minOf(profile.mtu, finalNetwork?.mtu ?: profile.mtu))
                 .setBlocking(false)
         networkMonitor.underlyingNetwork()?.let { network ->
             builder.setUnderlyingNetworks(arrayOf(network))

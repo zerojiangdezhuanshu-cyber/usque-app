@@ -10,8 +10,9 @@ pub const TRANSPORT_RACE_DELAY: Duration = Duration::from_millis(250);
 
 /// 重连退避：前 3 次失败固定 1 秒（快速恢复），之后指数退避 2/4/8/16 秒，
 /// 上限 30 秒。attempt 为连续失败次数（从 1 起，0 按第 1 次处理）。
-/// 抖动由 attempt 确定性伪随机生成（0-500ms），不引入 rand 依赖；
-/// 抖动幅度小于相邻档位间隔，保证整体单调不减，封顶后固定 30 秒。
+/// 抖动（0-500ms）由 attempt 与进程级种子共同生成，不引入 rand 依赖：
+/// 同一进程内确定性、单调不减，不同客户端/进程则错开，避免网络恢复
+/// 瞬间所有客户端在同一毫秒同步重试。封顶档为 29.5-30 秒，同样带抖动。
 pub fn retry_backoff(attempt: u32) -> Duration {
     if attempt <= 3 {
         return RETRY_INTERVAL;
@@ -20,10 +21,24 @@ pub fn retry_backoff(attempt: u32) -> Duration {
     let shift = (attempt - 3).min(5);
     let base_secs = (1u64 << shift).min(30);
     if base_secs >= 30 {
-        return Duration::from_secs(30);
+        // 封顶档抖动固定为进程级常量（取 attempt=8 的值）：逐 attempt
+        // 变化会让退避非单调（29.9s -> 29.6s），破坏单调不减保证。
+        return Duration::from_millis(29_500 + jitter_ms(8));
     }
-    let jitter_ms = u64::from(attempt.wrapping_mul(2_654_435_761) >> 24) % 501;
+    let jitter_ms = jitter_ms(attempt);
     Duration::from_secs(base_secs) + Duration::from_millis(jitter_ms)
+}
+
+fn jitter_ms(attempt: u32) -> u64 {
+    static SEED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    let seed = *SEED.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.subsec_nanos())
+            .unwrap_or(0);
+        nanos ^ std::process::id().wrapping_mul(2_654_435_761)
+    });
+    u64::from((attempt.wrapping_mul(2_654_435_761) ^ seed) >> 8) % 501
 }
 
 pub fn liveness_timeout(rtt: Option<Duration>) -> Duration {
@@ -57,15 +72,24 @@ mod tests {
         for attempt in 4..=20 {
             let backoff = retry_backoff(attempt);
             assert!(backoff >= previous, "attempt {attempt} 应单调不减");
-            assert!(backoff <= Duration::from_secs(30), "attempt {attempt} 超过上限");
+            assert!(
+                backoff <= Duration::from_secs(30),
+                "attempt {attempt} 超过上限"
+            );
             previous = backoff;
         }
         assert!(retry_backoff(4) >= Duration::from_secs(2));
         assert!(retry_backoff(4) <= Duration::from_millis(2_500));
         assert!(retry_backoff(7) >= Duration::from_secs(16));
-        // 封顶固定 30 秒，极大 attempt 不溢出。
-        assert_eq!(retry_backoff(8), Duration::from_secs(30));
-        assert_eq!(retry_backoff(u32::MAX), Duration::from_secs(30));
+        // 封顶 29.5-30 秒（带进程级抖动），极大 attempt 不溢出。
+        for attempt in [8, 9, 100, u32::MAX] {
+            let backoff = retry_backoff(attempt);
+            assert!(
+                backoff >= Duration::from_millis(29_500),
+                "attempt {attempt}"
+            );
+            assert!(backoff <= Duration::from_secs(30), "attempt {attempt}");
+        }
         // 确定性：同一 attempt 多次调用结果一致。
         assert_eq!(retry_backoff(5), retry_backoff(5));
     }

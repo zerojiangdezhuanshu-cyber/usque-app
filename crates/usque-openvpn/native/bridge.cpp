@@ -156,6 +156,11 @@ class Transport final : public TransportClient {
     void fail() {
         if (halted)
             return;
+        // One error per transport object: a queued TRANSPORT_FAILED racing
+        // a receive exception must not report transport_error twice, and
+        // no further packets may be emitted for the dead generation.
+        // transport_start() clears this if the Core reuses the object.
+        halted = true;
         // Match the Core's own TCP/UDP clients: a connect failure is
         // reported as UNDEF so ClientConnect restarts (new Dial generation)
         // instead of treating it as fatal. A transient WARP dial failure
@@ -314,6 +319,9 @@ class Tun final : public TunClient {
             config.stats->inc_stat(SessionStats::TUN_PACKETS_IN, 1);
             parent.tun_recv(buffer);
         } catch (const std::exception &) {
+            // Report once; every later packet would otherwise re-enter
+            // tun_error on an already-failing session.
+            halted = true;
             parent.tun_error(Error::TUN_READ_ERROR, "invalid IP packet");
         }
     }
@@ -494,32 +502,49 @@ extern "C" usque_ovpn_session *usque_ovpn_create(const uint8_t *config, size_t l
         {
             bool in_block = false;
             bool has_server_poll = false, has_queue_limit = false, has_hand_window = false;
+            // Floors must also rewrite values the profile already carries:
+            // the chain allowlist passes server-poll-timeout through, so a
+            // Buff 3-5s value would otherwise survive and restart-loop
+            // during a slow WARP dial (see below). Lines are rebuilt only
+            // when a value is raised; everything else is copied verbatim.
+            std::string rewritten;
+            rewritten.reserve(settings.content.size() + 64);
             size_t pos = 0;
             while (pos < settings.content.size()) {
                 const size_t eol = settings.content.find('\n', pos);
                 const std::string line = settings.content.substr(
                     pos, (eol == std::string::npos ? settings.content.size() : eol) - pos);
                 pos = eol == std::string::npos ? settings.content.size() : eol + 1;
+                std::string emitted = line;
                 const size_t first = line.find_first_not_of(" \t\r");
-                if (first == std::string::npos || line[first] == '#' || line[first] == ';')
-                    continue;
-                if (line[first] == '<') {
-                    in_block = line.compare(first, 2, "</") != 0;
-                    continue;
+                if (first != std::string::npos && line[first] != '#' && line[first] != ';') {
+                    if (line[first] == '<') {
+                        in_block = line.compare(first, 2, "</") != 0;
+                    } else if (!in_block) {
+                        const size_t sep = line.find_first_of(" \t\r", first);
+                        const std::string name = line.substr(first, sep - first);
+                        const int value = sep == std::string::npos
+                                              ? 0
+                                              : std::atoi(line.c_str() + sep);
+                        const auto floor_directive = [&](const char *directive, int floor,
+                                                         bool &present) {
+                            if (name != directive)
+                                return;
+                            present = true;
+                            if (value > 0 && value < floor)
+                                emitted = std::string(directive) + " " + std::to_string(floor);
+                        };
+                        floor_directive("server-poll-timeout", 12, has_server_poll);
+                        floor_directive("hand-window", 120, has_hand_window);
+                        floor_directive("tcp-queue-limit", 256, has_queue_limit);
+                        if (name == "connect-timeout" && value > 0)
+                            settings.connTimeout = std::clamp(value, 15, 60);
+                    }
                 }
-                if (in_block)
-                    continue;
-                const size_t sep = line.find_first_of(" \t", first);
-                const std::string name = line.substr(first, sep - first);
-                if (name == "server-poll-timeout") has_server_poll = true;
-                else if (name == "tcp-queue-limit") has_queue_limit = true;
-                else if (name == "hand-window") has_hand_window = true;
-                else if (name == "connect-timeout" && sep != std::string::npos) {
-                    const int value = std::atoi(line.c_str() + sep);
-                    if (value > 0)
-                        settings.connTimeout = std::clamp(value, 15, 60);
-                }
+                rewritten += emitted;
+                rewritten += '\n';
             }
+            settings.content = std::move(rewritten);
             // Defaults the profile cannot express through the chain
             // allowlist. server-poll counts from attempt start, including
             // the WARP dial, so the Core default of 10s (and Buff's 3-5s)
@@ -527,8 +552,6 @@ extern "C" usque_ovpn_session *usque_ovpn_create(const uint8_t *config, size_t l
             // hand-window must outlive connTimeout. tcp-queue-limit is
             // the real send-buffer knob for the external transport;
             // sndbuf/rcvbuf are ignored by OpenVPN3.
-            if (!settings.content.empty() && settings.content.back() != '\n')
-                settings.content += '\n';
             if (!has_server_poll) settings.content += "server-poll-timeout 12\n";
             if (!has_hand_window) settings.content += "hand-window 120\n";
             if (!has_queue_limit) settings.content += "tcp-queue-limit 256\n";
@@ -681,7 +704,9 @@ extern "C" int usque_test_input_capacity_wakeup(void) {
     shared.input.push_back({SEND_IP, 2, {}});
     shared.input_transport_packets = 1;
     shared.input_ip_packets = 1;
-    shared.transport_packets = (MAX_PACKETS - 8) / 2;
+    // SEND_IP backpressure engages at MAX_TRANSPORT_PACKETS queued
+    // transport packets, not at half the output queue.
+    shared.transport_packets = MAX_TRANSPORT_PACKETS;
     shared.scheduled = true;
     shared.drain();
     return shared.input.size() == 1 && notifications == 2 && !shared.scheduled;

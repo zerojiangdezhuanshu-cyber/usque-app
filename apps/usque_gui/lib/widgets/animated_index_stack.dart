@@ -53,21 +53,29 @@ class _AnimatedIndexStackState extends State<AnimatedIndexStack>
   late final Set<int> _visited = <int>{widget.index};
   int? _outgoing;
 
+  /// Identifies the latest switch, so a superseded transition finishing
+  /// late cannot clear the outgoing page of the switch that replaced it.
+  int _switchGeneration = 0;
+
   @override
   void didUpdateWidget(covariant AnimatedIndexStack oldWidget) {
     super.didUpdateWidget(oldWidget);
     _visited
       ..removeWhere((index) => index >= widget.children.length)
       ..add(widget.index);
+    if (_outgoing != null && _outgoing! >= widget.children.length) {
+      _outgoing = null;
+    }
     if (oldWidget.index == widget.index) {
       return;
     }
     _outgoing = _incoming;
     _incoming = widget.index;
+    final generation = ++_switchGeneration;
     _controller
       ..duration = UsqueMotion.of(context, widget.duration)
       ..forward(from: 0).whenComplete(() {
-        if (mounted) {
+        if (mounted && generation == _switchGeneration) {
           setState(() => _outgoing = null);
         }
       });

@@ -4186,9 +4186,10 @@ impl ControlService {
                 .is_some_and(|intent| intent.is_active());
         let mut state = self.state.lock().await;
         if continuing {
-            if state.snapshot().transport.is_some()
-                && state.snapshot().phase != ConnectionPhase::Reconnecting
-            {
+            // Also before any transport exists: otherwise a first-connect
+            // network failure leaves the snapshot stuck in
+            // Preparing/Connecting for the whole backoff with no error.
+            if state.snapshot().phase != ConnectionPhase::Reconnecting {
                 let _ = state.transition(ConnectionPhase::Reconnecting);
             }
             return;

@@ -34,6 +34,24 @@ class VpnRoutePlannerTest {
     }
 
     @Test
+    fun allowLanExcludesSharedAddressSpaceOverlays() {
+        assertTrue(
+            VpnRoutePlanner.isAddressExcluded(
+                InetAddress.getByName("100.100.1.2"),
+                allowLan = true,
+                bypassCidrs = emptyList(),
+            ),
+        )
+        assertFalse(
+            VpnRoutePlanner.isAddressExcluded(
+                InetAddress.getByName("100.128.1.2"),
+                allowLan = true,
+                bypassCidrs = emptyList(),
+            ),
+        )
+    }
+
+    @Test
     fun fullTunnelInstallsOneRoutePerEnabledFamily() {
         val plan =
             VpnRoutePlanner.plan(

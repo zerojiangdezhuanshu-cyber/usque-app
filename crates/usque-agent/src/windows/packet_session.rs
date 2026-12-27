@@ -32,6 +32,10 @@ use crate::{
 };
 
 const PACKET_WAKE_BATCH: usize = 64;
+/// Per-wake cap for one direction. Both drains were unbounded, so a
+/// continuously refilled download ring could starve Wintun receives
+/// (upload ACKs) indefinitely on this single pump thread, and vice versa.
+const PACKET_DRAIN_BATCH: usize = 256;
 
 pub struct PacketMapping {
     mapping: OwnedHandle,
@@ -252,16 +256,17 @@ fn run_packet_pump(
         match wait {
             value if value == WAIT_OBJECT_0 => return Ok(()),
             value if value == WAIT_OBJECT_0 + 1 => {
-                let mut drained = 0;
-                while mapping
-                    .ring()
-                    .try_pop_into(PacketDirection::EngineToAgent, &mut engine_packet)?
+                let mut drained = 0usize;
+                while drained < PACKET_DRAIN_BATCH
+                    && mapping
+                        .ring()
+                        .try_pop_into(PacketDirection::EngineToAgent, &mut engine_packet)?
                 {
-                    if drained == PACKET_WAKE_BATCH {
-                        if shutdown_requested(mapping)? {
-                            return Ok(());
-                        }
-                        drained = 0;
+                    if drained > 0
+                        && drained % PACKET_WAKE_BATCH == 0
+                        && shutdown_requested(mapping)?
+                    {
+                        return Ok(());
                     }
                     drained += 1;
                     match session.send(&engine_packet) {
@@ -271,6 +276,17 @@ fn run_packet_pump(
                             // Engine-side shared ring remains healthy.
                         }
                         Err(error) => return Err(error.into()),
+                    }
+                }
+                if drained == PACKET_DRAIN_BATCH {
+                    // More may remain, but the auto-reset event is already
+                    // consumed and WaitForMultipleObjects prefers this
+                    // handle over the Wintun one. Give receives a bounded
+                    // turn first, then re-signal ourselves to resume.
+                    drain_wintun_packets(&session, mapping, &mut wintun_packet)?;
+                    // SAFETY: mapping owns this live auto-reset event.
+                    if unsafe { SetEvent(mapping.engine_to_agent_event()) } == 0 {
+                        return Err(last_error("SetEvent(engine_to_agent)"));
                     }
                 }
             }
@@ -293,7 +309,14 @@ fn drain_wintun_packets(
     let mut published = false;
     let mut published_bytes = 0usize;
     let mut packet_count = 0usize;
+    let mut total = 0usize;
     let result: Result<(), PacketSessionError> = loop {
+        // Bounded for fairness with the download direction. If packets
+        // remain, the Wintun read-wait event stays signaled and the pump
+        // wakes again immediately; a spurious wake just finds no packet.
+        if total == PACKET_DRAIN_BATCH {
+            break Ok(());
+        }
         match session.receive_into(packet) {
             Ok(true) => match ring.try_push(PacketDirection::AgentToEngine, packet) {
                 Ok(pushed) => {
@@ -302,6 +325,7 @@ fn drain_wintun_packets(
                         published_bytes = published_bytes.saturating_add(packet.len());
                     }
                     packet_count += 1;
+                    total += 1;
                     if packet_count == PACKET_WAKE_BATCH || published_bytes >= wake_bytes {
                         signal_agent_packets(mapping, &mut published)?;
                         if shutdown_requested(mapping)? {

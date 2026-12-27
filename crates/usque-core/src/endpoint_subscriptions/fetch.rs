@@ -76,6 +76,13 @@ pub async fn fetch_subscription_direct(
         let port = parsed.port_or_known_default().unwrap_or(443);
         let (is_ip_literal, resolved) =
             resolve_public_target(raw_host, port, remaining, cancel).await?;
+        // DNS may have consumed most of the budget; the connect/send
+        // timeouts below must use what is actually left, not the stale
+        // pre-resolution remainder, or the total deadline is exceeded.
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(SubscriptionFetchError::Timeout);
+        }
 
         let mut builder = Client::builder()
             .no_proxy()

@@ -74,7 +74,10 @@ List<ChainProfileGroup<T>> groupChainProfilesByCountry<T>(
         .add(item);
   }
   final groups = byKey.values.toList()
-    ..sort((a, b) => a.group.sortOrder.compareTo(b.group.sortOrder));
+    ..sort((a, b) {
+      final byOrder = a.group.sortOrder.compareTo(b.group.sortOrder);
+      return byOrder != 0 ? byOrder : a.group.key.compareTo(b.group.key);
+    });
   return groups;
 }
 
@@ -90,6 +93,8 @@ List<ChainProfileGroup<T>> groupChainProfilesByCountry<T>(
 final Map<String, ChainCountryGroup> _groupByNameCache = {};
 
 ChainCountryGroup chainCountryGroupForName(String name) {
+  // A pasted config body as a "name" must not be retained as a cache key.
+  if (name.length > 512) return _chainCountryGroupForName(name);
   final cached = _groupByNameCache[name];
   if (cached != null) return cached;
   final result = _chainCountryGroupForName(name);

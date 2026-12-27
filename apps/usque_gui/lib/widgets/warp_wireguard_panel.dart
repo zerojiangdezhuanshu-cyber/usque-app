@@ -39,6 +39,8 @@ class WarpWireguardPanelState extends State<WarpWireguardPanel> {
   Timer? _timer;
   Map<Object?, Object?> _response = const {};
   bool _busy = false, _invalid = false;
+  bool? _lastValid;
+  ChainEndpoint? _lastEndpoint;
   String? _jobId, _error, _generated;
   Map<Object?, Object?> get _job =>
       _response['job'] as Map<Object?, Object?>? ?? const {};
@@ -50,8 +52,20 @@ class WarpWireguardPanelState extends State<WarpWireguardPanel> {
     super.initState();
     _setText();
     unawaited(_command('get'));
-    _timer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (_running) unawaited(_command('get'));
+  }
+
+  /// Poll only while a generation job is actually running (and the app
+  /// is visible); a lifetime 2s timer woke the panel forever.
+  void _updatePolling() {
+    if (!_running) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    _timer ??= Timer.periodic(const Duration(seconds: 2), (_) {
+      if (_running && _app.uiVisible) {
+        unawaited(_command('get', silent: true));
+      }
     });
   }
 
@@ -69,6 +83,8 @@ class WarpWireguardPanelState extends State<WarpWireguardPanel> {
     _ip.text = endpoint?.host ?? '';
     _port.text = '${endpoint?.port ?? 2408}';
     _invalid = false;
+    _lastValid = null;
+    _lastEndpoint = null;
   }
 
   @override
@@ -92,9 +108,20 @@ class WarpWireguardPanelState extends State<WarpWireguardPanel> {
         port != null &&
         port > 0 &&
         port <= 65535;
-    setState(() => _invalid = !valid);
-    widget.onValid(valid);
-    if (valid) widget.onEndpoint(ChainEndpoint(address.address, port));
+    // Notify the parent only on real changes: every keystroke used to
+    // setState the whole chain editor page through these callbacks.
+    if (_invalid == valid) setState(() => _invalid = !valid);
+    if (_lastValid != valid) {
+      _lastValid = valid;
+      widget.onValid(valid);
+    }
+    if (valid) {
+      final endpoint = ChainEndpoint(address.address, port);
+      if (_lastEndpoint != endpoint) {
+        _lastEndpoint = endpoint;
+        widget.onEndpoint(endpoint);
+      }
+    }
   }
 
   String _failure(String? code) {
@@ -116,12 +143,16 @@ class WarpWireguardPanelState extends State<WarpWireguardPanel> {
     };
   }
 
-  Future<void> _command(String action) async {
+  Future<void> _command(String action, {bool silent = false}) async {
     if (_busy) return;
-    setState(() {
+    if (silent) {
       _busy = true;
-      _error = null;
-    });
+    } else {
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+    }
     try {
       final result = await _app.warpWireguard({
         'action': action,
@@ -129,14 +160,21 @@ class WarpWireguardPanelState extends State<WarpWireguardPanel> {
       });
       if (!mounted) return;
       if (result['error'] case final String error) {
-        setState(() => _error = _failure(error));
+        final failure = _failure(error);
+        if (!silent || _error != failure) {
+          setState(() => _error = failure);
+        }
         return;
       }
       final job = result['job'] as Map<Object?, Object?>?;
-      setState(() {
-        _response = result;
-        _jobId = _job['id'] as String?;
-      });
+      final changed =
+          _job['state'] != job?['state'] ||
+          _job['id'] != job?['id'] ||
+          _job['profile_id'] != job?['profile_id'] ||
+          _error != null;
+      _response = result;
+      _jobId = _job['id'] as String?;
+      if (!silent || changed) setState(() {});
       final generated = job?['profile_id'] as String?;
       if (generated != null && generated != _generated) {
         _generated = generated;
@@ -147,7 +185,14 @@ class WarpWireguardPanelState extends State<WarpWireguardPanel> {
     } on Exception {
       if (mounted) setState(() => _error = w('unavailable'));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        if (silent) {
+          _busy = false;
+        } else {
+          setState(() => _busy = false);
+        }
+        _updatePolling();
+      }
     }
   }
 

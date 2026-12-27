@@ -171,6 +171,7 @@ class _TrafficChartPainter extends CustomPainter {
         math.max(0, top - label.height - 3),
       ),
     );
+    label.dispose();
 
     // The larger download area sits behind the upload line.
     _series(canvas, plot, download, scale, downloadColor);
@@ -293,19 +294,21 @@ class _TrafficChartPainter extends CustomPainter {
   static void _dashed(Canvas canvas, double y, double width, Paint paint) {
     const dash = 3.0;
     const gap = 4.0;
+    // One path instead of a drawLine per dash on every per-second repaint.
+    final path = Path();
     for (var x = 0.0; x < width; x += dash + gap) {
-      canvas.drawLine(
-        Offset(x, y),
-        Offset(math.min(x + dash, width), y),
-        paint,
-      );
+      path
+        ..moveTo(x, y)
+        ..lineTo(math.min(x + dash, width), y);
     }
+    canvas.drawPath(path, paint);
   }
 
   @override
   bool shouldRepaint(covariant _TrafficChartPainter old) =>
-      !listEquals(old.download, download) ||
-      !listEquals(old.upload, upload) ||
+      (!identical(old.download, download) &&
+          !listEquals(old.download, download)) ||
+      (!identical(old.upload, upload) && !listEquals(old.upload, upload)) ||
       old.downloadColor != downloadColor ||
       old.uploadColor != uploadColor ||
       old.guide != guide ||

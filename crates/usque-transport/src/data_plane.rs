@@ -466,8 +466,18 @@ impl DataPlaneRuntime {
             result = &mut startup => return result,
         };
         context.telemetry.cancel_startup();
-        if let Ok(mut runtime) = startup.await {
-            runtime.shutdown().await;
+        // Bounded cleanup: the deadline/cancellation above is meaningless
+        // if a startup stage ignoring cancellation can hold this await
+        // forever. Dropping the future after the grace aborts its
+        // abort-on-drop drivers; a runtime that did start is shut down.
+        match tokio::time::timeout(Duration::from_secs(5), startup).await {
+            Ok(Ok(mut runtime)) => runtime.shutdown().await,
+            Ok(Err(_)) => {}
+            Err(_) => {
+                tracing::warn!(
+                    "startup ignored cancellation past the cleanup grace; abandoning it"
+                );
+            }
         }
         Err(failure)
     }

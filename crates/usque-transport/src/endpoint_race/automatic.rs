@@ -92,6 +92,43 @@ fn targets(
     Ok((h3, h2))
 }
 
+/// Finish a cancelled/timed-out candidate: give it the cleanup grace to
+/// stop cooperatively (and shut down a connection it completed anyway),
+/// then abort it so its slot is freed. `timed_out` preserves the limit
+/// semantics: only stop/pin failures outrank the timeout itself.
+async fn settle_candidate<T: RaceConnection>(
+    operation: &mut tokio::task::JoinHandle<Result<T, TransportError>>,
+    timed_out: bool,
+) -> Result<T, TransportError> {
+    let fallback = if timed_out {
+        TransportError::ConnectTimeout
+    } else {
+        TransportError::TunnelClosed
+    };
+    match tokio::time::timeout(CANDIDATE_CLEANUP_GRACE, &mut *operation).await {
+        Ok(Ok(Ok(connection))) => {
+            connection.shutdown().await;
+            Err(fallback)
+        }
+        Ok(Ok(Err(error))) => Err(
+            if timed_out
+                && !RacePolicy::Automatic.stops(&error)
+                && !matches!(error, TransportError::EndpointPinMismatch)
+            {
+                TransportError::ConnectTimeout
+            } else {
+                error
+            },
+        ),
+        Ok(Err(error)) => Err(TransportError::Driver(error.to_string())),
+        Err(_) => {
+            operation.abort();
+            let _ = operation.await;
+            Err(fallback)
+        }
+    }
+}
+
 async fn run<T, F, Fut>(
     profile: Profile,
     pool: EndpointPool,
@@ -193,25 +230,28 @@ where
                     _ = token.cancelled() => return (id, lane, Err(TransportError::TunnelClosed)),
                     slot = slots.acquire_owned() => slot.expect("intent slots remain open"),
                 };
-                let operation = connect(transport, target.endpoint, token.clone());
-                tokio::pin!(operation);
-                let limit = if lane == 0 { Duration::from_secs(8) } else { usque_core::endpoints::AUTOMATIC_H2_BATCH_TIMEOUT };
+                // Spawned so a candidate that ignores its cancellation
+                // token can be aborted after a grace period instead of
+                // holding its candidate slot (and the whole race) forever.
+                let mut operation =
+                    tokio::spawn(connect(transport, target.endpoint, token.clone()));
+                let limit = if lane == 0 {
+                    Duration::from_secs(8)
+                } else {
+                    usque_core::endpoints::AUTOMATIC_H2_BATCH_TIMEOUT
+                };
                 let result = tokio::select! {
                     biased;
-                    result = &mut operation => result,
+                    result = &mut operation => match result {
+                        Ok(result) => result,
+                        Err(error) => Err(TransportError::Driver(error.to_string())),
+                    },
                     _ = token.cancelled() => {
-                        match operation.await {
-                            Ok(connection) => { connection.shutdown().await; Err(TransportError::TunnelClosed) },
-                            Err(error) => Err(error),
-                        }
+                        settle_candidate(&mut operation, false).await
                     },
                     _ = tokio::time::sleep(limit) => {
                         token.cancel();
-                        match operation.await {
-                            Ok(connection) => { connection.shutdown().await; Err(TransportError::ConnectTimeout) },
-                            Err(error) if RacePolicy::Automatic.stops(&error) || matches!(error, TransportError::EndpointPinMismatch) => Err(error),
-                            Err(_) => Err(TransportError::ConnectTimeout),
-                        }
+                        settle_candidate(&mut operation, true).await
                     }
                 };
                 // A completed handshake still owns its socket and endpoint
@@ -245,7 +285,7 @@ where
         }
     }
     drop(cancellations);
-    while let Some(joined) = tasks.join_next().await {
+    for joined in drain_candidates(&mut tasks).await {
         match joined {
             Ok((_, _, Ok((connection, _slot)))) => connection.shutdown().await,
             Ok((_, _, Err(error))) if !matches!(error, TransportError::TunnelClosed) => {
@@ -257,6 +297,8 @@ where
                     terminal = Some(error);
                 }
             }
+            // Aborted by the bounded cleanup after ignoring cancellation.
+            Err(error) if error.is_cancelled() => {}
             Err(_) => {
                 terminal = Some(TransportError::Netstack(
                     "endpoint candidate task failed".into(),

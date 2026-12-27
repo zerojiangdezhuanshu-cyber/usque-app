@@ -35,7 +35,7 @@ const DNS_TIMEOUT: Duration = Duration::from_secs(4);
 /// Each attempt gets at least this window, bounded by what remains.
 const DNS_MIN_ATTEMPT_WINDOW: Duration = Duration::from_secs(1);
 
-fn dns_attempt_window(remaining: Duration, remaining_steps: u32) -> Duration {
+pub(crate) fn dns_attempt_window(remaining: Duration, remaining_steps: u32) -> Duration {
     (remaining / remaining_steps.max(1)).max(remaining.min(DNS_MIN_ATTEMPT_WINDOW))
 }
 const MAX_IN_FLIGHT: usize = 512;
@@ -736,64 +736,75 @@ impl SplitDnsResolver {
     ) -> Result<Vec<u8>, String> {
         let QueryContext { route, deadline } = context;
         let mut failures = Vec::new();
-        for server in servers {
-            let response = match (transport, route) {
-                (QueryTransport::Udp, QueryRoute::Direct) => {
-                    direct_udp(self.protector.as_ref(), *server, query_bytes).await
-                }
-                (QueryTransport::Tcp, QueryRoute::Direct) => {
-                    direct_tcp(self.protector.as_ref(), *server, query_bytes).await
-                }
-                (QueryTransport::Udp, QueryRoute::Tunnel) => {
-                    self.tunnel_udp(*server, query_bytes).await
-                }
-                (QueryTransport::Tcp, QueryRoute::Tunnel) => {
-                    self.tunnel_tcp(*server, query_bytes, deadline).await
-                }
-            };
-            let mut response = match response {
-                Ok(response) => response,
-                Err(error) => {
-                    failures.push(format!("{server}: {error}"));
-                    continue;
-                }
-            };
-            if let Err(error) = validate_response(query, &response) {
-                failures.push(format!("{server}: {error}"));
-                continue;
+        for (index, server) in servers.iter().enumerate() {
+            // Each attempt gets a bounded slice of the shared budget.
+            // Without it the first silent server's internal 4s timeout
+            // consumed the whole query budget and backups were never
+            // tried, even though the caller deadline is also 4s.
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                failures.push(format!("{server}: DNS deadline exhausted"));
+                break;
             }
-            if transport == QueryTransport::Udp && response_is_truncated(&response) {
-                let retry = if route == QueryRoute::Direct {
-                    direct_tcp(self.protector.as_ref(), *server, query_bytes).await
-                } else {
-                    self.tunnel_tcp(*server, query_bytes, deadline).await
-                };
-                response = match retry {
-                    Ok(response) => response,
-                    Err(error) => {
-                        failures.push(format!("{server}: TCP retry failed: {error}"));
-                        continue;
-                    }
-                };
-                if let Err(error) = validate_response(query, &response) {
-                    failures.push(format!("{server}: TCP retry validation failed: {error}"));
-                    continue;
-                }
+            let attempt_deadline =
+                now + dns_attempt_window(deadline - now, (servers.len() - index) as u32);
+            let attempt =
+                self.query_one_server(query_bytes, query, transport, *server, route, deadline);
+            match tokio::time::timeout_at(attempt_deadline, attempt).await {
+                Ok(Ok(response)) => return Ok(response),
+                Ok(Err(error)) => failures.push(format!("{server}: {error}")),
+                Err(_) => failures.push(format!("{server}: attempt timed out")),
             }
-            if let Err(error) = validate_resolver_response(query_bytes, &response) {
-                failures.push(format!("{server}: {error}"));
-                continue;
-            }
-            if transport == QueryTransport::Udp && response.len() > MAX_UDP_MESSAGE {
-                return Ok(truncated_response(query_bytes));
-            }
-            return Ok(response);
         }
         Err(if failures.is_empty() {
             "no DNS server matches an available address family".to_owned()
         } else {
             failures.join("; ")
         })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one resolver attempt carries query, transport, server, route and deadline explicitly"
+    )]
+    async fn query_one_server(
+        &self,
+        query_bytes: &[u8],
+        query: &ParsedQuery,
+        transport: QueryTransport,
+        server: SocketAddr,
+        route: QueryRoute,
+        deadline: tokio::time::Instant,
+    ) -> Result<Vec<u8>, String> {
+        let response = match (transport, route) {
+            (QueryTransport::Udp, QueryRoute::Direct) => {
+                direct_udp(self.protector.as_ref(), server, query_bytes).await
+            }
+            (QueryTransport::Tcp, QueryRoute::Direct) => {
+                direct_tcp(self.protector.as_ref(), server, query_bytes).await
+            }
+            (QueryTransport::Udp, QueryRoute::Tunnel) => self.tunnel_udp(server, query_bytes).await,
+            (QueryTransport::Tcp, QueryRoute::Tunnel) => {
+                self.tunnel_tcp(server, query_bytes, deadline).await
+            }
+        };
+        let mut response = response?;
+        validate_response(query, &response)?;
+        if transport == QueryTransport::Udp && response_is_truncated(&response) {
+            let retry = if route == QueryRoute::Direct {
+                direct_tcp(self.protector.as_ref(), server, query_bytes).await
+            } else {
+                self.tunnel_tcp(server, query_bytes, deadline).await
+            };
+            response = retry.map_err(|error| format!("TCP retry failed: {error}"))?;
+            validate_response(query, &response)
+                .map_err(|error| format!("TCP retry validation failed: {error}"))?;
+        }
+        validate_resolver_response(query_bytes, &response)?;
+        if transport == QueryTransport::Udp && response.len() > MAX_UDP_MESSAGE {
+            return Ok(truncated_response(query_bytes));
+        }
+        Ok(response)
     }
 
     async fn tunnel_udp(&self, server: SocketAddr, query: &[u8]) -> Result<Vec<u8>, String> {
@@ -1235,13 +1246,22 @@ pub(crate) async fn direct_udp(
         )
         .await?;
     let socket = UdpSocket::from_std(socket).map_err(|error| error.to_string())?;
-    let sent = timeout(
-        DNS_TIMEOUT,
-        crate::socket::send_udp_to(&socket, query, server),
-    )
-    .await
-    .map_err(|_| "send timed out".to_owned())?
-    .map_err(|error| error.to_string())?;
+    // Connect like preset_dns_udp does: the kernel then filters replies
+    // to this server and delivers ICMP port-unreachable immediately, so
+    // a dead resolver fails fast instead of burning the attempt window.
+    // Agent-owned sockets may already be connected to the exact peer.
+    match socket.peer_addr() {
+        Ok(peer) if crate::socket::connected_peer_matches(peer, server) => {}
+        Ok(_) => return Err("physical UDP peer mismatch".to_owned()),
+        Err(_) => socket
+            .connect(server)
+            .await
+            .map_err(|error| error.to_string())?,
+    }
+    let sent = timeout(DNS_TIMEOUT, socket.send(query))
+        .await
+        .map_err(|_| "send timed out".to_owned())?
+        .map_err(|error| error.to_string())?;
     if sent != query.len() {
         return Err(format!("sent {sent} of {} bytes", query.len()));
     }
@@ -2374,6 +2394,69 @@ pub(crate) mod tests {
             dns_attempt_window(Duration::from_millis(300), 32),
             Duration::from_millis(300)
         );
+    }
+
+    #[tokio::test]
+    async fn silent_first_server_does_not_starve_the_backup() {
+        // The first server never answers. Its internal timeout equals the
+        // whole query budget, so without a per-attempt window the backup
+        // was never tried and the query failed after 4s.
+        let silent = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let answering = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let servers = [
+            silent.local_addr().unwrap(),
+            answering.local_addr().unwrap(),
+        ];
+        let server_task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+            let mut wire = [0; 512];
+            let (length, peer) = answering.recv_from(&mut wire).await.unwrap();
+            let answer = a_response(&wire[..length], 60, [198, 51, 100, 9]);
+            answering.connect(peer).await.unwrap();
+            answering.send(&answer).await.unwrap();
+        }));
+        let resolver = SplitDnsResolver {
+            tunnel_channel: None,
+            stream_dns: None,
+            assigned_ipv4: "172.16.0.2".parse().unwrap(),
+            assigned_ipv6: "2001:db8::2".parse().unwrap(),
+            tunnel_servers: Vec::new(),
+            final_exit: false,
+            final_tcp: None,
+            final_doh: None,
+            policy: Arc::new(policy()),
+            protector: crate::socket::noop_socket_protector(),
+            hints: Arc::default(),
+            permits: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
+            service_tasks: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
+            quality: Default::default(),
+            direct_queue: None,
+        };
+        let wire = query(61, "backup.test");
+        let parsed = parse_query(&wire).unwrap();
+        let started = Instant::now();
+        let response = resolver
+            .query_servers(
+                &wire,
+                &parsed,
+                QueryTransport::Udp,
+                &servers,
+                QueryContext {
+                    route: QueryRoute::Direct,
+                    deadline: tokio::time::Instant::now() + DNS_TIMEOUT,
+                },
+            )
+            .await
+            .expect("backup server must be tried within the budget");
+        assert_eq!(read_u16(&response, 6).unwrap(), 1);
+        assert!(
+            started.elapsed() < Duration::from_millis(3500),
+            "failover took {:?}",
+            started.elapsed()
+        );
+        timeout(Duration::from_secs(2), server_task)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]
@@ -3876,8 +3959,7 @@ pub(crate) mod tests {
                 }
                 match tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, candidate)).await {
                     Ok(udp) => {
-                        match tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, candidate))
-                            .await
+                        match tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, candidate)).await
                         {
                             Ok(tcp) => {
                                 pair = Some((tcp, udp, candidate));
@@ -3893,9 +3975,7 @@ pub(crate) mod tests {
             }
         }
         let (tcp, udp, port) = pair.unwrap_or_else(|| {
-            panic!(
-                "no shared loopback TCP/UDP port available (last error: {last_error:?})"
-            )
+            panic!("no shared loopback TCP/UDP port available (last error: {last_error:?})")
         });
         let udp_task = tokio::spawn(async move {
             let mut packet = [0_u8; 512];

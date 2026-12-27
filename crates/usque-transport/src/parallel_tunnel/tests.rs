@@ -316,3 +316,108 @@ fn dead_lane_flows_repin_but_survivor_flows_do_not_move() {
     }
     assert_eq!(router.lane(&packet(50000), now, &[false; 4]), None);
 }
+
+#[tokio::test]
+async fn lane_death_mid_batch_keeps_survivor_bytes_and_the_pool() {
+    use crate::h3::regression_tests::scripted_tunnel;
+    let (first, mut first_peer) = scripted_tunnel();
+    let (second, mut second_peer) = scripted_tunnel();
+    let pool = ParallelTunnel::new(
+        vec![
+            MasqueTunnel::Http3(Box::new(first)),
+            MasqueTunnel::Http3(Box::new(second)),
+        ],
+        AddressFamily::Ipv4,
+        (Ipv4Addr::new(172, 16, 0, 2), "2001:db8::2".parse().unwrap()),
+    );
+    let (send, _receive, driver, _) = pool.into_parts();
+    let mut driver = tokio::spawn(driver.wait());
+    let mut batch = PacketBatch::new();
+    for port in 50000..50016 {
+        batch.push_back(Bytes::from(packet(port))).unwrap();
+    }
+    let sender = tokio::spawn(send.start_owned_batch(batch));
+    // Wait until both lanes hold their share, then kill the first member
+    // without completing its send: its completion channel closes, which
+    // the lane observes as TunnelClosed.
+    let mut shares = [None, None];
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+        if shares[0].is_none() {
+            shares[0] = first_peer.take_outgoing();
+        }
+        if shares[1].is_none() {
+            shares[1] = second_peer.take_outgoing();
+        }
+        if shares.iter().all(Option::is_some) {
+            break;
+        }
+    }
+    let (dead_share, dead_completion) = shares[0].take().expect("first lane share");
+    let (live_share, live_completion) = shares[1].take().expect("second lane share");
+    assert!(!dead_share.is_empty() && !live_share.is_empty());
+    let live_bytes = live_share.bytes();
+    drop(dead_completion);
+    drop(first_peer);
+    live_completion
+        .send(PacketBatchResult {
+            accepted_bytes: live_bytes,
+            oversized: Vec::new(),
+        })
+        .unwrap();
+    // Partial success is Ok: an Err here would make the caller reconnect
+    // the whole tunnel even though a survivor accepted its share.
+    let result = tokio::time::timeout(Duration::from_secs(2), sender)
+        .await
+        .unwrap()
+        .unwrap()
+        .expect("survivor share must keep the batch Ok");
+    assert_eq!(result.accepted_bytes, live_bytes);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), &mut driver)
+            .await
+            .is_err(),
+        "driver must survive one member failure"
+    );
+    // The next batch routes only to the survivor.
+    let mut batch = PacketBatch::new();
+    for port in 51000..51016 {
+        batch.push_back(Bytes::from(packet(port))).unwrap();
+    }
+    let sender = tokio::spawn(send.start_owned_batch(batch));
+    let mut accepted = 0;
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+        if let Some((batch, completion)) = second_peer.take_outgoing() {
+            accepted += batch.len();
+            let accepted_bytes = batch.bytes();
+            completion
+                .send(PacketBatchResult {
+                    accepted_bytes,
+                    oversized: Vec::new(),
+                })
+                .unwrap();
+        }
+        if accepted == 16 {
+            break;
+        }
+    }
+    assert_eq!(accepted, 16);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), sender)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .accepted_bytes,
+        16 * 40
+    );
+    drop(second_peer);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), driver)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_err()
+    );
+}

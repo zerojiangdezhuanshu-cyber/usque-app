@@ -42,7 +42,13 @@ class ExitGeoIpinfo {
   static final Map<String, Future<ExitGeo?>> _inflight = {};
 
   static Future<ExitGeo?> fetch({String? exitIp}) {
-    final ip = exitIp?.trim();
+    // Only a literal IP may go into the path; anything else (corrupt
+    // engine state with '/' or '..') falls back to the self lookup
+    // instead of steering the request to another ipinfo endpoint.
+    final parsed = exitIp == null
+        ? null
+        : InternetAddress.tryParse(exitIp.trim());
+    final ip = parsed?.address;
     final key = (ip != null && ip.isNotEmpty) ? ip : 'self';
     if (_cache.containsKey(key)) return Future.value(_cache[key]);
     return _inflight.putIfAbsent(key, () async {
@@ -75,14 +81,21 @@ class ExitGeoIpinfo {
     try {
       final uri = Uri.parse(
         ip != null && ip.isNotEmpty
-            ? 'https://ipinfo.io/$ip/json'
+            ? 'https://ipinfo.io/${Uri.encodeComponent(ip)}/json'
             : 'https://ipinfo.io/json',
       );
       final request = await client.getUrl(uri);
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
       final response = await request.close();
       if (response.statusCode != 200) return null;
-      final body = await response.transform(utf8.decoder).join();
+      // ipinfo's JSON is a few hundred bytes; cap the body so a broken
+      // or hostile endpoint cannot stream unbounded data into memory.
+      final buffer = StringBuffer();
+      await for (final chunk in response.transform(utf8.decoder)) {
+        buffer.write(chunk);
+        if (buffer.length > 65536) return null;
+      }
+      final body = buffer.toString();
       final json = jsonDecode(body);
       if (json is! Map) return null;
       String? field(String name) {
@@ -90,9 +103,15 @@ class ExitGeoIpinfo {
         return v is String && v.trim().isNotEmpty ? v.trim() : null;
       }
 
+      final country = field('country');
       final geo = ExitGeo(
         ip: field('ip'),
-        countryCode: field('country'),
+        // Only a real ISO alpha-2 code is shown/mapped; anything else
+        // from the payload is dropped rather than displayed raw.
+        countryCode:
+            country != null && RegExp(r'^[A-Za-z]{2}$').hasMatch(country)
+                ? country.toUpperCase()
+                : null,
         region: field('region'),
         city: field('city'),
       );

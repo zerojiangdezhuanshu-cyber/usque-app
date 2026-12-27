@@ -54,7 +54,11 @@ pub fn source_urls(pinned: Option<(&str, &str)>) -> Vec<String> {
         raw.clone(),
     ];
     // jsDelivr resolves the index through its moving @latest tag.
-    let cdn_ref = if pinned.is_some() { reference } else { "latest" };
+    let cdn_ref = if pinned.is_some() {
+        reference
+    } else {
+        "latest"
+    };
     urls.extend(
         CDN_HOSTS
             .iter()
@@ -221,6 +225,18 @@ pub fn legacy_cache_url(url: &str) -> bool {
     if url == BUNDLED_SOURCE || approved_url(url) {
         return true;
     }
+    // Pre-pool directory caches recorded these exact locations; dropping
+    // them would discard a still-valid catalogue on upgrade.
+    if url
+        == "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/refs/heads/main/data/servers.json"
+        || CDN_HOSTS.iter().any(|host| {
+            url == format!(
+                "https://{host}/gh/GeorgeXie2333/vpngate-list-mirror@latest/data/servers.json"
+            )
+        })
+    {
+        return true;
+    }
     match parse_source_url(url) {
         Some((reference, path)) => {
             matches!(reference, "main" | "latest")
@@ -249,9 +265,7 @@ fn parse_source_url(url: &str) -> Option<(&str, &str)> {
                 .find_map(|prefix| url.strip_prefix(&format!("{prefix}{REPO}/")))
         })
         .or_else(|| url.strip_prefix(&format!("https://rawcdn.githack.com/{REPO}/")))
-        .or_else(|| {
-            url.strip_prefix(&format!("https://cdn.statically.io/gh/{REPO}@"))
-        })
+        .or_else(|| url.strip_prefix(&format!("https://cdn.statically.io/gh/{REPO}@")))
         .or_else(|| {
             CDN_HOSTS
                 .iter()
@@ -332,9 +346,12 @@ impl DirectoryDownloader {
             _ = parent.cancelled() => return Err(DirectoryError::Cancelled),
             guard = self.refresh.lock() => guard,
         };
-        if refresh.generation != observed {
+        if refresh.generation != observed && refresh.result != Err(DirectoryError::Cancelled) {
             return refresh.result.clone();
         }
+        // A coalesced leader cancelled by *its* caller must not cancel a
+        // waiter whose own token is still live: fall through and run a
+        // fresh refresh for this caller instead of sharing Cancelled.
         let cancellation = parent.child_token();
         *self.cancel.lock().unwrap_or_else(|e| e.into_inner()) = cancellation.clone();
         self.progress.send_replace(DownloadProgress::default());
@@ -894,6 +911,18 @@ mod tests {
             "https://gh-proxy.com/https://raw.githubusercontent.com/other/repo/main/pool/servers.json"
         ));
         assert!(!legacy_cache_url("https://example.com/pool/servers.json"));
+        // Pre-pool directory caches must survive the upgrade.
+        assert!(legacy_cache_url(
+            "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/refs/heads/main/data/servers.json"
+        ));
+        for host in CDN_HOSTS {
+            assert!(legacy_cache_url(&format!(
+                "https://{host}/gh/GeorgeXie2333/vpngate-list-mirror@latest/data/servers.json"
+            )));
+        }
+        assert!(!approved_url(
+            "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/refs/heads/main/data/servers.json"
+        ));
     }
 
     #[test]
@@ -909,5 +938,76 @@ mod tests {
         )));
         // Seeded cache resolves selections for later node preparation.
         assert!(store.load_pool().unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn coalesced_waiter_survives_leader_cancellation() {
+        let directory = tempfile::tempdir().unwrap();
+        let downloader = Arc::new(DirectoryDownloader::new(CatalogueStore::new(
+            directory.path(),
+        )));
+        let http = Arc::new(MockHttp {
+            replies: with_assets([(RAW_URL.into(), reply(80, Ok(fixture())))].into()),
+            ..Default::default()
+        });
+        let warp = Arc::new(warp());
+        let leader_parent = CancellationToken::new();
+        let leader = {
+            let downloader = downloader.clone();
+            let http = http.clone();
+            let warp = warp.clone();
+            let parent = leader_parent.clone();
+            tokio::spawn(async move { downloader.refresh(http, warp.as_ref(), &parent).await })
+        };
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let waiter = {
+            let downloader = downloader.clone();
+            let http = http.clone();
+            let warp = warp.clone();
+            tokio::spawn(async move {
+                downloader
+                    .refresh(http, warp.as_ref(), &CancellationToken::new())
+                    .await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        leader_parent.cancel();
+        assert_eq!(leader.await.unwrap(), Err(DirectoryError::Cancelled));
+        let progress = waiter.await.unwrap().unwrap();
+        assert_eq!(progress.stage, DownloadStage::Complete);
+        assert_eq!(progress.source_url.as_deref(), Some(RAW_URL));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn prepare_resolves_bundled_selection_when_pool_cache_is_gone() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = CatalogueStore::new(directory.path());
+        let server = store
+            .list(&Default::default())
+            .unwrap()
+            .servers
+            .into_iter()
+            .next()
+            .unwrap();
+        // Simulate a read-only cache where seeding never persisted.
+        std::fs::remove_file(directory.path().join("vpngate/pool-cache.json")).unwrap();
+        assert!(store.load_pool().unwrap().is_none());
+        let downloader = DirectoryDownloader::new(store);
+        let http = Arc::new(MockHttp::default());
+        let warp = warp();
+        let request = node_request(&server, NodeAction::Prepare);
+        let result = downloader
+            .node_operation(&request, http.clone(), &warp, &CancellationToken::new())
+            .await;
+        // The bundled snapshot resolved the selection and the lazy config
+        // fetch was attempted; only the network failure remains.
+        assert_eq!(result, Err(DirectoryError::Unavailable));
+        assert!(
+            http.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|url| url.contains("/pool/configs/"))
+        );
     }
 }

@@ -463,14 +463,23 @@ class WarpBuffSettings {
         ? (raw[k] as num).toInt()
         : v;
     return WarpBuffSettings(
-      preset: raw['preset'] is String ? raw['preset'] as String : d.preset,
+      // Unknown preset/country from a corrupt or newer save must not
+      // silently filter every node out (sameCountry) or mislabel the UI.
+      preset: const <String>{
+                'speed', 'latency', 'antiblock', 'stable', 'allround',
+                'custom',
+              }.contains(raw['preset'])
+          ? raw['preset'] as String
+          : d.preset,
       lowLatencyHunt: b('lowLatencyHunt', d.lowLatencyHunt),
       targetMs: i('targetMs', d.targetMs).clamp(1, 10000),
       preferH3: b('preferH3', d.preferH3), preferH2: b('preferH2', d.preferH2),
       prefer443: b('prefer443', d.prefer443),
       ipv6Prefer: b('ipv6Prefer', d.ipv6Prefer),
-      sameCountry: raw['sameCountry'] is String
-          ? raw['sameCountry'] as String : d.sameCountry,
+      sameCountry: const <String>{'', '日本', '韩国', '台湾', '香港'}
+              .contains(raw['sameCountry'])
+          ? raw['sameCountry'] as String
+          : d.sameCountry,
       jitterGuard: b('jitterGuard', d.jitterGuard),
       lossGuard: b('lossGuard', d.lossGuard), sticky: b('sticky', d.sticky),
       failover: b('failover', d.failover),
@@ -652,32 +661,39 @@ List<WarpEndpointProbe> rankWarpTarget(
 /// 档内按延迟+Buff 偏好排，同分稳定 tie-break。
 List<WarpEndpointProbe> warpAutoRanked(List<WarpEndpointProbe> probes,
     Map<String, String> coloByKey, WarpBuffSettings w) {
-  final pool = probes.where((p) {
-    final country = warpCountryOfColo(coloByKey[p.candidate.key]);
-    if (country == null) return false;
-    return w.sameCountry.isEmpty || country == w.sameCountry;
-  }).toList();
-  pool.sort((a, b) {
-    final qa = warpIsQualified(a, w.targetMs) ? 0 : 1;
-    final qb = warpIsQualified(b, w.targetMs) ? 0 : 1;
-    if (qa != qb) return qa - qb;
-    return compareWarpProbes(
-        a, b, warpTargetScore(a, w), warpTargetScore(b, w));
-  });
-  return pool;
+  // Scores/qualification computed once per probe, not per comparison:
+  // warpTargetScore re-derives min/avg/jitter from the samples each call.
+  final scored = <(WarpEndpointProbe, int, double)>[
+    for (final p in probes)
+      if (warpCountryOfColo(coloByKey[p.candidate.key]) case final country?
+          when w.sameCountry.isEmpty || country == w.sameCountry)
+        (p, warpIsQualified(p, w.targetMs) ? 0 : 1, warpTargetScore(p, w)),
+  ]..sort((a, b) {
+      final tier = a.$2.compareTo(b.$2);
+      return tier != 0
+          ? tier
+          : compareWarpProbes(a.$1, b.$1, a.$3, b.$3);
+    });
+  return [for (final entry in scored) entry.$1];
 }
 
 /// 展示序：四国 colo 在前，组内严格延迟升序，同分稳定 tie-break。
 List<WarpEndpointProbe> warpDisplayOrder(
     List<WarpEndpointProbe> probes, Map<String, String> coloByKey) {
-  final out = List<WarpEndpointProbe>.of(probes);
-  out.sort((a, b) {
-    final ta = warpIsTargetColo(coloByKey[a.candidate.key]) ? 0 : 1;
-    final tb = warpIsTargetColo(coloByKey[b.candidate.key]) ? 0 : 1;
-    if (ta != tb) return ta - tb;
-    return compareWarpProbes(a, b, warpLatencyScore(a), warpLatencyScore(b));
-  });
-  return out;
+  final scored = <(WarpEndpointProbe, int, double)>[
+    for (final p in probes)
+      (
+        p,
+        warpIsTargetColo(coloByKey[p.candidate.key]) ? 0 : 1,
+        warpLatencyScore(p),
+      ),
+  ]..sort((a, b) {
+      final tier = a.$2.compareTo(b.$2);
+      return tier != 0
+          ? tier
+          : compareWarpProbes(a.$1, b.$1, a.$3, b.$3);
+    });
+  return [for (final entry in scored) entry.$1];
 }
 
 /// 看门狗备用名单：排名中当前之后的可达节点在前、之前的可达节点
@@ -763,6 +779,11 @@ class WarpSpeedResult {
     );
   }
 }
+
+/// Speed results share the probe-cache TTL: a weeks-old throughput
+/// number must not keep ranking (or labelling) a node as measured.
+bool warpSpeedFresh(WarpSpeedResult speed, int nowMs) =>
+    warpCacheFresh(speed.atMs, nowMs);
 
 /// 综合分（越低越好）：严格延迟为主，实测吞吐作大额奖励（封顶防单项碾压）。
 /// 未测速节点只按延迟，不奖不罚。

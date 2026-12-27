@@ -182,21 +182,33 @@ class SetupEntranceTransition extends StatelessWidget {
     final progress = SetupEntrance.of(
       context,
     ).drive(CurveTween(curve: SetupHandoffTiming.entrance));
-    Widget result = child;
-    if (scale != 1) {
-      result = ScaleTransition(
-        scale: progress.drive(Tween<double>(begin: scale, end: 1)),
-        child: result,
-      );
-    }
-    if (lift != 0) {
-      result = SlideTransition(
-        position: progress.drive(
-          Tween<Offset>(begin: Offset(0, lift), end: Offset.zero),
-        ),
-        child: result,
-      );
-    }
-    return fade ? FadeTransition(opacity: progress, child: result) : result;
+    // At rest the child stands alone: permanent Fade/Slide/Scale layers
+    // around the whole home page would composite on every scroll frame
+    // for a hand-off that finished long ago.
+    return AnimatedBuilder(
+      animation: progress,
+      child: child,
+      builder: (context, child) {
+        if (progress.isCompleted) return child!;
+        Widget result = child!;
+        if (scale != 1) {
+          result = ScaleTransition(
+            scale: progress.drive(Tween<double>(begin: scale, end: 1)),
+            child: result,
+          );
+        }
+        if (lift != 0) {
+          result = SlideTransition(
+            position: progress.drive(
+              Tween<Offset>(begin: Offset(0, lift), end: Offset.zero),
+            ),
+            child: result,
+          );
+        }
+        return fade
+            ? FadeTransition(opacity: progress, child: result)
+            : result;
+      },
+    );
   }
 }

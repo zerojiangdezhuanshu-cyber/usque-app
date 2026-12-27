@@ -48,6 +48,7 @@ class _SparklinePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final Paint baseline = Paint()
+      ..style = PaintingStyle.stroke
       ..strokeWidth = 1
       ..color = color.withValues(alpha: 0.18);
     if (samples.every((sample) => sample == null)) {
@@ -128,6 +129,7 @@ class _SparklinePainter extends CustomPainter {
   /// than a missing chart.
   void _paintEmpty(Canvas canvas, Size size, Paint baseline) {
     final Paint guide = Paint()
+      ..style = PaintingStyle.stroke
       ..strokeWidth = 1
       ..color = color.withValues(alpha: 0.09);
     final int guides = size.height >= 160
@@ -145,13 +147,13 @@ class _SparklinePainter extends CustomPainter {
   void _dashedLine(Canvas canvas, double y, double width, Paint paint) {
     const double dash = 4;
     const double gap = 4;
+    final path = Path();
     for (double x = 0; x < width; x += dash + gap) {
-      canvas.drawLine(
-        Offset(x, y),
-        Offset((x + dash).clamp(0, width).toDouble(), y),
-        paint,
-      );
+      path
+        ..moveTo(x, y)
+        ..lineTo((x + dash).clamp(0, width).toDouble(), y);
     }
+    canvas.drawPath(path, paint);
   }
 
   @override

@@ -752,16 +752,22 @@ where
     Fut: Future<Output = Result<T, TransportError>>,
 {
     let mut errors = Vec::new();
-    for server in servers {
-        if Instant::now() >= deadline {
+    for (index, server) in servers.iter().enumerate() {
+        let now = Instant::now();
+        if now >= deadline {
             return Err(dns_timeout());
         }
-        match timeout_at(deadline, query(*server)).await {
+        // Bound each attempt to a slice of the shared budget: giving the
+        // first silent server the whole remaining deadline meant backups
+        // were never tried.
+        let attempt_deadline = now
+            + crate::split_dns::dns_attempt_window(deadline - now, (servers.len() - index) as u32);
+        match timeout_at(attempt_deadline, query(*server)).await {
             // Valid NODATA/NXDOMAIN is terminal for this question, not a reason
             // to repeat it against every configured resolver.
             Ok(Ok(values)) => return Ok(values),
             Ok(Err(error)) => errors.push(error.to_string()),
-            Err(_) => return Err(dns_timeout()),
+            Err(_) => errors.push("DNS query timed out".to_owned()),
         }
     }
     Err(TransportError::Dns(if errors.is_empty() {
@@ -788,7 +794,16 @@ async fn query_local_server(
             .await
             .map_err(TransportError::SocketProtection)?;
         let socket = UdpSocket::from_std(std_socket)?;
-        let sent = crate::socket::send_udp_to(&socket, query, remote).await?;
+        // Connected UDP: kernel source filtering plus immediate ICMP
+        // port-unreachable instead of a full attempt-window wait.
+        match socket.peer_addr() {
+            Ok(peer) if crate::socket::connected_peer_matches(peer, remote) => {}
+            Ok(_) => {
+                return Err(TransportError::Dns("physical UDP peer mismatch".to_owned()));
+            }
+            Err(_) => socket.connect(remote).await?,
+        }
+        let sent = socket.send(query).await?;
         if sent != query.len() {
             return Err(TransportError::Dns("partial DNS query send".to_owned()));
         }
@@ -1363,6 +1378,30 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         assert_eq!(started.elapsed(), DNS_TIMEOUT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn silent_first_server_does_not_starve_the_backup() {
+        let servers = ["192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap()];
+        let calls = AtomicUsize::new(0);
+        let started = Instant::now();
+        let result: Result<Vec<IpAddr>, _> = query_servers(&servers, started + DNS_TIMEOUT, |_| {
+            let call = calls.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if call == 0 {
+                    std::future::pending::<Result<Vec<IpAddr>, TransportError>>().await
+                } else {
+                    Ok(vec!["192.0.2.9".parse().unwrap()])
+                }
+            }
+        })
+        .await;
+        assert_eq!(
+            result.unwrap(),
+            vec!["192.0.2.9".parse::<IpAddr>().unwrap()]
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(started.elapsed() < DNS_TIMEOUT);
     }
 
     #[tokio::test(start_paused = true)]

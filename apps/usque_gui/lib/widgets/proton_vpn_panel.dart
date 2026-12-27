@@ -130,11 +130,16 @@ class ProtonVpnPanelState extends State<ProtonVpnPanel> {
       return;
     }
     _timer ??= Timer.periodic(const Duration(seconds: 2), (_) {
+      // No polling while the app is backgrounded; the next tick after
+      // resume picks the job back up within two seconds.
       if ((_running || _verifying) &&
+          _app.uiVisible &&
           !_launchUnconfirmed &&
           !_busy &&
           !_handoffLoading) {
-        unawaited(_command({'action': 'get', 'job_id': _job['id']}));
+        unawaited(
+          _command({'action': 'get', 'job_id': _job['id']}, silent: true),
+        );
       }
     });
   }
@@ -209,9 +214,34 @@ class ProtonVpnPanelState extends State<ProtonVpnPanel> {
     _ => 'failed',
   });
 
+  static bool _deepEq(Object? a, Object? b) {
+    if (identical(a, b)) return true;
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final entry in a.entries) {
+        if (!b.containsKey(entry.key) || !_deepEq(entry.value, b[entry.key])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_deepEq(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    return a == b;
+  }
+
   Future<void> _command(
     Map<String, Object?> command, {
     Uint8List? input,
+
+    /// Poll reads: no busy flip or error clear, and no rebuild at all
+    /// when the job/catalogue came back unchanged.
+    bool silent = false,
   }) async {
     if (!mounted || _busy || _launchUnconfirmed && command['action'] != 'get') {
       input?.fillRange(0, input.length, 0);
@@ -229,10 +259,14 @@ class ProtonVpnPanelState extends State<ProtonVpnPanel> {
     }
     final recoveringLaunch = _launchUnconfirmed && command['action'] == 'get';
     var recoverLaunch = false;
-    setState(() {
+    if (silent) {
       _busy = true;
-      _error = null;
-    });
+    } else {
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+    }
     final done = Completer<void>();
     _commandDone = done;
     try {
@@ -254,7 +288,11 @@ class ProtonVpnPanelState extends State<ProtonVpnPanel> {
         }
         final profiles = metadata['profiles'];
         final error = metadata['error'];
-        setState(() {
+        final previousJob = _job;
+        final previousProfiles = _profiles;
+        final previousError = _error;
+        final previousUnconfirmed = _launchUnconfirmed;
+        void applyResult() {
           if (recoveringLaunch) {
             final knownJob =
                 job is Map<Object?, Object?> &&
@@ -290,7 +328,18 @@ class ProtonVpnPanelState extends State<ProtonVpnPanel> {
                 .toList();
           }
           _error = error == null ? null : _failure(error);
-        });
+          if (silent) _busy = false;
+        }
+
+        applyResult();
+        // Silent polls that changed nothing must not rebuild the panel.
+        if (!silent ||
+            !_deepEq(previousJob, _job) ||
+            !_deepEq(previousProfiles, _profiles) ||
+            previousError != _error ||
+            previousUnconfirmed != _launchUnconfirmed) {
+          setState(() {});
+        }
         _resolveServerName();
         if (_verifying &&
             (_job['id'] != _verificationJob ||
@@ -320,7 +369,9 @@ class ProtonVpnPanelState extends State<ProtonVpnPanel> {
                   'PROTON_GUEST_UNAVAILABLE',
                   'PROTON_VERIFICATION_UNAVAILABLE',
                 }.contains(error.code));
-        setState(() {
+        final previousError = _error;
+        final previousUnconfirmed = _launchUnconfirmed;
+        void applyError() {
           if (recoverLaunch) _launchUnconfirmed = true;
           _error = _launchUnconfirmed
               ? null
@@ -331,14 +382,25 @@ class ProtonVpnPanelState extends State<ProtonVpnPanel> {
                   ),
                   _ => p('failed'),
                 };
-        });
+        }
+
+        applyError();
+        if (!silent ||
+            previousError != _error ||
+            previousUnconfirmed != _launchUnconfirmed) {
+          setState(() {});
+        }
       }
     } finally {
       input?.fillRange(0, input.length, 0);
       done.complete();
       if (identical(_commandDone, done)) _commandDone = null;
       if (mounted) {
-        setState(() => _busy = false);
+        if (silent) {
+          _busy = false;
+        } else {
+          setState(() => _busy = false);
+        }
         _updateVerification();
         _updatePolling();
       }
@@ -1130,6 +1192,14 @@ class _ProtonServerPickerState extends State<_ProtonServerPicker> {
   final _search = TextEditingController();
   final _scroll = ScrollController();
   Timer? _searchDebounce;
+
+  // Lowercased search text per node, built once per node list; filtering
+  // used to join+lowercase every node on every build.
+  List<Map<Object?, Object?>>? _haystackNodes;
+  List<String> _haystacks = const <String>[];
+  String? _filteredQuery;
+  List<Map<Object?, Object?>> _filtered =
+      const <Map<Object?, Object?>>[];
   @override
   void dispose() {
     _searchDebounce?.cancel();
@@ -1141,15 +1211,26 @@ class _ProtonServerPickerState extends State<_ProtonServerPicker> {
   @override
   Widget build(BuildContext context) {
     final query = _search.text.trim().toLowerCase();
-    final nodes = widget.nodes
-        .where(
-          (node) => [
+    if (!identical(_haystackNodes, widget.nodes)) {
+      _haystackNodes = widget.nodes;
+      _filteredQuery = null;
+      _haystacks = <String>[
+        for (final node in widget.nodes)
+          [
             node['name'],
             node['country'],
             node['city'],
-          ].whereType<String>().join(' ').toLowerCase().contains(query),
-        )
-        .toList();
+          ].whereType<String>().join(' ').toLowerCase(),
+      ];
+    }
+    if (_filteredQuery != query) {
+      _filteredQuery = query;
+      _filtered = <Map<Object?, Object?>>[
+        for (var i = 0; i < widget.nodes.length; i++)
+          if (_haystacks[i].contains(query)) widget.nodes[i],
+      ];
+    }
+    final nodes = _filtered;
     final available =
         MediaQuery.sizeOf(context).height -
         MediaQuery.viewInsetsOf(context).bottom;

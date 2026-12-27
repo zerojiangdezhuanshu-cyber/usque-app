@@ -118,6 +118,16 @@ class _ChainProxyScreenState extends State<ChainProxyScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant ChainProxyScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_storedChanged);
+      _app.addListener(_storedChanged);
+      _storedExit = _app.activeProfile.chainExit;
+    }
+  }
+
+  @override
   void dispose() {
     _app.removeListener(_storedChanged);
     unawaited(_releaseGateReference(_retainedGate));
@@ -404,6 +414,8 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
   ChainSource? _groupedSource;
   List<ChainProfileGroup<ChainProfileSummary>> _groupedProfiles = const [];
   bool _loading = true, _saving = false, _importing = false;
+  int _loadGeneration = 0;
+  Object? _lastNotifySignature;
   bool _warpEndpointValid = true;
   bool _wasSupported = false;
   bool _accepted = false;
@@ -513,6 +525,34 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
     widget.onDraftChanged(draft);
   }
 
+  /// Everything build() reads from the controller. The app notifies about
+  /// once a second while connected (traffic stats); without this gate
+  /// each tick rebuilt the whole library page, panels included.
+  Object? _notifySignature() {
+    final snapshot = _app.snapshot;
+    final settings = _app.networkSettings;
+    return (
+      _app.strings.catalogId,
+      _supported,
+      _baseline,
+      _draft,
+      _profile.id,
+      _profile.dataPlane,
+      snapshot.phase,
+      snapshot.chainExit.currentProfile?.id,
+      chainCurrentMarker(snapshot),
+      settings.unconfirmed,
+      settings.saveError,
+      settings.canRefresh,
+      settings.refreshing,
+      _app.networkSettingsMessage,
+      _app.networkSettingsCanReconnect,
+      _app.scenarios.catalog?.selected?.name,
+      _app.chainLibraryRevision,
+      _app.uiVisible,
+    );
+  }
+
   void _changed() {
     if (!mounted) return;
     if (!_wasSupported && _supported) {
@@ -523,7 +563,21 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
       _baseline = _stored;
       _setDraft(_fresh);
     }
+    final signature = _notifySignature();
+    if (signature == _lastNotifySignature) return;
+    _lastNotifySignature = signature;
     setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(covariant _CustomChainEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_changed);
+      _app.addListener(_changed);
+      _lastNotifySignature = null;
+      unawaited(_load());
+    }
   }
 
   @override
@@ -533,6 +587,7 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
   }
 
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     _wasSupported = _supported;
     if (!_supported) {
       if (mounted) setState(() => _loading = false);
@@ -540,7 +595,8 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
     }
     try {
       final result = await _app.chainProfile({'action': 'list'});
-      if (!mounted) return;
+      // A slower earlier load must not overwrite a newer library.
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _profiles = result.profiles;
         _loading = false;
@@ -549,7 +605,7 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
             : _app.strings.chainError(result.error!);
       });
     } catch (_) {
-      if (mounted) {
+      if (mounted && generation == _loadGeneration) {
         setState(() {
           _loading = false;
           _libraryError = _app.strings.chain('secure_storage_failed');
@@ -922,15 +978,13 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final entry in groups)
-          // Isolate each card's glow/shadow paint from its neighbours
-          // while scrolling the library.
-          RepaintBoundary(
-            child: _countryGroupCard(
-              entry,
-              current,
-              marker,
-              onlyGroup: groups.length == 1,
-            ),
+          // Panel already caches its content as one layer; a second
+          // boundary per group only doubles layer memory while scrolling.
+          _countryGroupCard(
+            entry,
+            current,
+            marker,
+            onlyGroup: groups.length == 1,
           ),
       ],
     );
@@ -995,6 +1049,8 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
               button: true,
               expanded: expanded,
               label: '${group.label}，共 $total 个配置',
+              onTap: () => _toggleGroup(group, expanded),
+              excludeSemantics: true,
               child: InkWell(
                 key: ValueKey('chain-group-${group.key}'),
                 onTap: () => _toggleGroup(group, expanded),
@@ -1141,6 +1197,7 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
 
   @override
   Widget build(BuildContext context) {
+    _lastNotifySignature = _notifySignature();
     final strings = _app.strings;
     final theme = Theme.of(context);
     final snapshot = _app.snapshot;
@@ -1783,11 +1840,15 @@ class _ImportDialogState extends State<_ImportDialog> {
 
   void _edited() {
     _checkTimer?.cancel();
-    setState(() {
-      _preview = null;
-      _error = null;
-      _belongsTo = null;
-    });
+    // Typing into a large configuration must not rebuild the dialog on
+    // every keystroke when there is nothing to clear.
+    if (_preview != null || _error != null || _belongsTo != null) {
+      setState(() {
+        _preview = null;
+        _error = null;
+        _belongsTo = null;
+      });
+    }
     if (_configuration.text.trim().isEmpty) return;
     _checkTimer = Timer(_checkDelay, () {
       if (mounted) unawaited(_submit(false));
@@ -1799,7 +1860,9 @@ class _ImportDialogState extends State<_ImportDialog> {
     if (_busy || _checking) return;
     _checkTimer?.cancel();
     final text = _configuration.text;
-    if (utf8.encode(text).length > 128 * 1024) {
+    // UTF-8 bytes are never fewer than UTF-16 code units, so the cheap
+    // length check rejects oversized pastes without encoding megabytes.
+    if (text.length > 128 * 1024 || utf8.encode(text).length > 128 * 1024) {
       setState(() => _error = s.chain('invalid_size_or_encoding'));
       return;
     }
@@ -2165,21 +2228,22 @@ String _chainFileDefaultName(String filename) {
 /// A cheap structural check that catches a file pasted under the wrong
 /// source before the engine reports an unhelpful parse error.
 String? _chainSourceMismatch(ChainSource source, String text) {
-  final lines = text
-      .split('\n')
-      .map((line) => line.trim().toLowerCase())
-      .where((line) => line.isNotEmpty && !line.startsWith('#'))
-      .toList();
-  final wireguard = lines.any(
-    (line) => line == '[interface]' || line == '[peer]',
-  );
-  final openvpn = lines.any(
-    (line) =>
+  // Scan lazily and stop once both shapes are known; lowercasing every
+  // line of a 128KB paste up front was pure allocation.
+  var wireguard = false;
+  var openvpn = false;
+  for (final raw in text.split('\n')) {
+    final line = raw.trim().toLowerCase();
+    if (line.isEmpty || line.startsWith('#')) continue;
+    wireguard = wireguard || line == '[interface]' || line == '[peer]';
+    openvpn =
+        openvpn ||
         line == 'client' ||
         line.startsWith('remote ') ||
         line.startsWith('dev ') ||
-        line.startsWith('<ca>'),
-  );
+        line.startsWith('<ca>');
+    if (wireguard && openvpn) break;
+  }
   return switch (source) {
     ChainSource.openvpnCustom when wireguard && !openvpn =>
       'looks_like_wireguard',

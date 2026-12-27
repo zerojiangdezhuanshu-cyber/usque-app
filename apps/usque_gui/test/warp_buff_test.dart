@@ -518,4 +518,60 @@ void main() {
         ['1.0.0.4:443', '1.0.0.1:443']); // after current, wrap, skip dead
     expect(warpFailoverBackups(ranked, '9.9.9.9:443').length, 3);
   });
+
+  test('unknown proto is not guessed as udp; corrupt settings fall back', () {
+    final a = analyzeOvpn('client\nproto foo\nremote a.example.com 1194\n');
+    expect(a.globalProto, '');
+    expect(a.publishedProtos, isEmpty);
+    final b = OvpnBuffSettings.fromJson(<String, Object?>{
+      'preset': 'bogus', 'mode': 'bogus', 'tlsVersionMin': '9.9',
+      'mtuDisc': 'bogus', 'remapUsr1': 'bogus', 'preferProto': 'sctp',
+    });
+    expect(b.preset, 'allround');
+    expect(b.mode, 'warp');
+    expect(b.tlsVersionMin, 'keep');
+    expect(b.mtuDisc, 'keep');
+    expect(b.remapUsr1, 'keep');
+    expect(b.preferProto, 'auto');
+    final w = WarpBuffSettings.fromJson(<String, Object?>{
+      'preset': 'bogus', 'sameCountry': '美国',
+    });
+    expect(w.preset, 'allround');
+    expect(w.sameCountry, ''); // not a four-country filter: no silent empty list
+  });
+
+  test('antiblock dns race does not duplicate or swap resolvers', () {
+    final out = buildOptimizedOvpn(
+      'client\nremote a.example.com 443 tcp\n',
+      ovpnBuffPreset('antiblock', const OvpnBuffSettings())
+          .copyWith(dnsRace: true, dnsFast: true),
+    );
+    expect(out, contains('dhcp-option DNS 223.5.5.5'));
+    expect(out, isNot(contains('dhcp-option DNS 1.1.1.1')));
+    expect('dhcp-option DNS'.allMatches(out).length, 2);
+  });
+
+  test('chain reneg garbage and duplicate fallback are not emitted', () {
+    final (config, _) = buildChainOvpn(
+      'client\ndev tun\nremote a.example.com 1194 udp\n'
+      'cipher AES-256-GCM\nreneg-sec abc\n<ca>\nMIIB\n</ca>\n',
+      const OvpnBuffSettings(),
+    );
+    expect(config, isNot(contains('reneg-sec abc')));
+    final external = buildOptimizedOvpn(
+      'client\nremote a.example.com 1194 udp\ncipher AES-256-GCM\n'
+      'data-ciphers-fallback AES-128-GCM\n',
+      const OvpnBuffSettings(),
+    );
+    expect('data-ciphers-fallback'.allMatches(external).length, 1);
+  });
+
+  test('speed result freshness shares probe ttl', () {
+    const now = 1000000000000;
+    WarpSpeedResult at(int atMs) => WarpSpeedResult(
+        endpointKey: 'k', downMbps: 1, upMbps: 1, atMs: atMs);
+    expect(warpSpeedFresh(at(now - 1000), now), isTrue);
+    expect(warpSpeedFresh(at(now - warpProbeCacheTtlMs - 1), now), isFalse);
+    expect(warpSpeedFresh(at(0), now), isFalse);
+  });
 }

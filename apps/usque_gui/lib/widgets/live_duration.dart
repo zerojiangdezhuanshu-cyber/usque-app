@@ -32,6 +32,7 @@ class LiveDuration extends StatefulWidget {
 class _LiveDurationState extends State<LiveDuration>
     with WidgetsBindingObserver {
   Timer? _timer;
+  String? _shown;
   bool _tickerEnabled = false;
   late bool _appVisible;
 
@@ -79,6 +80,10 @@ class _LiveDurationState extends State<LiveDuration>
   void didUpdateWidget(covariant LiveDuration oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.since != widget.since) {
+      // The pending wake-up was aligned to the old start time.
+      _timer?.cancel();
+      _timer = null;
+      _shown = null;
       _syncTimer();
     }
   }
@@ -89,11 +94,23 @@ class _LiveDurationState extends State<LiveDuration>
       _timer = null;
       return;
     }
-    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _shouldTick) {
-        setState(() {});
-      }
-    });
+    if (_timer != null) return;
+    // Wake on the next whole second of the interval instead of drifting
+    // up to a second behind it, and only repaint when the readout text
+    // actually changes (a hidden/throttled timer can fire late).
+    final since = widget.since!;
+    final elapsed = widget.now().difference(since);
+    final intoSecond = elapsed.inMicroseconds % Duration.microsecondsPerSecond;
+    _timer = Timer(
+      Duration(microseconds: Duration.microsecondsPerSecond - intoSecond),
+      () {
+        _timer = null;
+        if (!mounted || !_shouldTick) return;
+        final text = formatDuration(widget.now().difference(since));
+        if (text != _shown) setState(() {});
+        _syncTimer();
+      },
+    );
   }
 
   @override
@@ -111,9 +128,10 @@ class _LiveDurationState extends State<LiveDuration>
     }
     // Own layer: the once-a-second tick repaints only this readout, not
     // the surrounding card/page layer.
+    _shown = formatDuration(widget.now().difference(since));
     return RepaintBoundary(
       child: Text(
-        formatDuration(widget.now().difference(since)),
+        _shown!,
         style: widget.style ?? UsqueTheme.readout(context),
       ),
     );

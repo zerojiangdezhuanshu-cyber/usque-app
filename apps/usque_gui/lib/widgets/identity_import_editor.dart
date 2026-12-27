@@ -290,7 +290,9 @@ class IdentityImportEditorState extends State<IdentityImportEditor> {
                 prefixIcon: const Icon(LucideIcons.building2),
               ),
               onChanged: (_) {
-                setState(() => _teamError = null);
+                if (_teamError != null) {
+                  setState(() => _teamError = null);
+                }
                 _emitValidity();
               },
             ),

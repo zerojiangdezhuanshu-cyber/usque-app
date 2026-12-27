@@ -569,9 +569,11 @@ class HomeConnectionConfigCard extends StatefulWidget {
 
 class _HomeConnectionConfigCardState extends State<HomeConnectionConfigCard> {
   // Cached: recreating this future in build re-read SharedPreferences (and
-  // reset the FutureBuilder) on every selector rebuild. Refresh when the
-  // parent rebuilds the card (e.g. returning to Home after editing Buff).
+  // reset the FutureBuilder) on every selector rebuild. Refresh only when
+  // Home becomes the visible section again (e.g. after editing Buff in
+  // Settings) — a parent rebuild while offstage must not re-read prefs.
   late Future<OvpnBuffSettings> _buffFuture;
+  bool _wasHome = true;
 
   AppController get controller => widget.controller;
   AppStrings get strings => widget.strings;
@@ -580,12 +582,33 @@ class _HomeConnectionConfigCardState extends State<HomeConnectionConfigCard> {
   void initState() {
     super.initState();
     _buffFuture = _loadBuff();
+    _wasHome = controller.section == AppSection.home;
+    controller.addListener(_sectionChanged);
+  }
+
+  void _sectionChanged() {
+    final isHome = controller.section == AppSection.home;
+    if (isHome && !_wasHome && mounted) {
+      setState(() => _buffFuture = _loadBuff());
+    }
+    _wasHome = isHome;
   }
 
   @override
   void didUpdateWidget(covariant HomeConnectionConfigCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _buffFuture = _loadBuff();
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_sectionChanged);
+      controller.addListener(_sectionChanged);
+      _wasHome = controller.section == AppSection.home;
+      _buffFuture = _loadBuff();
+    }
+  }
+
+  @override
+  void dispose() {
+    controller.removeListener(_sectionChanged);
+    super.dispose();
   }
 
   @override

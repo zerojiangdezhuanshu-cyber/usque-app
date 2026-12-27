@@ -663,6 +663,11 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        // The extreme-mode wake lock has no timeout; never leak it past
+        // the activity that acquired it (process death was the only
+        // previous release path if Dart never sent the disable call).
+        extremeWakeLock?.let { if (it.isHeld) it.release() }
+        extremeWakeLock = null
         tvInput.dispose()
         protonVerificationWindow.hostStopped()
         pendingChainFileResult?.success(null)

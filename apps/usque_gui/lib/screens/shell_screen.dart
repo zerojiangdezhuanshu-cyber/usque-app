@@ -472,10 +472,17 @@ class _ShellScreenState extends State<ShellScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return ControllerSelector<AppSection>(
+    return ControllerSelector<({AppSection section, String catalogId})>(
       controller: controller,
-      selector: (controller) => controller.section,
-      builder: (context, section) {
+      // catalogId: nav labels and every page's strings are read from the
+      // controller, not Localizations, so a language change must rebuild
+      // the shell even though the section did not move.
+      selector: (controller) => (
+        section: controller.section,
+        catalogId: controller.strings.catalogId,
+      ),
+      builder: (context, view) {
+        final section = view.section;
         final sections = controller.availableSections;
         final strings = controller.strings;
         final labels = <String>[
@@ -541,8 +548,6 @@ class _ShellScreenState extends State<ShellScreen> {
                     bool updateChecksEnabled,
                     UpdateCheckResult? updateResult,
                     UpdateOperationPhase updatePhase,
-                    int updateDownloadedBytes,
-                    int updateTotalBytes,
                     String? updateError,
                     String? downloadedUpdatePath,
                     bool busy,
@@ -571,8 +576,9 @@ class _ShellScreenState extends State<ShellScreen> {
                     updateChecksEnabled: controller.updateChecksEnabled,
                     updateResult: controller.updateResult,
                     updatePhase: controller.updatePhase,
-                    updateDownloadedBytes: controller.updateDownloadedBytes,
-                    updateTotalBytes: controller.updateTotalBytes,
+                    // Download byte counts live in _UpdateActions' own
+                    // selector: per-percent progress must not rebuild the
+                    // whole settings page.
                     updateError: controller.updateError,
                     downloadedUpdatePath: controller.downloadedUpdatePath,
                     busy: controller.busy,

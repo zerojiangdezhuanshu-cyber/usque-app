@@ -63,6 +63,8 @@ class _ProxyScreenState extends State<ProxyScreen> {
   bool _validationAttempted = false;
   String? _saveError;
   String? _validationError;
+  Object? _lastNotifySignature;
+  (bool, bool)? _lastEditSignature;
 
   List<Object> get _values => [
     for (final field in _fields) field.text.trim(),
@@ -75,11 +77,44 @@ class _ProxyScreenState extends State<ProxyScreen> {
   void initState() {
     super.initState();
     _load(widget.controller.activeProfile.proxy);
+    widget.controller.addListener(_controllerChanged);
   }
 
-  @override
-  void didUpdateWidget(covariant ProxyScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
+  /// The section above only rebuilds this page when the profile changes,
+  /// but build() also reads the snapshot phase, network-settings status
+  /// and strings. Follow those directly, deduped so the per-second stats
+  /// tick does not rebuild the form.
+  Object? _notifySignature() {
+    final controller = widget.controller;
+    final settings = controller.networkSettings;
+    return (
+      controller.strings.catalogId,
+      controller.activeProfile,
+      controller.snapshot.phase,
+      controller.snapshot.frontends
+          .map((item) => '${item.kind.name}:${item.phase.name}')
+          .join(','),
+      settings.unconfirmed,
+      settings.saveError,
+      settings.canRefresh,
+      settings.refreshing,
+      controller.networkSettingsMessage,
+      controller.networkSettingsCanReconnect,
+      controller.busy,
+      controller.uiVisible,
+    );
+  }
+
+  void _controllerChanged() {
+    if (!mounted) return;
+    _refreshCleanFields();
+    final signature = _notifySignature();
+    if (signature == _lastNotifySignature) return;
+    _lastNotifySignature = signature;
+    setState(() {});
+  }
+
+  void _refreshCleanFields() {
     // Account switches and external changes may refresh clean fields. Never
     // overwrite a shared-network draft or an in-flight apply with a snapshot.
     if (!_dirty && !_saving) {
@@ -89,6 +124,17 @@ class _ProxyScreenState extends State<ProxyScreen> {
         _load(proxy);
       }
     }
+  }
+
+  @override
+  void didUpdateWidget(covariant ProxyScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_controllerChanged);
+      widget.controller.addListener(_controllerChanged);
+      _lastNotifySignature = null;
+    }
+    _refreshCleanFields();
   }
 
   List<Object> _proxyValues(ProxySettings proxy) => [
@@ -119,6 +165,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
 
   @override
   void dispose() {
+    widget.controller.removeListener(_controllerChanged);
     for (final field in _fields) {
       field.dispose();
     }
@@ -133,6 +180,26 @@ class _ProxyScreenState extends State<ProxyScreen> {
 
   void _edited() {
     if (_loading || _saving) return;
+    // Rebuild only when something build() derives from the text changes:
+    // dirty state (save bar) or LAN exposure (warning). Plain typing in
+    // an already-dirty form updates the field itself, not the page.
+    final profile = widget.controller.activeProfile;
+    final draft = profile.proxy.copyWith(
+      socksIpv4: _customSocks ? null : _fields[0].text.trim(),
+      socksIpv6: _customSocks ? null : _fields[1].text.trim(),
+      httpIpv4: _customHttp ? null : _fields[3].text.trim(),
+      httpIpv6: _customHttp ? null : _fields[4].text.trim(),
+      socksListeners: _customSocks ? _listenerValues(0) : null,
+      httpListeners: _customHttp ? _listenerValues(1) : null,
+    );
+    final signature = (_dirty, draft.exposesLan || profile.proxy.exposesLan);
+    if (signature == _lastEditSignature &&
+        !_saved &&
+        _validationError == null &&
+        _saveError == null) {
+      return;
+    }
+    _lastEditSignature = signature;
     setState(() {
       _saved = false;
       _validationError = null;
@@ -520,8 +587,10 @@ class _ProxyScreenState extends State<ProxyScreen> {
         !(profile.chainExit?.enabled == true && profile.chainSource.isProxy);
   }
 
+  static final RegExp _lineBreak = RegExp(r'\r?\n');
+
   List<String> _listenerValues(int index) => _listeners[index].text
-      .split(RegExp(r'\r?\n'))
+      .split(_lineBreak)
       .map((line) => line.trim())
       .where((line) => line.isNotEmpty)
       .toList(growable: false);
@@ -728,8 +797,11 @@ class _AuthPanelState extends State<_AuthPanel> {
     });
   }
 
-  void _edited() => setState(() {
-    _authError = null;
-    _resultMessage = null;
-  });
+  void _edited() {
+    if (_authError == null && _resultMessage == null) return;
+    setState(() {
+      _authError = null;
+      _resultMessage = null;
+    });
+  }
 }

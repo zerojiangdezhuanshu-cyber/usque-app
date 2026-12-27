@@ -45,6 +45,13 @@ class _EndpointSubscriptionsViewState extends State<EndpointSubscriptionsView> {
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounce;
 
+  /// Endpoint rows built so far. A subscription can hold hundreds of
+  /// endpoints; building every row (each with buttons and semantics) in
+  /// one Column janked first paint and held them all in the tree.
+  static const int _endpointPageSize = 60;
+  int _visibleEndpoints = _endpointPageSize;
+  Object? _visibleKey;
+
   // Memoised _filteredEndpoints result: rebuilding the view (probe
   // progress, busy flips) must not re-filter/re-sort the whole list.
   // Probe results only affect the lowest-latency order, so they are part
@@ -526,6 +533,18 @@ class _EndpointSubscriptionsViewState extends State<EndpointSubscriptionsView> {
     final probeResults = subs.probeResultsFor(focused.id);
     final probeProgress = subs.activeProbeProgress;
     final endpoints = _filteredEndpoints(focused, probeResults);
+    // Reset paging when the list identity changes; always stretch far
+    // enough to include the active endpoint.
+    final visibleKey = (focused.id, _searchQuery, _filter, _sort);
+    if (visibleKey != _visibleKey) {
+      _visibleKey = visibleKey;
+      _visibleEndpoints = _endpointPageSize;
+    }
+    var visibleCount = _visibleEndpoints;
+    final activeIndex = endpoints.indexWhere((ep) => ep.id == activeEndpointId);
+    if (activeIndex >= visibleCount) visibleCount = activeIndex + 1;
+    if (visibleCount > endpoints.length) visibleCount = endpoints.length;
+    final remainingEndpoints = endpoints.length - visibleCount;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -583,13 +602,10 @@ class _EndpointSubscriptionsViewState extends State<EndpointSubscriptionsView> {
         const SizedBox(height: 16),
         _buildToolbar(context, focused),
         const SizedBox(height: 12),
-        // Each row is its own layer: probe spinners/results repaint one
-        // row, and scrolling composites cached rows.
         ContentList(
           children: [
             if (focused.retainedMissingEndpoint case final retained?)
-              RepaintBoundary(
-                child: _buildEndpointRow(
+              _buildEndpointRow(
                   context,
                   sub: focused,
                   ep: retained,
@@ -603,19 +619,45 @@ class _EndpointSubscriptionsViewState extends State<EndpointSubscriptionsView> {
                   ),
                   connectedTunProbeBlocked: connectedTunProbeBlocked,
                 ),
+            for (final ep in endpoints.take(visibleCount))
+              _buildEndpointRow(
+                context,
+                sub: focused,
+                ep: ep,
+                isActive: isFocusedActive && activeEndpointId == ep.id,
+                removedUpstream: false,
+                canActivate: canActivate,
+                probe: probeResults[ep.id],
+                probingThisEndpoint: subs.isProbingEndpoint(focused.id, ep.id),
+                connectedTunProbeBlocked: connectedTunProbeBlocked,
               ),
-            for (final ep in endpoints)
-              RepaintBoundary(
-                child: _buildEndpointRow(
-                  context,
-                  sub: focused,
-                  ep: ep,
-                  isActive: isFocusedActive && activeEndpointId == ep.id,
-                  removedUpstream: false,
-                  canActivate: canActivate,
-                  probe: probeResults[ep.id],
-                  probingThisEndpoint: subs.isProbingEndpoint(focused.id, ep.id),
-                  connectedTunProbeBlocked: connectedTunProbeBlocked,
+            if (remainingEndpoints > 0)
+              ActionRow(
+                key: const ValueKey('subscription-show-more'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 16,
+                ),
+                onTap: () => setState(
+                  () => _visibleEndpoints += _endpointPageSize,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      LucideIcons.chevronDown,
+                      size: 20,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 13),
+                    Expanded(
+                      child: Text(
+                        strings
+                            .get('routing_show_more')
+                            .replaceAll('{count}', '$remainingEndpoints'),
+                        style: theme.textTheme.titleMedium,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             if (isFocusedActive)

@@ -1582,9 +1582,11 @@ where
         }
     }
     // Deadline or startup cancellation: stop the rest cooperatively and
-    // join them so no socket/lease outlives the returned set.
+    // join them so no socket/lease outlives the returned set. The join
+    // is bounded: a dial ignoring cancellation must not hold the
+    // already-working first member past the deadline.
     cancellation.cancel();
-    while let Some(joined) = tasks.join_next().await {
+    for joined in crate::endpoint_race::drain_candidates(&mut tasks).await {
         if let Ok(Ok(member)) = joined {
             member.shutdown().await;
         }
@@ -3814,6 +3816,25 @@ async fn wait_for_network_change(protector: &Arc<dyn SocketProtector>, baseline:
         std::future::pending::<()>().await;
         return;
     };
+    // Event-driven where the platform publishes snapshots: polling every
+    // 100ms both delays abandoning a handshake on a dead network and
+    // wakes the runtime for the whole connect. The snapshot's own
+    // generation is the change signal (its epoch need not match
+    // `network_generation`), verified against the baseline on wakeup.
+    if let Some(mut network) = protector.subscribe_physical_network() {
+        let initial = network.borrow().generation;
+        loop {
+            if protector.network_generation() != Some(baseline) {
+                return;
+            }
+            if network.changed().await.is_err() {
+                break;
+            }
+            if network.borrow().generation != initial {
+                return;
+            }
+        }
+    }
     loop {
         sleep(Duration::from_millis(100)).await;
         if protector.network_generation() != Some(baseline) {

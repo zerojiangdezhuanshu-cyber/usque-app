@@ -65,14 +65,20 @@ pub(super) fn read_staged_packet_now<T: AsRawFd>(
 }
 
 fn read_into(descriptor: RawFd, buffer: &mut [u8]) -> io::Result<usize> {
-    // SAFETY: the descriptor belongs to the session's owned nonblocking TUN,
-    // which outlives this synchronous call, and the exclusive buffer is valid
-    // and writable for its whole length.
-    let read = unsafe { libc::read(descriptor, buffer.as_mut_ptr().cast(), buffer.len()) };
-    if read < 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(read as usize)
+    loop {
+        // SAFETY: the descriptor belongs to the session's owned nonblocking
+        // TUN, which outlives this synchronous call, and the exclusive
+        // buffer is valid and writable for its whole length.
+        let read = unsafe { libc::read(descriptor, buffer.as_mut_ptr().cast(), buffer.len()) };
+        if read >= 0 {
+            return Ok(read as usize);
+        }
+        let error = io::Error::last_os_error();
+        // A signal must not surface as a fatal TUN read error; the pump
+        // breaks the whole session on any awaited-read failure.
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
     }
 }
 

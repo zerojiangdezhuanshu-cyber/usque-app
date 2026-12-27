@@ -47,10 +47,17 @@ class _ControllerSelectorState<T> extends State<ControllerSelector<T>> {
       oldWidget.controller.removeListener(_handleControllerChanged);
       widget.controller.addListener(_handleControllerChanged);
     }
-    _value = widget.selector(widget.controller);
+    // A parent rebuild must not smuggle fresh values into a hidden or
+    // inactive section: it catches up on the notification that makes it
+    // visible/active again (uiVisible/section changes always notify).
+    if ((widget.observeWhenHidden || widget.controller.uiVisible) &&
+        (widget.active?.call(widget.controller) ?? true)) {
+      _value = widget.selector(widget.controller);
+    }
   }
 
   void _handleControllerChanged() {
+    if (!mounted) return;
     if (!widget.observeWhenHidden && !widget.controller.uiVisible) return;
     if (widget.active case final active? when !active(widget.controller)) {
       return;

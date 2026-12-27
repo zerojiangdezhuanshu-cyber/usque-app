@@ -1718,23 +1718,41 @@ fn set_nonblocking(fd: &OwnedFd) -> io::Result<()> {
     Ok(())
 }
 
+/// Write failures that lose only this packet: a download larger than the
+/// TUN MTU (EMSGSIZE, e.g. a chain exit pushing 1500 into a 1280 profile)
+/// or a momentarily full device queue (ENOBUFS). The pump breaks the whole
+/// session on any other write error, so these must not be fatal; the peer
+/// retransmits or path-MTU probing shrinks later packets.
+fn is_droppable_tun_write_error(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(libc::EMSGSIZE | libc::ENOBUFS))
+}
+
 fn write_packet_once(
     tun: &TunFd,
     packet: &[u8],
     observer: Option<&usque_transport::TunWriteObserver>,
 ) -> io::Result<()> {
-    // SAFETY: the owned nonblocking TUN descriptor and readable packet outlive
-    // this synchronous call. IP packet boundaries require exactly one write.
-    let written = unsafe { libc::write(tun.as_raw_fd(), packet.as_ptr().cast(), packet.len()) };
-    let result = if written < 0 {
-        Err(io::Error::last_os_error())
-    } else if written as usize != packet.len() {
-        Err(io::Error::new(
+    let outcome = loop {
+        // SAFETY: the owned nonblocking TUN descriptor and readable packet
+        // outlive this synchronous call. IP packet boundaries require
+        // exactly one write.
+        let written = unsafe { libc::write(tun.as_raw_fd(), packet.as_ptr().cast(), packet.len()) };
+        if written >= 0 {
+            break Ok(written as usize);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            break Err(error);
+        }
+    };
+    let result = match outcome {
+        Err(error) if is_droppable_tun_write_error(&error) => Ok(()),
+        Err(error) => Err(error),
+        Ok(written) if written != packet.len() => Err(io::Error::new(
             io::ErrorKind::WriteZero,
             "Android TUN accepted a partial packet",
-        ))
-    } else {
-        Ok(())
+        )),
+        Ok(_) => Ok(()),
     };
     if let Some(observer) = observer {
         observer.syscall(

@@ -191,7 +191,16 @@ class HomeConnectionHero extends StatelessWidget {
       return LayoutBuilder(
         key: const ValueKey('mobile-connection-section'),
         builder: (context, constraints) {
-          final size = (constraints.maxWidth * 0.44).clamp(150.0, 196.0); // large-screen scale-up, left button
+          // Large-screen scale-up, left button — but never so wide that
+          // the emotion column beside it is squeezed under ~132dp on a
+          // narrow phone (button extent is size * 0.88 * 1.28).
+          final size = (constraints.maxWidth * 0.44)
+              .clamp(150.0, 196.0)
+              .clamp(
+                0.0,
+                ((constraints.maxWidth - UsqueSpace.s - 132) / 1.1264)
+                    .clamp(96.0, 196.0),
+              );
           // Top row: connect button LEFT, emotion area RIGHT, side by
           // side in the upper area; exit country/region (ipinfo, Chinese)
           // fills the free space below.
@@ -409,10 +418,13 @@ class _AccountEyebrow extends StatelessWidget {
       child: Semantics(
         label: '${strings.get('active_profile')}: $name',
         button: true,
+        onTap: onOpen,
         excludeSemantics: true,
         child: InkWell(
           onTap: onOpen,
-          child: Row(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Row(
             key: const ValueKey('home-active-account'),
             children: [
               Icon(LucideIcons.circleUserRound, size: 16, color: muted),
@@ -429,6 +441,7 @@ class _AccountEyebrow extends StatelessWidget {
                 ),
               ),
             ],
+            ),
           ),
         ),
       ),

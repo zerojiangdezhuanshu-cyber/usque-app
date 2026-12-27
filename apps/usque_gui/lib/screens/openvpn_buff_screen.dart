@@ -153,21 +153,34 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         final nowMs = DateTime.now().millisecondsSinceEpoch;
         final fresh = cache.whereType<Map>().where((m) =>
             warpCacheFresh((m['at'] as num?)?.toInt(), nowMs));
+        // Corrupt cache entries must not duplicate rows, invent a colo,
+        // or carry impossible samples into ranking/qualification.
+        final seenKeys = <String>{};
         _warpProbes = fresh.map((m) {
           final c = byKey[m['key']];
-          if (c == null) return null;
+          if (c == null || !seenKeys.add(c.key)) return null;
+          final samples = (m['samples'] as List? ?? const [])
+              .whereType<num>()
+              .map((e) => e.toInt())
+              .where((ms) => ms >= 0 && ms <= 10000)
+              .take(20)
+              .toList();
+          final attempts = (m['attempts'] as num?)?.toInt() ?? samples.length;
+          final v6 = (m['v6'] as num?)?.toInt();
           return WarpEndpointProbe(
             candidate: c,
-            samplesMs: (m['samples'] as List? ?? const [])
-                .whereType<num>().map((e) => e.toInt()).toList(),
-            attempts: (m['attempts'] as num?)?.toInt() ?? _warpProbeSamples,
-            udpResponded: m['udp'] as bool?,
-            ipv6Ms: (m['v6'] as num?)?.toInt(),
+            samplesMs: samples,
+            attempts: attempts < samples.length ? samples.length : attempts,
+            udpResponded: m['udp'] is bool ? m['udp'] as bool : null,
+            ipv6Ms: v6 != null && v6 >= 0 && v6 <= 10000 ? v6 : null,
           );
         }).whereType<WarpEndpointProbe>().toList();
         _warpCountry = <String, String>{
           for (final m in fresh)
-            if (m['key'] is String && m['colo'] is String)
+            if (m['key'] is String &&
+                m['colo'] is String &&
+                RegExp(r'^[A-Z]{3}$').hasMatch(m['colo'] as String) &&
+                seenKeys.contains(m['key']))
               m['key'] as String: m['colo'] as String,
         };
       }
@@ -175,9 +188,11 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     try {
       final sp = jsonDecode(prefs.getString(_kWarpSpeedCache) ?? '[]');
       if (sp is List) {
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
         _warpSpeed = <String, WarpSpeedResult>{
           for (final e in sp.map(WarpSpeedResult.fromJson)
-              .whereType<WarpSpeedResult>())
+              .whereType<WarpSpeedResult>()
+              .where((e) => warpSpeedFresh(e, nowMs)))
             e.endpointKey: e,
         };
       }
@@ -211,7 +226,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         );
         await prefs.setString(_kWarpBuff, jsonEncode(_warpBuff.toJson()));
         await prefs.setBool(_kWarpV20, true);
-        await _applyThroughputBuff();
+        // Disposed during migration: do not write engine settings
+        // behind a closed page.
+        if (mounted) await _applyThroughputBuff();
       }
     } on Object {}
     if (!mounted) return;
@@ -285,6 +302,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   /// 连接前探测：TCP 连接计时；UDP 发 OpenVPN hard-reset 包等响应。
   /// tls-crypt/tls-auth 服务器丢弃无密钥包 → 结果标「不确定」不误判。
   Future<List<RemoteProbe>> _probe() async {
+    if (_probing) return _probes;
     final analysis = _analysis;
     if (analysis == null || analysis.remotes.isEmpty) {
       _setNotice('先粘贴或导入含 remote 的 .ovpn');
@@ -361,8 +379,10 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                 : InternetAddress.anyIPv4,
             0);
         final events = sock.asBroadcastStream();
-        final sw = Stopwatch()..start();
         for (var attempt = 0; attempt < 2; attempt++) {
+          // Per-attempt clock: a reply to the retry must not include
+          // the first attempt's full timeout in its latency.
+          final sw = Stopwatch()..start();
           sock.send(packet, addr, r.port);
           final deadline = DateTime.now().add(_udpProbeTimeout);
           while (true) {
@@ -444,6 +464,17 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       timer = Timer(const Duration(milliseconds: 450), () {
         if (!done.isCompleted) done.complete(false);
       });
+      // One lost Initial must not brand a QUIC-capable node H2-only:
+      // resend once mid-window (same packet, still source-validated).
+      Timer(const Duration(milliseconds: 200), () {
+        if (!done.isCompleted) {
+          try {
+            sock?.send(packet, target, c.port);
+          } on Object {
+            // Socket already closing; the 450 ms timer settles it.
+          }
+        }
+      });
       sub = sock.listen((event) {
         if (event != RawSocketEvent.read || done.isCompleted) return;
         final dg = sock?.receive();
@@ -507,7 +538,11 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         if (buf.toString().contains('colo=')) break;
         if (buf.length > 4096) break;
       }
-      final m = RegExp(r'colo=([A-Z]{3})').firstMatch(buf.toString());
+      final body = buf.toString();
+      // Certificate is waived for this probe, so require the trace
+      // body's own host line before trusting its colo claim.
+      if (!body.contains('h=www.cloudflare.com')) return null;
+      final m = RegExp(r'colo=([A-Z]{3})').firstMatch(body);
       return m?.group(1);
     } on Object {
       return null;
@@ -547,9 +582,11 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       final ms = await _tcpOnce(
           c.probeHost, c.port, const Duration(milliseconds: 600));
       if (ms != null) samples.add(ms);
+      // Dead (3 timeouts = 1.8 s already) or clearly slow: stop early.
+      // Two more samples cannot make either qualify (loss/min gates).
       if (attempts >= 3 &&
-          samples.isNotEmpty &&
-          samples.reduce((a, b) => a < b ? a : b) > 120) {
+          (samples.isEmpty ||
+              samples.reduce((a, b) => a < b ? a : b) > 120)) {
         break;
       }
     }
@@ -635,10 +672,13 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       }
 
       // 渐进显示：边测边出结果，不等全部测完。
-      void publish({bool force = false}) {
+      void publish() {
         if (!mounted || silent) return;
         final now = sw.elapsedMilliseconds;
-        if (!force && now - lastUiMs < 300) return;
+        // Throttled even from verify(): force-publishing per verified
+        // candidate rebuilt this whole long page up to ~100 times per
+        // scan. The final setState below always shows the full result.
+        if (now - lastUiMs < 300) return;
         lastUiMs = now;
         setState(() {
           _warpProbes = warpDisplayOrder(byKey.values.toList(), colo);
@@ -655,9 +695,13 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         await _pool<WarpEndpointCandidate>(items, parallel, (c) async {
           var ms = await _tcpOnce(
               c.probeHost, c.port, Duration(milliseconds: timeoutMs));
-          // 超时/贴阈值重试一次取最低（瞬时丢包不误杀好节点）。
-          if (warpQuickRetryWorth(ms,
+          // 超时/贴阈值重试一次取最低（瞬时丢包不误杀好节点）。但整条
+          // 线路全超时（443 被封）时逐个重试会让核心集扫描翻倍耗时：
+          // 无任何成功样本时只重试缓存候选，贴阈值重试不受影响。
+          final retryWorth = warpQuickRetryWorth(ms,
                   targetMs: _warpBuff.targetMs, promisingMs: promisingMs) &&
+              (ms != null || quick.isNotEmpty || cachedKeys.contains(c.key));
+          if (retryWorth &&
               (budgetMs == null || sw.elapsedMilliseconds <= budgetMs)) {
             final retry = await _tcpOnce(
                 c.probeHost, c.port, Duration(milliseconds: timeoutMs));
@@ -670,6 +714,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
           }
           publish();
         }, stop: () =>
+            !mounted ||
             earlyExit() ||
             (budgetMs != null && sw.elapsedMilliseconds > budgetMs));
       }
@@ -701,8 +746,8 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
             }
           }
           byKey[c.key] = probe;
-          publish(force: true);
-        }, stop: earlyExit);
+          publish();
+        }, stop: () => !mounted || earlyExit());
       }
 
       List<WarpEndpointCandidate> promising({required bool onlyFast}) {
@@ -735,7 +780,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
           {required int timeoutMs, int? budgetMs}) async {
         final chunkSize = (parallel * 4).clamp(64, 256);
         for (var offset = 0; offset < items.length; offset += chunkSize) {
-          if (earlyExit()) return;
+          // Page closed mid-scan: stop burning network/CPU on a result
+          // nobody will see (in-flight workers finish their candidate).
+          if (!mounted || earlyExit()) return;
           if (budgetMs != null && sw.elapsedMilliseconds > budgetMs) return;
           final end = min(offset + chunkSize, items.length);
           await quickScan(items.sublist(offset, end),
@@ -772,7 +819,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         final prefs = await SharedPreferences.getInstance();
         final nowMs = DateTime.now().millisecondsSinceEpoch;
         await prefs.setString(_kWarpProbeCache, jsonEncode(<Object?>[
-          for (final r in results)
+          // Only reachable nodes are cached: caching dead ones made
+          // them next scan's cache-first core set, slowing every hunt.
+          for (final r in results.where((r) => r.avgMs != null))
             <String, Object?>{
               'key': r.candidate.key, 'samples': r.samplesMs,
               'attempts': r.attempts, 'udp': r.udpResponded, 'v6': r.ipv6Ms,
@@ -917,6 +966,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   }
 
   void _applyWarpBuff(WarpBuffSettings next, {bool preset = false}) {
+    if (!mounted) return;
     setState(() => _warpBuff =
         preset ? next : next.copyWith(preset: 'custom'));
     // 预设/参数真生效：立即写引擎（并行/MTU/拥塞/传输），不等点应用。
@@ -1323,6 +1373,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
             final traceFuture = _traceColo(backup.candidate);
             final fresh = await _preciseWarp(backup.candidate);
             final co = await traceFuture;
+            if (!mounted) return;
             if (co != null) {
               _warpCountry[backup.candidate.key] = co;
             } else {
@@ -1366,6 +1417,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   }
 
   void _setWarpAuto(bool v) {
+    if (!mounted) return;
     setState(() => _warpAuto = v);
     _warpWatch?.cancel();
     if (v) {
@@ -1486,7 +1538,10 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         return;
       }
       if (!mounted) return;
-      setState(() => _ovpn.text = picked.configuration!);
+      setState(() {
+        _ovpn.text = picked.configuration!;
+        _probes = const <RemoteProbe>[];
+      });
       await _save();
       _setNotice('已导入 ${picked.name}');
     } on Object catch (error) {
@@ -1642,6 +1697,22 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     final theme = Theme.of(context);
     final analysis = _analysis;
     final conflicts = ovpnBuffConflicts(_buff, analysis);
+    // Ranked/grouped once per build: warpQualified and
+    // warpTargetCountryGroups each re-sort the probe list, and the
+    // section below used to call both (plus repeated where() scans)
+    // inline on every rebuild, including probe-progress rebuilds.
+    final warpQualifiedNow = _tab == 0 && _warpProbes.isNotEmpty
+        ? warpQualified(_warpProbes, _warpCountry,
+            targetMs: _warpBuff.targetMs)
+        : const <WarpEndpointProbe>[];
+    final warpGroupsNow = _tab == 0 && _warpProbes.isNotEmpty
+        ? warpTargetCountryGroups(_warpProbes, _warpCountry)
+        : const <String, List<WarpEndpointProbe>>{};
+    final warpOthersNow = _tab == 0 && _warpProbes.isNotEmpty
+        ? _warpProbes
+            .where((p) => !warpIsTargetColo(_warpCountry[p.candidate.key]))
+            .toList()
+        : const <WarpEndpointProbe>[];
     // Sections feed a lazy SliverList below: this page is very long, so
     // off-screen groups must not build/layout/paint on every rebuild
     // (a shrink-wrapped PanelStack inside the page column built them all).
@@ -1809,14 +1880,13 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                       // 国家分组（日韩台港）+ 延迟升序，达标 ≤50ms 单独置顶区
                       for (final (title, group) in <(String, List<WarpEndpointProbe>)>[
                         ('⚡ 达标 ≤${_warpBuff.targetMs}ms（日韩台港）',
-                            warpQualified(_warpProbes, _warpCountry, targetMs: _warpBuff.targetMs)),
-                        for (final e in warpTargetCountryGroups(_warpProbes, _warpCountry).entries)
+                            warpQualifiedNow),
+                        for (final e in warpGroupsNow.entries)
                           if (_warpBuff.sameCountry.isEmpty || _warpBuff.sameCountry == e.key)
                             ('${warpCountryFlag[e.key]} ${e.key}机房 · 延迟排行（未达标在下）',
                                 e.value.where((p) => !warpIsQualified(p, _warpBuff.targetMs)).toList()),
                         if (_warpShowOthers)
-                          ('其他机房/未确认（诚实折叠）',
-                              _warpProbes.where((p) => !warpIsTargetColo(_warpCountry[p.candidate.key])).toList()),
+                          ('其他机房/未确认（诚实折叠）', warpOthersNow),
                       ]) ...<Widget>[
                         if (group.isNotEmpty) ...<Widget>[
                           Padding(
@@ -1862,7 +1932,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                           () => _warpShowOthers = !_warpShowOthers),
                       child: Text(_warpShowOthers
                           ? '隐藏其他机房/未确认节点'
-                          : '显示其他机房/未确认节点（${_warpProbes.where((p) => !warpIsTargetColo(_warpCountry[p.candidate.key])).length} 个）'),
+                          : '显示其他机房/未确认节点（${warpOthersNow.length} 个）'),
                     ),
                     if (_warpMemory.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 8),
@@ -2032,7 +2102,10 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                         border: OutlineInputBorder(),
                       ),
                       onChanged: (_) {
-                        setState(() {});
+                        // Probe results belong to the previous config:
+                        // keeping them would rank/dial the new config
+                        // by a stale remote list.
+                        setState(() => _probes = const <RemoteProbe>[]);
                         unawaited(_save());
                       },
                     ),

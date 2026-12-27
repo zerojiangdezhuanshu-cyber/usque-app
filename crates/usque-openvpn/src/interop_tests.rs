@@ -199,7 +199,9 @@ async fn transport_failure_restarts_with_a_new_dial_generation() {
         loop {
             match session.next_event().await.unwrap() {
                 Event::Dial { generation } => break generation,
-                Event::State { fatal: true, name, .. } => {
+                Event::State {
+                    fatal: true, name, ..
+                } => {
                     panic!("transport failure must not be fatal: {name}")
                 }
                 Event::Stopped => panic!("session stopped after one transport failure"),

@@ -142,9 +142,12 @@ class HomeScreen extends StatelessWidget {
 /// sections on tall screens. Large text and short viewports keep the compact
 /// spacing.
 double _phoneExpansion(BuildContext context) {
-  final media = MediaQuery.of(context);
-  if (media.textScaler.scale(14) > 21) return 0;
-  final usableHeight = media.size.height - media.viewPadding.vertical;
+  // Aspect-specific reads: keyboard/view-inset changes must not rebuild
+  // the whole phone home column.
+  if (MediaQuery.textScalerOf(context).scale(14) > 21) return 0;
+  final usableHeight =
+      MediaQuery.sizeOf(context).height -
+      MediaQuery.viewPaddingOf(context).vertical;
   return ((usableHeight - 812) / 120).clamp(0, 1).toDouble();
 }
 

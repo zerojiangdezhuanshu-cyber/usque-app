@@ -230,18 +230,27 @@ internal data class VpnGateNetwork(
                     parseNumericAddress(source.requiredString("ipv6", 128), true) as Inet6Address
                 }
             require(ipv4 != null || ipv6 != null) { "VPN Gate assigned no addresses" }
-            val mtu = source.getInt("mtu")
-            require(mtu in 1280..9000) { "Invalid VPN Gate MTU" }
+            // A server may push tun-mtu below 1280 (or above the platform
+            // cap). The chain is already connected at this point; coercing
+            // into the establishable range keeps the session instead of
+            // failing the whole connection over an advisory value. The TUN
+            // MTU is additionally capped by the profile MTU at establish.
+            val mtu = source.getInt("mtu").coerceIn(1280, 9000)
             val values = source.getJSONArray("dns_servers")
             require(values.length() in 0..8) { "Invalid VPN Gate DNS" }
+            // Pushed DNS is advisory too: drop unusable entries (wrong
+            // family for the assigned addresses, loopback/multicast)
+            // rather than rejecting an otherwise working exit. Split DNS
+            // falls back to its synthetic listener regardless.
             val dns =
-                List(values.length()) { index ->
-                    val text = values.getString(index)
-                    parseNumericAddress(text, ':' in text).also { address ->
-                        require(!address.isAnyLocalAddress && !address.isLoopbackAddress && !address.isMulticastAddress)
-                        require(if (address is Inet4Address) ipv4 != null else ipv6 != null)
+                List(values.length()) { index -> values.getString(index) }
+                    .mapNotNull { text ->
+                        runCatching { parseNumericAddress(text, ':' in text) }.getOrNull()
+                    }.filter { address ->
+                        !address.isAnyLocalAddress && !address.isLoopbackAddress &&
+                            !address.isMulticastAddress &&
+                            if (address is Inet4Address) ipv4 != null else ipv6 != null
                     }
-                }
             return VpnGateNetwork(ipv4, ipv6, dns, mtu)
         }
     }
