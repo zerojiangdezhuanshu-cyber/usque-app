@@ -460,16 +460,15 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
                                       ),
                                     )
                                   else
-                                    Icon(
-                                      connected
-                                          ? LucideIcons.powerOff
-                                          : error
-                                          ? LucideIcons.refreshCw
-                                          : LucideIcons.power,
-                                      size: 34,
-                                      color: enabled
-                                          ? fg
-                                          : theme.disabledColor,
+                                    Text(
+                                      'ゼ',
+                                      style: TextStyle(
+                                        fontSize: 34,
+                                        fontWeight: FontWeight.w700,
+                                        color: enabled
+                                            ? fg
+                                            : theme.disabledColor,
+                                      ),
                                     ),
                                   const SizedBox(height: 10),
                                   Text(
