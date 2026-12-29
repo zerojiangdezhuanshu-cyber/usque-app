@@ -623,7 +623,7 @@ String formatBytes(int bytes) {
       : '${value.toStringAsFixed(value >= 100 ? 0 : 1)} ${units[unit]}';
 }
 
-String formatRate(int bytesPerSecond) => '${formatBytes(bytesPerSecond)}/s';
+String formatProfessionalRate(int bytesPerSecond) => '${formatBytes(bytesPerSecond)}/s';
 
 String formatSessionDuration(DateTime? connectedAt, DateTime now) {
   if (connectedAt == null) return '—';
@@ -687,8 +687,8 @@ String buildSanitizedDiagnostics({
           '${snapshot.exit.city?.isNotEmpty ?? false ? ' · ${snapshot.exit.city}' : ''}',
     '会话流量: ↓${formatBytes(snapshot.downloadedBytes)} '
         '↑${formatBytes(snapshot.uploadedBytes)} · '
-        '当前 ↓${formatRate(snapshot.downloadBytesPerSecond)} '
-        '↑${formatRate(snapshot.uploadBytesPerSecond)}',
+        '当前 ↓${formatProfessionalRate(snapshot.downloadBytesPerSecond)} '
+        '↑${formatProfessionalRate(snapshot.uploadBytesPerSecond)}',
     '重连: ${snapshot.reconnectCount} 次 · '
         'Kill Switch: ${profile.killSwitch ? '开' : '关'} · '
         '自动连接: ${profile.autoConnect ? '开' : '关'}',

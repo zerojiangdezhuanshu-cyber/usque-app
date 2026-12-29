@@ -237,7 +237,7 @@ void main() {
     test('formatters', () {
       expect(formatBytes(512), '512 B');
       expect(formatBytes(1536), '1.5 KB');
-      expect(formatRate(1048576), '1.0 MB/s');
+      expect(formatProfessionalRate(1048576), '1.0 MB/s');
       expect(formatAge(null, 0), '—');
     });
   });

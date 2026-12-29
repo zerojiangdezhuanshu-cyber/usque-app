@@ -280,8 +280,8 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
           ),
           const SizedBox(height: 16),
           _metricGrid([
-            ('下载速率', formatRate(snapshot.downloadBytesPerSecond)),
-            ('上传速率', formatRate(snapshot.uploadBytesPerSecond)),
+            ('下载速率', formatProfessionalRate(snapshot.downloadBytesPerSecond)),
+            ('上传速率', formatProfessionalRate(snapshot.uploadBytesPerSecond)),
             ('会话时长', formatSessionDuration(snapshot.connectedAt, DateTime.now())),
             ('重连次数', '${snapshot.reconnectCount}'),
             (

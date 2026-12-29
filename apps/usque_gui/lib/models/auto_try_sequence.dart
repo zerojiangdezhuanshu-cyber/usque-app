@@ -704,10 +704,7 @@ Future<AutoTryProbeResult?> runHedgedProbe({
   var settled = false;
   final inFlightMethods = <AutoTryMethod>[];
   Timer? staggerTimer;
-  // 用户取消不等待在飞探测超时：200ms 轮询令牌立即收尾。
-  final cancelPoll = Timer.periodic(const Duration(milliseconds: 200), (_) {
-    if (token.cancelled) finish(null);
-  });
+  late final Timer cancelPoll;
 
   void finish(AutoTryProbeResult? result) {
     if (settled) return;
@@ -717,6 +714,11 @@ Future<AutoTryProbeResult?> runHedgedProbe({
     if (result != null) loserToken.cancel(); // 取消败者（协作式）
     if (!completer.isCompleted) completer.complete(result);
   }
+
+  // 用户取消不等待在飞探测超时：200ms 轮询令牌立即收尾。
+  cancelPoll = Timer.periodic(const Duration(milliseconds: 200), (_) {
+    if (token.cancelled) finish(null);
+  });
 
   void maybeFinishExhausted() {
     if (!settled && nextIndex >= methods.length && inFlight == 0) {
