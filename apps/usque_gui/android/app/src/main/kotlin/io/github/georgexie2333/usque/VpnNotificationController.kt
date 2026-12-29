@@ -22,8 +22,37 @@ internal class VpnNotificationController(
         const val NOTIFICATION_ID = 1048
     }
 
+    // Last status actually posted. Phase churn (postPhase, network
+    // change, locale refresh) re-posted the identical notification,
+    // which re-renders in SystemUI and can re-alert; identical copy
+    // is now a no-op. Cleared by [invalidate] whenever the service
+    // removes the foreground notification, so a later identical
+    // status is posted again.
+    private var lastPostedStatus: String? = null
+
+    // Immutable and identical for the life of the service; resolving
+    // the launch intent through PackageManager on every build was
+    // binder IPC on the main thread for no new information.
+    private val contentIntent: PendingIntent by lazy {
+        PendingIntent.getActivity(
+            context,
+            0,
+            context.packageManager.getLaunchIntentForPackage(context.packageName),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+    private val disconnectIntent: PendingIntent by lazy {
+        PendingIntent.getService(
+            context,
+            1,
+            Intent(context, UsqueVpnService::class.java)
+                .setAction(UsqueVpnService.ACTION_DISCONNECT),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
     fun createChannel() {
-        val manager = context.getSystemService(NotificationManager::class.java)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
@@ -90,22 +119,9 @@ internal class VpnNotificationController(
         }
 
     fun build(status: String): Notification {
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-        val contentIntent =
-            PendingIntent.getActivity(
-                context,
-                0,
-                launchIntent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-        val disconnectIntent =
-            PendingIntent.getService(
-                context,
-                1,
-                Intent(context, UsqueVpnService::class.java)
-                    .setAction(UsqueVpnService.ACTION_DISCONNECT),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
+        // startForeground posts this copy; remember it so a following
+        // update() with the same status does not re-post it.
+        lastPostedStatus = status
         val builder =
             Notification
                 .Builder(context, CHANNEL_ID)
@@ -116,11 +132,17 @@ internal class VpnNotificationController(
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
         return builder
-            .setContentTitle("Usque")
+            // The app's name everywhere else (launcher, tile) is ゼロ.
+            .setContentTitle("ゼロ")
             .setContentText(status)
             .setContentIntent(contentIntent)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
+            // A status readout, not an alert: never re-alert, show no
+            // timestamp, and keep it off paired/wearable devices.
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setLocalOnly(true)
             .addAction(
                 Notification.Action
                     .Builder(
@@ -132,8 +154,13 @@ internal class VpnNotificationController(
     }
 
     fun update(status: String) {
-        context
-            .getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, build(status))
+        if (status == lastPostedStatus) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.notify(NOTIFICATION_ID, build(status))
+    }
+
+    /** The foreground notification was removed; forget the posted copy. */
+    fun invalidate() {
+        lastPostedStatus = null
     }
 }

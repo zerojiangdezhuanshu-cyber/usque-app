@@ -65,6 +65,10 @@ mod shutdown_tests;
 const HAPPY_EYEBALLS_DELAY: Duration = Duration::from_millis(250);
 const STACK_COMMAND_CAPACITY: usize = 256;
 const PACKET_SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// A session that survived this long proved the path; its loss earns an
+/// immediate first reconnect. Shorter sessions count as flaps and seed
+/// the reconnect backoff (see `short_sessions` in the supervisor).
+const STABLE_SESSION: Duration = Duration::from_secs(60);
 const H3_PROBE_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const H3_PROBE_JITTER_PERCENT: u64 = 20;
 const RAW_PACKET_CHANNEL_CAPACITY: usize = 1_024;
@@ -1491,6 +1495,11 @@ async fn connect_with_policy(
     let congestion_control = profile.congestion_control;
     let member_identity = identity.clone();
     let features = telemetry.network_quality().features();
+    // The pool replenishes lost lanes by redialing this same proven
+    // endpoint/transport in the background; keep the dial inputs.
+    let replenish_identity = identity.clone();
+    let replenish_protector = protector.clone();
+    let replenish_sni = sni.clone();
     let extras = collect_parallel_members(
         usize::from(count - 1),
         PARALLEL_MEMBER_DEADLINE,
@@ -1541,12 +1550,37 @@ async fn connect_with_policy(
     if members.len() == 1 {
         return Ok((members.pop().expect("one member"), family));
     }
+    let replenisher: crate::parallel_tunnel::LaneReplenisher = Arc::new(move |cancellation| {
+        let identity = replenish_identity.clone();
+        let protector = replenish_protector.clone();
+        let sni = replenish_sni.clone();
+        Box::pin(async move {
+            let child =
+                ConnectionTelemetry::with_features(crate::CONNECTION_TIMELINE_CAPACITY, features);
+            connect_endpoint_cancellable(
+                transport,
+                EndpointCandidate::new(endpoint, family),
+                &sni,
+                &identity,
+                mtu,
+                congestion_control,
+                protector,
+                &child,
+                cancellation,
+                None,
+            )
+            .await
+        })
+    });
     Ok((
-        MasqueTunnel::Parallel(Box::new(crate::parallel_tunnel::ParallelTunnel::new(
-            members,
-            family,
-            (identity.assigned_ipv4, identity.assigned_ipv6),
-        ))),
+        MasqueTunnel::Parallel(Box::new(
+            crate::parallel_tunnel::ParallelTunnel::new(
+                members,
+                family,
+                (identity.assigned_ipv4, identity.assigned_ipv6),
+            )
+            .with_replenisher(usize::from(count), replenisher),
+        )),
         family,
     ))
 }
@@ -2716,11 +2750,12 @@ async fn run_initial_transport_supervisor(
     let mut schedule =
         reconnect::ReconnectSchedule::new(context.protector.as_ref(), context.profile.ip_policy);
     while connected.is_none() {
-        let delay = if attempt == 0 {
-            Duration::ZERO
-        } else {
-            usque_core::recovery::RETRY_INTERVAL
-        };
+        // `attempt` counts failed dials so far: first dial is immediate,
+        // then fast ~1 s retries backing off to the 5 s transport
+        // ceiling instead of re-running the full endpoint race every
+        // second for the whole outage. A physical-network event or an
+        // explicit recovery request still wakes the wait instantly.
+        let delay = usque_core::recovery::supervisor_retry_delay(attempt);
         let resumed = tokio::select! {
             biased;
             _ = context.cancellation.cancelled() => None,
@@ -2788,7 +2823,7 @@ async fn run_initial_transport_supervisor(
                     ConnectionEventType::ReconnectScheduled,
                     Some(failure.stage),
                     ConnectionEventPath::new(failure.transport, failure.address_family),
-                    Some(usque_core::recovery::RETRY_INTERVAL),
+                    Some(usque_core::recovery::supervisor_retry_delay(attempt)),
                     Some(failure),
                 );
             }
@@ -2828,11 +2863,17 @@ async fn run_transport_supervisor(
     let mut active_tunnel = tunnel;
     let mut active_family = endpoint_family;
     let mut reconnect_count = 0u32;
+    // Consecutive sessions that died young. A tunnel that connects and
+    // drops within seconds, repeatedly, must not redial at full rate
+    // forever: each short session seeds the next reconnect backoff,
+    // and one stable session clears the count.
+    let mut short_sessions = 0u32;
     let mut probe_generation = 0u32;
     let mut reconnect_schedule =
         reconnect::ReconnectSchedule::new(protector.as_ref(), profile.ip_policy);
 
     loop {
+        let active_since = Instant::now();
         active_tunnel.activate_network_quality();
         let active_transport = active_tunnel.transport();
         let active_path = runtime_path(active_transport, active_family);
@@ -3015,7 +3056,15 @@ async fn run_transport_supervisor(
             }
             ActiveOutcome::Reconnect(mut failure) => {
                 control_tx.send_replace(PeerNetworkState::default());
-                let mut attempt = 0u32;
+                if active_since.elapsed() >= STABLE_SESSION {
+                    short_sessions = 0;
+                } else {
+                    short_sessions = short_sessions.saturating_add(1);
+                }
+                // First reconnect after a stable session is immediate;
+                // after repeated short sessions the backoff starts where
+                // the flap count left it instead of resetting to zero.
+                let mut attempt = short_sessions.saturating_sub(1);
                 loop {
                     if cancellation.is_cancelled() {
                         return;
@@ -3040,11 +3089,7 @@ async fn run_transport_supervisor(
                         report_failure(&cancellation, &failure_tx, message);
                         return;
                     }
-                    let delay = if attempt == 0 {
-                        Duration::ZERO
-                    } else {
-                        usque_core::recovery::RETRY_INTERVAL
-                    };
+                    let delay = usque_core::recovery::supervisor_retry_delay(attempt);
                     let reason = failure.code.to_string();
                     telemetry.set_reconnect(reconnect_count, &failure);
                     telemetry.record(

@@ -78,7 +78,6 @@ class _ControllerSelectorState<T> extends State<ControllerSelector<T>> {
     setState(() => _value = next);
   }
 
-  @override
   bool _same(T next) => widget.equals?.call(_value, next) ?? next == _value;
 
   @override

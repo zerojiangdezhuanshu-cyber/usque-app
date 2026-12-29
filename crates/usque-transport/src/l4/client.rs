@@ -582,6 +582,10 @@ impl Supervisor {
                             next_connect = Instant::now();
                         }
                         Ok(mut session) => {
+                            // A proven session clears the failure
+                            // streak, so the backoff above only ever
+                            // reflects the current outage.
+                            retry = 0;
                             pin_retry_pending = false;
                             if let Some(admission) = &session.handle.startup_admission { admission.promote(); }
                             if !sessions.iter().any(Session::admitting) {
@@ -631,8 +635,15 @@ impl Supervisor {
                             if (self.startup.is_some() && !self.telemetry.continuous_connection()) || !failure.retryable || matches!(error, TransportError::EndpointPinMismatch | TransportError::InvalidIdentity | TransportError::SocketProtection(_)) {
                                 self.fail(error, reconnects); break;
                             }
-                            next_connect = Instant::now() + usque_core::recovery::RETRY_INTERVAL;
                             retry = retry.saturating_add(1);
+                            // Back off to the 5 s transport ceiling
+                            // instead of redialing every second for a
+                            // whole outage; the first failures keep
+                            // the fast ~1 s cadence.
+                            next_connect = Instant::now()
+                                + usque_core::recovery::supervisor_retry_delay(
+                                    retry.min(u32::MAX as usize) as u32,
+                                );
                             if !sessions.iter().any(Session::admitting) {
                                 let last_path = self.health.borrow().path();
                                 self.health.send_replace(if self.startup.is_some() { RuntimeHealth::Connecting { requested: last_path, attempt: retry as u32 } } else { RuntimeHealth::Reconnecting { last_path, attempt: retry as u32, reconnect_count: reconnects, reason: "L4 session reconnecting".to_owned(), failure } });

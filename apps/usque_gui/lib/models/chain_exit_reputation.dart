@@ -60,7 +60,9 @@ class ChainExitReputation {
     required int nowMs,
     double weight = 1,
   }) {
-    final alpha = (0.35 * weight).clamp(0.0, 1.0);
+    final safeWeight =
+        weight.isFinite ? weight.clamp(0.0, 3.0) : 1.0;
+    final alpha = (0.35 * safeWeight).clamp(0.0, 1.0);
     final next =
         decayedScore(nowMs) + alpha * ((success ? 1.0 : 0.0) - decayedScore(nowMs));
     final cf = success ? 0 : consecutiveFailures + 1;
@@ -249,4 +251,60 @@ ChainExitWatchdog chainExitWatchdogDecide({
     return ChainExitWatchdog.none;
   }
   return ChainExitWatchdog.switchNode;
+}
+
+/// v2.5 链式会话健康（纯判定）：把引擎阶段+看门狗计数翻译成人话。
+/// 只描述状态与下一步，不触发切换（动作仍由
+/// [chainExitWatchdogDecide] 与出口验证门决定）。
+class ChainSessionHealth {
+  const ChainSessionHealth(this.level, this.labelZh, this.detailZh);
+  final String level; // healthy/degraded/transitional/down/idle
+  final String labelZh;
+  final String detailZh;
+}
+
+ChainSessionHealth chainSessionHealth({
+  required bool enabled,
+  required bool phaseConnected,
+  required bool phaseError,
+  required bool phaseTransitional,
+  required String chainStage,
+  required String gateStage,
+  int consecutiveBad = 0,
+  int switchesLastHour = 0,
+  bool inCooldown = false,
+}) {
+  if (!enabled) {
+    return const ChainSessionHealth(
+        'idle', '链式出口未启用', '启用并选择节点后，看门狗在本页前台盯健康。');
+  }
+  if (phaseConnected && chainStage == 'connected' && gateStage == 'connected') {
+    return ChainSessionHealth(
+        'healthy',
+        '链式会话健康',
+        switchesLastHour > 0
+            ? '出口已连接（近 1 小时自动切换 $switchesLastHour 次，留意节点稳定性）。'
+            : 'WARP 前置与链式出口均已连接。');
+  }
+  if (phaseTransitional) {
+    return const ChainSessionHealth(
+        'transitional', '连接变化中', '引擎正在重连，看门狗不插手，避免与引擎打架。');
+  }
+  final hardBad =
+      phaseError || chainStage == 'error' || gateStage == 'error';
+  if (hardBad) {
+    return ChainSessionHealth(
+        'down',
+        '链式会话异常',
+        inCooldown
+            ? '看门狗冷却中（防来回跳），冷却后仍异常将自动切备选并验证出口。'
+            : '连续异常 $consecutiveBad 轮，达阈值后自动切下一个备选并验证出口'
+                '（顺序切换，单会话不并行拨号）。');
+  }
+  if (!phaseConnected) {
+    return const ChainSessionHealth(
+        'idle', '未连接', '连接后验证出口并开始健康盯防；未连接时不惩罚节点信誉。');
+  }
+  return ChainSessionHealth('degraded', '出口未完全确认',
+      '隧道已连接但链式出口阶段为 $chainStage / $gateStage，持续异常将触发看门狗。');
 }

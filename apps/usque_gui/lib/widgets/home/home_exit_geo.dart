@@ -65,10 +65,25 @@ class _HomeExitGeoCardState extends State<HomeExitGeoCard> {
       // A failed lookup used to hide the card for the whole session on
       // this exit. Retry a few times with backoff, then stay quiet.
       if (_attempts >= 4) return;
-      _retry?.cancel();
-      _retry = Timer(Duration(seconds: 5 * _attempts), () {
-        if (mounted && _key == key) _fetch(key, exitIp);
-      });
+      _scheduleRetry(key, exitIp, Duration(seconds: 5 * _attempts));
+    });
+  }
+
+  void _scheduleRetry(String key, String? exitIp, Duration delay) {
+    _retry?.cancel();
+    _retry = Timer(delay, () {
+      if (!mounted || _key != key) return;
+      // No lookup while the app is hidden or another section is
+      // showing: the request would spend tunnel traffic and battery
+      // on a card nobody can see. Defer without burning an attempt;
+      // the selector rebuild on return does not refetch by itself
+      // because the key is unchanged.
+      if (!widget.controller.uiVisible ||
+          widget.controller.section != AppSection.home) {
+        _scheduleRetry(key, exitIp, const Duration(seconds: 15));
+        return;
+      }
+      _fetch(key, exitIp);
     });
   }
 

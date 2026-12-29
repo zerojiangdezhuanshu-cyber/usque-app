@@ -356,61 +356,93 @@ class _QuickSwitchContentState extends State<_QuickSwitchContent> {
           const SizedBox(height: 12),
         ],
         Flexible(
-          // Lazy: only the rows on screen are built, however many
-          // endpoints the subscription holds.
-          child: ListView.builder(
-            shrinkWrap: true,
-            itemCount: filtered.length + (retained == null ? 0 : 1),
-            itemBuilder: (context, index) {
-              if (retained != null && index == 0) {
-                return ListTile(
-                    key: ValueKey('home-sub-retained-${retained.id}'),
-                    selected: activeId == retained.id,
-                    leading: Icon(
-                      LucideIcons.triangleAlert,
-                      color: statusToneColor(context, StatusTone.warning),
-                    ),
-                    title: Text(retained.primaryLabel(widget.defaultPort)),
-                    subtitle: Text(strings.get('sub_removed_upstream')),
-                    trailing: const Icon(LucideIcons.check, size: 18),
-                    onTap: () => Navigator.of(context).pop(retained.id),
-                );
+          // Truly lazy: a shrinkWrap viewport lays out every row to
+          // measure itself, so a large subscription built hundreds of
+          // tiles on open. Size the viewport to the estimated row
+          // total instead (capped by the sheet/dialog height) and let
+          // ListView.builder build only the visible rows. The estimate
+          // only sizes the viewport; rows keep their natural height
+          // and the list scrolls if they run taller.
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final scaler = MediaQuery.textScalerOf(context);
+              final oneLine = scaler.scale(22) + 16;
+              final twoLine = scaler.scale(40) + 16;
+              var estimated = retained == null
+                  ? 0.0
+                  : (twoLine < 72 ? 72.0 : twoLine);
+              for (final ep in filtered) {
+                estimated += ep.note.isEmpty
+                    ? (oneLine < 56 ? 56.0 : oneLine)
+                    : (twoLine < 72 ? 72.0 : twoLine);
               }
-              final ep = filtered[index - (retained == null ? 0 : 1)];
-              return ListTile(
-                    key: ValueKey('home-sub-ep-${ep.id}'),
-                    selected: ep.id == activeId,
-                    leading: Icon(
-                      ep.id == activeId
-                          ? LucideIcons.circleDot
-                          : ep.pinned
-                          ? LucideIcons.star
-                          : LucideIcons.globe,
-                      size: 18,
-                      color: ep.id == activeId
-                          ? theme.colorScheme.primary
-                          : theme.colorScheme.onSurfaceVariant,
-                    ),
-                    title: Text(
-                      ep.primaryLabel(widget.defaultPort),
-                      textDirection: ep.note.isEmpty ? TextDirection.ltr : null,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: ep.note.isNotEmpty
-                        ? Text(
-                            ep.addressLabel(widget.defaultPort),
-                            textDirection: TextDirection.ltr,
-                            style: UsqueTheme.readout(context, size: 12),
-                          )
-                        : null,
-                    trailing: _trailingRtt(
-                      context,
-                      strings,
-                      probeResults[ep.id],
-                      ep.id == activeId,
-                    ),
-                    onTap: () => Navigator.of(context).pop(ep.id),
+              final cap = constraints.maxHeight;
+              return SizedBox(
+                height: cap.isFinite && cap < estimated ? cap : estimated,
+                child: ListView.builder(
+                  addAutomaticKeepAlives: false,
+                  cacheExtent: 160,
+                  itemCount: filtered.length + (retained == null ? 0 : 1),
+                  itemBuilder: (context, index) {
+                    if (retained != null && index == 0) {
+                      return ListTile(
+                        key: ValueKey('home-sub-retained-${retained.id}'),
+                        selected: activeId == retained.id,
+                        leading: Icon(
+                          LucideIcons.triangleAlert,
+                          color: statusToneColor(
+                            context,
+                            StatusTone.warning,
+                          ),
+                        ),
+                        title: Text(
+                          retained.primaryLabel(widget.defaultPort),
+                        ),
+                        subtitle: Text(strings.get('sub_removed_upstream')),
+                        trailing: const Icon(LucideIcons.check, size: 18),
+                        onTap: () => Navigator.of(context).pop(retained.id),
+                      );
+                    }
+                    final ep = filtered[index - (retained == null ? 0 : 1)];
+                    return ListTile(
+                      key: ValueKey('home-sub-ep-${ep.id}'),
+                      selected: ep.id == activeId,
+                      leading: Icon(
+                        ep.id == activeId
+                            ? LucideIcons.circleDot
+                            : ep.pinned
+                            ? LucideIcons.star
+                            : LucideIcons.globe,
+                        size: 18,
+                        color: ep.id == activeId
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
+                      title: Text(
+                        ep.primaryLabel(widget.defaultPort),
+                        textDirection: ep.note.isEmpty
+                            ? TextDirection.ltr
+                            : null,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: ep.note.isNotEmpty
+                          ? Text(
+                              ep.addressLabel(widget.defaultPort),
+                              textDirection: TextDirection.ltr,
+                              style: UsqueTheme.readout(context, size: 12),
+                            )
+                          : null,
+                      trailing: _trailingRtt(
+                        context,
+                        strings,
+                        probeResults[ep.id],
+                        ep.id == activeId,
+                      ),
+                      onTap: () => Navigator.of(context).pop(ep.id),
+                    );
+                  },
+                ),
               );
             },
           ),

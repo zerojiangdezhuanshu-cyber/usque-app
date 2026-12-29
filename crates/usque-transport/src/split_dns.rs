@@ -4573,7 +4573,7 @@ pub(crate) mod tests {
             }
         }));
         let mut profile = usque_core::Profile::default();
-        let mut resolver = SplitDnsResolver {
+        let resolver = SplitDnsResolver {
             tunnel_channel: None,
             stream_dns: None,
             assigned_ipv4: "172.16.0.2".parse().unwrap(),
@@ -4607,7 +4607,12 @@ pub(crate) mod tests {
             target: ip.to_string(),
             action: usque_core::RoutingAction::Proxy,
         });
-        resolver.policy = Arc::new(policy().with_custom_rules(&profile).unwrap());
+        // Publish on the same policy so the routing revision bumps and the
+        // answer cache cannot serve the previous upstream answer.
+        resolver
+            .policy
+            .publish_routing_update(resolver.policy.prepare_routing_update(&profile).unwrap())
+            .unwrap();
         let response = resolver.handle(&query, QueryTransport::Udp).await;
         assert_eq!(read_u16(&response, 2).unwrap() & 15, 0);
         assert_eq!(
@@ -4620,6 +4625,9 @@ pub(crate) mod tests {
                 .route_ip(ip.into(), Some(1), &resolver.policy),
             GeoRoute::Tunnel
         );
+        // A fresh name bypasses the answer cache so the third upstream
+        // answer (the ULA address) is actually fetched.
+        let query = build_host_query("local.example.cn", 28, 40).unwrap();
         let response = resolver.handle(&query, QueryTransport::Udp).await;
         assert_eq!(
             response_hints(&response, &parse_query(&query).unwrap()).unwrap(),

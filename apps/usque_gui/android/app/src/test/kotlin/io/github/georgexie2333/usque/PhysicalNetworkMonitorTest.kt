@@ -185,4 +185,13 @@ class PhysicalNetworkMonitorTest {
         assertEquals(listOf(2L, 1L), history.retainedGenerations())
         assertNull(history.get(0))
     }
+
+    @Test
+    fun enumerationSweepSlowsDownOnceANetworkIsSelected() {
+        // No usable network: keep the fast recovery cadence.
+        assertEquals(1_000L, periodicSelectionIntervalMillis(false))
+        // Selected: callbacks drive changes, the sweep is only
+        // missed-callback insurance and must not run every second.
+        assertEquals(10_000L, periodicSelectionIntervalMillis(true))
+    }
 }

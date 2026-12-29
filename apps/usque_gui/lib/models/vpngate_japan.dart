@@ -337,7 +337,7 @@ double vpnGateStability(VpnGateServer s) {
     attempts += r?.attempts ?? 0;
     successes += r?.successes ?? 0;
   }
-  if (attempts == 0) {
+  if (attempts <= 0) {
     return switch (s.pool?.vpnStatus) {
       VpnGateProbeStatus.verified => 0.75,
       VpnGateProbeStatus.failed => 0.1,
@@ -345,7 +345,7 @@ double vpnGateStability(VpnGateServer s) {
     };
   }
   // Pool data is remote: corrupt counts must not yield stability > 1.
-  final ok = successes.clamp(0, attempts);
+  final ok = successes < 0 ? 0 : successes.clamp(0, attempts);
   return ((ok + 2) / (attempts + 4)).clamp(0.0, 1.0);
 }
 
@@ -461,7 +461,9 @@ List<VpnGateServer> vpnGateFailoverChain(
       .where((s) =>
           !(reputation?.of(s.ip, s.protocol)?.inCooldown(repNow) ?? false))
       .toList();
-  return (fresh.isEmpty ? eligible : fresh).take(limit).toList();
+  return (fresh.isEmpty ? eligible : fresh)
+      .take(limit < 0 ? 0 : limit)
+      .toList();
 }
 
 /// Country groups (JP/KR/TW/HK first, then others by count), each group
@@ -503,4 +505,140 @@ List<VpnGateCountryGroup> groupVpnGateByCountry(
           ..sort((a, b) => compareVpnGateComposite(a, b, l4: l4))),
       ),
   ];
+}
+
+/// v2.5 志愿者风险提示：VPN Gate 是志愿者共享的出口，运营者能看到
+/// 出口流量元数据（目标地址/时序），明文流量内容也可见；出口 IP 与
+/// 他人共用，账号风控/封禁风险自担。HTTPS 内容仍加密，但不要在
+/// 志愿者出口上登录敏感账号或传明文凭据。
+const String vpnGateVolunteerRiskNote =
+    '⚠️ VPN Gate 为志愿者共享出口：运营者可见出口流量元数据、明文流量，'
+    '出口 IP 与他人共用（账号风控风险）；HTTPS 内容仍加密，'
+    '敏感账号/明文凭据不要走志愿者出口，随时可能下线。';
+
+/// 单节点风险旗标（只读已报告字段，不猜）：未验证/失败、协议未报告、
+/// 会话拥挤、池检测过期、住宅未证实。空列表=无已知旗标（不等于安全）。
+List<String> vpnGateVolunteerRiskFlags(VpnGateServer server,
+    {DateTime? now}) {
+  final flags = <String>[];
+  switch (server.pool?.vpnStatus) {
+    case VpnGateProbeStatus.failed:
+      flags.add('池探测失败');
+    case VpnGateProbeStatus.verified:
+      break;
+    default:
+      flags.add('池探测未验证');
+  }
+  if (server.protocol == null) flags.add('协议未报告（不猜 TCP/UDP）');
+  final sessions = server.sessions;
+  if (sessions != null && sessions >= 30) {
+    flags.add('会话 $sessions 个较拥挤（数据源报告值）');
+  }
+  final checkedAt = server.pool?.checkedAt;
+  final at = now ?? DateTime.now();
+  if (checkedAt == null) {
+    flags.add('池检测时间未报告');
+  } else if (checkedAt.isAfter(at)) {
+    flags.add('池检测时间在未来（时钟/数据源异常，不作新鲜证据）');
+  } else if (at.difference(checkedAt) > const Duration(hours: 24)) {
+    flags.add('池检测已超 24 小时，可能已下线');
+  }
+  if (vpnGateResidentialHint(server) == null) {
+    flags.add('住宅未验证');
+  } else {
+    flags.add('疑似住宅未证实（仅主机名）');
+  }
+  return flags;
+}
+
+/// 排名可解释：复述复合排名的真实依据——池验证档位、本地实测 RTT
+/// 与数据源 ping 的区别、稳定性、本地信誉调整/冷却、协议与住宅
+/// 启发式。只解释，不改排名。
+String vpnGateRankExplanation(
+  VpnGateServer server, {
+  Map<String, int?> measuredRttMs = const {},
+  ChainExitReputationBook? reputation,
+  int? reputationNowMs,
+  bool l4 = false,
+}) {
+  final parts = <String>[];
+  parts.add(switch (server.pool?.vpnStatus) {
+    VpnGateProbeStatus.verified => '池探测已验证（排在未验证前）',
+    VpnGateProbeStatus.failed => '池探测失败（不进一键/故障转移）',
+    _ => '池探测未验证',
+  });
+  if (measuredRttMs.containsKey(server.id)) {
+    final rtt = measuredRttMs[server.id];
+    parts.add(rtt == null
+        ? '本机实测主机 RTT 超时（443 可能被过滤，不判死，排在实测成功后）'
+        : '本机实测主机 RTT ${rtt}ms（排名以此为准）');
+  } else if (server.pingMs != null) {
+    parts.add('数据源 ping ${server.pingMs}ms（非本机视角，仅参考）');
+  } else {
+    parts.add('无 ping 报告');
+  }
+  parts.add('稳定性 ${(vpnGateStability(server) * 100).round()}%'
+      '（池历史折算，最多值 15ms）');
+  final nowMs = reputationNowMs ?? DateTime.now().millisecondsSinceEpoch;
+  final rep = reputation?.of(server.ip, server.protocol);
+  if (rep != null && (rep.successes > 0 || rep.failures > 0)) {
+    parts.add(rep.inCooldown(nowMs)
+        ? '本机信誉冷却中（连续失败 ${rep.consecutiveFailures} 次，有备选时跳过）'
+        : '本机信誉调整 ${rep.adjustmentMs(nowMs).round()}ms'
+            '（成功 ${rep.successes}/失败 ${rep.failures}，负=加分）');
+  }
+  parts.add(switch (server.protocol) {
+    'tcp' => l4 ? 'TCP（L4 可用，排在 UDP 前）' : 'TCP（数据源公开）',
+    'udp' => l4 ? 'UDP（L4 不可用）' : 'UDP（数据源公开）',
+    _ => '协议未报告（不猜）',
+  });
+  parts.add(vpnGateResidentialLabel(server));
+  return parts.join(' · ');
+}
+
+/// 数据源刷新退避（纯逻辑）：自动刷新连续失败时指数退避
+/// 2→4→8→16→30 分钟封顶，避免前台每次打开/每小时都去打已挂的
+/// 数据源；手动刷新不受限（用户明确动作），成功即清零。
+class VpnGateRefreshBackoff {
+  int _failures = 0;
+  int? _nextAutoAtMs;
+
+  int get failures => _failures;
+  int? get nextAutoAtMs => _nextAutoAtMs;
+
+  static int delayMinutesFor(int failures) {
+    if (failures <= 0) return 0;
+    var minutes = 2;
+    for (var i = 1; i < failures && minutes < 30; i++) {
+      minutes *= 2;
+    }
+    return minutes > 30 ? 30 : minutes;
+  }
+
+  void recordFailure(int nowMs) {
+    _failures++;
+    _nextAutoAtMs = nowMs + delayMinutesFor(_failures) * 60 * 1000;
+  }
+
+  void recordSuccess() {
+    _failures = 0;
+    _nextAutoAtMs = null;
+  }
+
+  bool allowsAuto(int nowMs) =>
+      _nextAutoAtMs == null || nowMs >= _nextAutoAtMs!;
+
+  int remainingSeconds(int nowMs) {
+    final next = _nextAutoAtMs;
+    if (next == null || nowMs >= next) return 0;
+    return (next - nowMs + 999) ~/ 1000;
+  }
+
+  String? noteZh(int nowMs) {
+    final remain = remainingSeconds(nowMs);
+    if (remain <= 0) return null;
+    final mins = (remain / 60).ceil();
+    return '数据源刷新连续失败 $_failures 次，自动刷新退避中'
+        '（约 $mins 分钟后恢复，手动刷新仍可，现有列表继续可用）。';
+  }
 }

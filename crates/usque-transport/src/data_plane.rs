@@ -588,6 +588,7 @@ impl DataPlaneRuntime {
                 services,
             )?);
         }
+        let mut gate_failures = 0u32;
         loop {
             if continuous
                 && !matches!(
@@ -635,10 +636,15 @@ impl DataPlaneRuntime {
                         && failure.action() != usque_core::FailureAction::Stop
                         && failure.code != usque_core::TransportFailureCode::EndpointPinMismatch
                     {
+                        gate_failures = gate_failures.saturating_add(1);
                         tokio::select! {
                             biased;
                             _ = cancellation.cancelled() => { runtime.shutdown().await; return Err(TransportError::TunnelClosed); },
-                            _ = tokio::time::sleep(usque_core::recovery::RETRY_INTERVAL) => {},
+                            // Fast ~1 s retries first, then back off to
+                            // the 5 s transport ceiling: a continuous
+                            // gate must not re-run its whole install
+                            // every second through a long outage.
+                            _ = tokio::time::sleep(usque_core::recovery::supervisor_retry_delay(gate_failures)) => {},
                         }
                         continue;
                     }

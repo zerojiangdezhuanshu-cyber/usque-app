@@ -642,13 +642,16 @@ WarpBuffSettings warpBuffPreset(String id, WarpBuffSettings cur) {
     'china' => 'antiblock',
     _ => id,
   };
-  final base = const WarpBuffSettings()
-      .copyWith(useMode: cur.useMode, sameCountry: cur.sameCountry, preset: mapped);
+  final base = const WarpBuffSettings().copyWith(
+      useMode: cur.useMode, sameCountry: cur.sameCountry, preset: mapped,
+      failover: cur.failover, watchdog: cur.watchdog,
+      autoFailover: cur.autoFailover, autoReconnect: cur.autoReconnect,
+      sticky: cur.sticky);
   return switch (mapped) {
     'speed' => base.copyWith(preferH3: true, masqueConnections: 8,
         mtu: 1400, congestion: 'bbr3', speedStreams: 8),
     'latency' => base.copyWith(parallel: 16, masqueConnections: 4,
-        mtu: 1360, congestion: 'bbr3', sticky: false),
+        mtu: 1360, congestion: 'bbr3'),
     'antiblock' => base.copyWith(preferH2: true, prefer443: true,
         masqueConnections: 4, mtu: 1360, congestion: 'bbr3'),
     'stable' => base.copyWith(masqueConnections: 4, mtu: 1360,
@@ -1224,4 +1227,160 @@ bool warpQuicResponseValid({
     return v;
   }
   return norm(sourceAddress) == norm(targetAddress);
+}
+
+/// v2.5 猎取阶段：流水线真实阶段名（核心集→扩扫→放宽补扫→收尾），
+/// 界面进度与取消都以此为准，不再只有「已测 N/总数」一个数字。
+enum WarpHuntStage {
+  core('核心集快筛+精测'),
+  expand('扩扫剩余候选'),
+  relaxed('放宽超时补扫核心集'),
+  finishing('收尾排名'),
+  cancelled('已取消'),
+  done('已完成');
+
+  const WarpHuntStage(this.labelZh);
+  final String labelZh;
+}
+
+/// 一轮猎取的可解释进度（纯值对象）：快筛已测/候选总数、已精测
+/// （trace+多采样）个数、四国达标个数、用时。取消后保留已精测
+/// 结果展示，但不写入缓存冒充完整一轮（界面层执行）。
+class WarpHuntProgress {
+  const WarpHuntProgress({
+    required this.stage,
+    required this.scanned,
+    required this.total,
+    required this.verified,
+    required this.qualified,
+    required this.elapsedMs,
+  });
+  final WarpHuntStage stage;
+  final int scanned;
+  final int total;
+  final int verified;
+  final int qualified;
+  final int elapsedMs;
+
+  double get fraction =>
+      total <= 0 ? 0 : (scanned / total).clamp(0.0, 1.0).toDouble();
+
+  String summaryZh({required String scope, required int targetMs}) =>
+      '${stage.labelZh} · 已快筛 $scanned/$total'
+      '（${(fraction * 100).round()}%）· 已精测 $verified 个 · '
+      '$scope ≤${targetMs}ms 达标 $qualified 个 · '
+      '${(elapsedMs / 1000).toStringAsFixed(1)}s';
+}
+
+/// 排名可解释：这个节点为什么排在这里/为什么没达标。只复述实测
+/// 事实（trace colo、中位/平均/抖动/丢包、QUIC 实测、端口、Buff
+/// 调整量），不引入新评分、不假标国家。
+String warpRankExplanation(
+  WarpEndpointProbe p, {
+  required String? colo,
+  required WarpBuffSettings settings,
+}) {
+  final parts = <String>[];
+  final country = warpCountryOfColo(colo);
+  parts.add(country == null
+      ? '机房 ${warpColoLabel(colo)}（非日韩台港或未确认，不进四国排名）'
+      : '机房 ${warpColoLabel(colo)}（trace 实测）');
+  if (p.avgMs == null) {
+    parts.add('精测不可达（丢包 ${p.lossPercent}%）');
+  } else {
+    parts.add('最低 ${p.minMs}ms · 中位 ${p.medianMs}ms · 平均 ${p.avgMs}ms'
+        ' · 抖动 ${p.jitterMs}ms · 丢包 ${p.lossPercent}%');
+  }
+  parts.add(p.quicOk
+      ? 'QUIC 实测有响应（H3）'
+      : p.candidate.h3
+          ? 'QUIC 未响应（实际走 H2）'
+          : '仅 H2');
+  parts.add(p.candidate.port == 443
+      ? '443 主端口'
+      : '${p.candidate.port} 备用端口（保命用，排名让位 443）');
+  if (warpIsQualified(p, settings.targetMs) && country != null) {
+    parts.add('⚡达标 ≤${settings.targetMs}ms（最低/中位/平均/丢包全过）');
+  } else {
+    final reasons = <String>[];
+    if (p.probedViaTunnel) reasons.add('隧道内探测不算达标');
+    if (!p.endpointSelectable) reasons.add('.1 且 QUIC 未通不可选');
+    final cap = settings.targetMs +
+        (settings.targetMs ~/ 5 > 5 ? settings.targetMs ~/ 5 : 5);
+    if (p.minMs != null && p.minMs! > settings.targetMs) {
+      reasons.add('最低 ${p.minMs}ms>${settings.targetMs}ms');
+    }
+    if (p.medianMs != null && p.medianMs! > cap) {
+      reasons.add('中位 ${p.medianMs}ms>$cap ms');
+    }
+    if (p.avgMs != null && p.avgMs! > cap) {
+      reasons.add('平均 ${p.avgMs}ms>$cap ms');
+    }
+    if (p.lossPercent > 20) reasons.add('丢包 ${p.lossPercent}%>20%');
+    if (reasons.isNotEmpty) parts.add('未达标：${reasons.join('、')}');
+  }
+  final adjust = warpBuffAdjust(p, settings);
+  if (adjust != 0) {
+    parts.add('Buff 偏好调整 ${adjust > 0 ? '+' : ''}${adjust.round()} 分'
+        '（越低越靠前）');
+  }
+  parts.add(p.verificationBadge);
+  return parts.join(' · ');
+}
+
+/// WARP 会话健康（纯判定）：把看门狗内部计数翻译成人话——健康/
+/// 劣化观察/冷却中/断开待重连/未连接。只描述，不触发动作
+/// （动作仍由 warpWatchdogDecide 决定）。
+class WarpSessionHealth {
+  const WarpSessionHealth(this.level, this.labelZh, this.detailZh);
+  final String level; // healthy/degraded/cooldown/down/idle
+  final String labelZh;
+  final String detailZh;
+}
+
+WarpSessionHealth warpSessionHealth({
+  required bool expectConnected,
+  required bool isConnected,
+  required bool isError,
+  required WarpBuffSettings settings,
+  int? currentAvgMs,
+  int jitterMs = 0,
+  int lossPercent = 0,
+  int consecutiveBad = 0,
+  int cooldownSecondsRemaining = 0,
+}) {
+  if (!expectConnected && !isConnected) {
+    return const WarpSessionHealth(
+        'idle', '未连接', '连接后看门狗开始健康检查（本页开启期间）。');
+  }
+  if (isError || !isConnected) {
+    return WarpSessionHealth(
+        'down',
+        '连接中断',
+        settings.watchdog && settings.autoReconnect
+            ? '看门狗将自动重连；反复中断先换节点或换网络。'
+            : '自动重连未开，手动重连或换节点。');
+  }
+  if (cooldownSecondsRemaining > 0) {
+    return WarpSessionHealth('cooldown', '动作冷却中',
+        '刚重连/切换过，冷却 ${cooldownSecondsRemaining}s 内不再动作防来回跳。');
+  }
+  final degraded = (currentAvgMs != null &&
+          warpCurrentDegraded(currentAvgMs, jitterMs, lossPercent, settings)) ||
+      lossPercent >= 40 ||
+      jitterMs > 80;
+  if (degraded) {
+    return WarpSessionHealth(
+        'degraded',
+        '当前节点劣化',
+        '平均 ${currentAvgMs ?? '不可达'}ms · 抖动 ${jitterMs}ms · '
+            '丢包 $lossPercent%（连续劣化 $consecutiveBad 轮，'
+            '达阈值后备用先复测再切）。');
+  }
+  return WarpSessionHealth(
+      'healthy',
+      '健康',
+      currentAvgMs == null
+          ? '隧道已连接，暂无本轮采样。'
+          : '当前平均 ${currentAvgMs}ms · 抖动 ${jitterMs}ms · 丢包 $lossPercent%。');
 }

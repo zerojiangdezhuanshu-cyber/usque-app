@@ -291,6 +291,23 @@ impl Fixture {
             bypass_domains: vec!["direct.test".into()],
             ..Default::default()
         };
+        // Strict LAN rejects loopback destinations by default; the fixture
+        // echo server is loopback, so explicitly proxy the address (tunnel
+        // cases) while direct.test stays explicitly direct (hint cases).
+        profile.routing.rules = vec![
+            usque_core::RoutingRule {
+                id: uuid::Uuid::new_v4(),
+                kind: usque_core::RoutingMatch::Domain,
+                target: "direct.test".into(),
+                action: usque_core::RoutingAction::Direct,
+            },
+            usque_core::RoutingRule {
+                id: uuid::Uuid::new_v4(),
+                kind: usque_core::RoutingMatch::Cidr,
+                target: "127.0.0.1".into(),
+                action: usque_core::RoutingAction::Proxy,
+            },
+        ];
         profile.frontends.tunnel = true;
         let policy = Arc::new(
             GeoDirectPolicy::disabled()

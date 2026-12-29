@@ -30,6 +30,32 @@ pub fn retry_backoff(attempt: u32) -> Duration {
     Duration::from_secs(base_secs) + Duration::from_millis(jitter_ms)
 }
 
+/// Transport-supervisor retry ceiling. The in-process supervisors own a
+/// live TUN/proxy intent and can be woken instantly by a physical-network
+/// event or an explicit recovery request, so their timer only bounds how
+/// long recovery waits when no event arrives. A fixed 1 s cadence re-ran
+/// the full endpoint race (dozens of H3 Initials plus H2 SYNs) every
+/// second for hours on a blocked path: radio/battery drain and a
+/// metronome fingerprint that invites carrier/edge rate limiting, which
+/// then also slows the eventual recovery. Backing off to this ceiling
+/// cuts long-outage dial volume roughly fivefold while the worst added
+/// recovery delay stays at a few seconds; event wakeups are unaffected.
+pub const TRANSPORT_RETRY_MAX_DELAY: Duration = Duration::from_secs(5);
+
+/// Delay before a transport supervisor's next dial, given how many
+/// consecutive dials (or short-lived sessions) have already failed.
+/// Zero failures dial immediately; the first three failures keep the
+/// ~1 s fast-recovery cadence, then `retry_backoff` grows to
+/// `TRANSPORT_RETRY_MAX_DELAY` instead of the 30 s ceiling used by the
+/// outer continuous-connection worker.
+pub fn supervisor_retry_delay(consecutive_failures: u32) -> Duration {
+    if consecutive_failures == 0 {
+        Duration::ZERO
+    } else {
+        retry_backoff(consecutive_failures).min(TRANSPORT_RETRY_MAX_DELAY)
+    }
+}
+
 fn jitter_ms(attempt: u32) -> u64 {
     static SEED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     let seed = *SEED.get_or_init(|| {
@@ -98,6 +124,27 @@ mod tests {
         }
         // 确定性：同一 attempt 多次调用结果一致。
         assert_eq!(retry_backoff(5), retry_backoff(5));
+    }
+
+    #[test]
+    fn supervisor_retry_is_immediate_then_fast_then_capped_at_five_seconds() {
+        assert_eq!(supervisor_retry_delay(0), Duration::ZERO);
+        for failures in 1..=3 {
+            let delay = supervisor_retry_delay(failures);
+            assert!(delay >= Duration::from_secs(1), "failures {failures}");
+            assert!(delay <= Duration::from_millis(1_100), "failures {failures}");
+        }
+        // Growth past the fast tier, never past the transport ceiling,
+        // even for an unbounded failure count.
+        assert!(supervisor_retry_delay(4) >= Duration::from_secs(2));
+        assert!(supervisor_retry_delay(5) >= Duration::from_secs(4));
+        for failures in [6, 7, 8, 100, u32::MAX] {
+            assert_eq!(
+                supervisor_retry_delay(failures),
+                TRANSPORT_RETRY_MAX_DELAY,
+                "failures {failures}"
+            );
+        }
     }
 
     #[test]

@@ -1,8 +1,10 @@
 package io.github.georgexie2333.usque
 
 import android.annotation.SuppressLint
+import android.app.Notification
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.IpPrefix
@@ -81,6 +83,13 @@ class UsqueVpnService : VpnService() {
 
         private const val NATIVE_STATUS_INTERVAL_MILLIS = 1_000L
         private const val PHYSICAL_NETWORK_WAIT_MILLIS = 8_000L
+
+        // Extreme-mode wake lock is held with a timeout and renewed
+        // while the connection is wanted, never acquired indefinitely:
+        // if every release path were somehow missed, the lock still
+        // expires instead of draining the battery until reboot.
+        private const val WAKE_LOCK_TIMEOUT_MILLIS = 10L * 60L * 1_000L
+        private const val WAKE_LOCK_RENEW_MILLIS = WAKE_LOCK_TIMEOUT_MILLIS / 2
         private const val SPLIT_DNS_IPV4 = "198.18.0.1"
         private const val SPLIT_DNS_IPV6 = "fd00::1"
         internal const val RECOVERY_PREFERENCES = "usque_vpn_recovery_v1"
@@ -117,6 +126,7 @@ class UsqueVpnService : VpnService() {
         )
     private val tunnel = AtomicReference<ParcelFileDescriptor?>()
     private var extremeWakeLock: PowerManager.WakeLock? = null
+    private val wakeLockRenewal = Runnable { syncWakeLock(renew = true) }
     private val nativeRuntimeActive = AtomicBoolean()
     private var nativeNetworkGeneration = 0L
     private val nativeStops = NativeStopTracker()
@@ -665,21 +675,31 @@ class UsqueVpnService : VpnService() {
      * tunnel is gone; re-acquired on every beginConnection, including
      * tile/boot/always-on starts that never open the UI.
      */
-    private fun syncWakeLock() {
+    private fun syncWakeLock(renew: Boolean = false) {
         val desired =
             runCatching { recoveryPreferences.getBoolean(WAKE_LOCK_DESIRED, false) }
                 .getOrDefault(false)
-        if (desired && activeProfileJson.get() != null) {
-            if (extremeWakeLock?.isHeld != true) {
-                extremeWakeLock =
-                    runCatching {
+        if (desired && activeProfileJson.get() != null && !destroyed) {
+            val held = extremeWakeLock?.isHeld == true
+            if (!held || renew) {
+                // Re-acquiring a non-reference-counted lock with a fresh
+                // timeout extends the hold without a release gap. Keep
+                // the lock object even if an acquire throws, so a held
+                // lock always stays releasable.
+                val lock =
+                    extremeWakeLock ?: runCatching {
                         (getSystemService(POWER_SERVICE) as PowerManager)
                             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "zero:extreme")
-                            .apply {
-                                setReferenceCounted(false)
-                                acquire()
-                            }
+                            .apply { setReferenceCounted(false) }
                     }.getOrNull()
+                extremeWakeLock = lock
+                if (lock != null) {
+                    val _ = runCatching { lock.acquire(WAKE_LOCK_TIMEOUT_MILLIS) }
+                }
+            }
+            if (extremeWakeLock?.isHeld == true) {
+                mainHandler.removeCallbacks(wakeLockRenewal)
+                mainHandler.postDelayed(wakeLockRenewal, WAKE_LOCK_RENEW_MILLIS)
             }
         } else {
             releaseWakeLock()
@@ -687,7 +707,13 @@ class UsqueVpnService : VpnService() {
     }
 
     private fun releaseWakeLock() {
-        extremeWakeLock?.let { if (it.isHeld) it.release() }
+        mainHandler.removeCallbacks(wakeLockRenewal)
+        // The timeout may have expired between the isHeld check and
+        // release(); a non-reference-counted lock throws on an
+        // unmatched release, which must never crash disconnect.
+        extremeWakeLock?.let { lock ->
+            val _ = runCatching { if (lock.isHeld) lock.release() }
+        }
         extremeWakeLock = null
     }
 
@@ -777,7 +803,7 @@ class UsqueVpnService : VpnService() {
         diagnosticProbes.cancel()
         if (profileJson.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES) {
             sessionNetworkRecovery.cancel()
-            startForeground(
+            promoteForeground(
                 VpnNotificationController.NOTIFICATION_ID,
                 notifications.build(AndroidLocaleController.getString(this, R.string.vpn_notif_invalid_profile)),
             )
@@ -809,7 +835,7 @@ class UsqueVpnService : VpnService() {
                 Triple(VpnReconfigure.canonicalMode(tunnelEnabled), tunnelEnabled, parsedVpnProfile)
             } catch (error: Exception) {
                 sessionNetworkRecovery.cancel()
-                startForeground(
+                promoteForeground(
                     VpnNotificationController.NOTIFICATION_ID,
                     notifications.build(
                         AndroidLocaleController.getString(this, R.string.vpn_notif_invalid_network_profile),
@@ -841,7 +867,7 @@ class UsqueVpnService : VpnService() {
                 .commit()
         ) {
             sessionNetworkRecovery.cancel()
-            startForeground(
+            promoteForeground(
                 VpnNotificationController.NOTIFICATION_ID,
                 notifications.build(
                     AndroidLocaleController.getString(this, R.string.vpn_notif_recovery_unavailable),
@@ -901,7 +927,7 @@ class UsqueVpnService : VpnService() {
             errorType = null,
             context = previousLogContext.replacementRequest(generation, networkMonitor.generation()),
         )
-        startForeground(
+        promoteForeground(
             VpnNotificationController.NOTIFICATION_ID,
             notifications.build(notifications.copyFor("preparing")),
         )
@@ -2174,6 +2200,7 @@ class UsqueVpnService : VpnService() {
         broadcastSnapshot()
         request?.let(::replyWithSnapshot)
         stopForeground(STOP_FOREGROUND_REMOVE)
+        notifications.invalidate()
 
         // Joining the native Tokio thread is cleanup, not part of the user
         // visible disconnect. Java's TUN handle and the cancellation gate are
@@ -2278,6 +2305,7 @@ class UsqueVpnService : VpnService() {
                                     broadcastSnapshot()
                                     replyWithSnapshot(request)
                                     stopForeground(STOP_FOREGROUND_REMOVE)
+                                    notifications.invalidate()
                                     stopStartedSelf()
                                 }
                             }
@@ -3388,6 +3416,27 @@ class UsqueVpnService : VpnService() {
 
     private fun updateNotification() {
         notifications.update(notifications.copyFor(snapshotState))
+    }
+
+    /**
+     * Promote to the foreground with the manifest's specialUse type
+     * stated explicitly on Android 14+, where the type is enforced
+     * against the FOREGROUND_SERVICE_SPECIAL_USE permission; older
+     * releases take the type from the manifest declaration.
+     */
+    private fun promoteForeground(
+        notificationId: Int,
+        notification: Notification,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                notificationId,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(notificationId, notification)
+        }
     }
 
     private fun updateLocale(catalogId: String?) {

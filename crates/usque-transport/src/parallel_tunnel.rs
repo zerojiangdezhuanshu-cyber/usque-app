@@ -1,13 +1,17 @@
 //! Bounded, flow-pinned CONNECT-IP connections. A failed member degrades
-//! the set to the survivors (flows re-pin only off the dead lane); the
-//! supervisor owns recovery only when the last member is gone. With the
-//! default of eight members, all-or-nothing made pool survival the
-//! product of eight independent survivals. Routing adaptively
-//! activates 2..=members of the surviving lanes by offered load (see
+//! the set to the survivors (flows re-pin only off the dead lane) and,
+//! when a replenisher is installed, is redialed in the background with
+//! backoff so a long-lived pool returns to its configured width instead
+//! of shrinking monotonically until the last member dies. The supervisor
+//! owns recovery only when the last member is gone. With the default of
+//! eight members, all-or-nothing made pool survival the product of
+//! eight independent survivals. Routing adaptively activates
+//! 2..=members of the surviving lanes by offered load (see
 //! `LaneScaler`); inactive members stay connected.
 use std::collections::HashMap;
-use std::future::poll_fn;
+use std::future::{Future, poll_fn};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::{Duration, Instant};
@@ -38,6 +42,28 @@ const FRAGMENT_IDLE: Duration = Duration::from_secs(60);
 /// the caller's packet-send timeout so a congested-but-healthy batch is
 /// not converted into a whole-tunnel reconnect by an unrelated death.
 const MEMBER_DEATH_SEND_GRACE: Duration = Duration::from_secs(5);
+/// Delay before the first replenishment dial after a member death (or a
+/// degraded start). Long enough that a dying path is not instantly
+/// redialed, short enough that the pool is whole again within a couple
+/// of seconds of a transient loss. Later failures back off through
+/// `usque_core::recovery::supervisor_retry_delay` (1 s fast tier, 5 s
+/// ceiling); one dial at a time, so replenishment never bursts.
+const REPLENISH_FIRST_DELAY: Duration = Duration::from_secs(1);
+/// Stagger between successful replenishment dials when several lanes
+/// are missing, matching the startup member stagger's intent.
+const REPLENISH_STAGGER: Duration = Duration::from_millis(250);
+
+/// Redials one pool member on the proven endpoint/transport. The
+/// cancellation token is the pool manager's: a dial must stop when the
+/// pool stops. Returning a nested pool or another transport is a
+/// contract violation and the member is rejected.
+pub(crate) type LaneReplenisher = Arc<
+    dyn Fn(
+            CancellationToken,
+        ) -> Pin<Box<dyn Future<Output = Result<MasqueTunnel, TransportError>> + Send>>
+        + Send
+        + Sync,
+>;
 const MAX_LANES: usize = usque_core::MAX_MASQUE_CONNECTIONS as usize;
 
 /// Adaptive lane activation bounds. The configured member count stays
@@ -246,7 +272,7 @@ fn allowed_families<'a>(
 
 /// Conservative path over surviving members without cloning their states.
 fn survivor_path(
-    controls: &[watch::Receiver<PeerNetworkState>],
+    controls: &[Option<watch::Receiver<PeerNetworkState>>],
     alive: &[bool],
     transport: Transport,
     family: AddressFamily,
@@ -259,7 +285,7 @@ fn survivor_path(
         ipv6_available: true,
     };
     for (control, alive) in controls.iter().zip(alive) {
-        if *alive {
+        if *alive && let Some(control) = control {
             path = apply_peer_network_state(path, &control.borrow(), addresses.0, addresses.1);
         }
     }
@@ -328,6 +354,10 @@ pub(crate) struct ParallelTunnel {
     control: watch::Sender<PeerNetworkState>,
     budget: watch::Sender<Option<H3PacketBudget>>,
     budgets: Vec<Option<watch::Receiver<Option<H3PacketBudget>>>>,
+    /// Configured pool width. May exceed the initial member count when
+    /// startup extras degraded; the manager replenishes up to it.
+    target_members: usize,
+    replenisher: Option<LaneReplenisher>,
 }
 
 impl ParallelTunnel {
@@ -342,6 +372,7 @@ impl ParallelTunnel {
         // Aligned with members so a dead member's budget stops
         // constraining the survivors.
         let budgets: Vec<_> = members.iter().map(MasqueTunnel::packet_budget).collect();
+        let target_members = members.len();
         Self {
             control: watch::channel(control_for(path, addresses)).0,
             budget: watch::channel(minimum_budget(budgets.iter().flatten())).0,
@@ -349,7 +380,28 @@ impl ParallelTunnel {
             family,
             addresses,
             budgets,
+            target_members,
+            replenisher: None,
         }
+    }
+
+    /// Installs background lane replenishment up to `target_members`
+    /// (the configured width, at least the initial member count).
+    /// Without this the pool only ever shrinks: one transient member
+    /// loss permanently costs throughput and redundancy, and a pool
+    /// that started degraded never recovers its width.
+    pub(crate) fn with_replenisher(
+        mut self,
+        target_members: usize,
+        replenisher: LaneReplenisher,
+    ) -> Self {
+        assert!(
+            (self.members.len()..=MAX_LANES).contains(&target_members),
+            "replenishment target must cover the initial members within the lane cap"
+        );
+        self.target_members = target_members;
+        self.replenisher = Some(replenisher);
+        self
     }
 
     pub(crate) fn transport(&self) -> Transport {
@@ -395,94 +447,64 @@ impl ParallelTunnel {
         Option<watch::Receiver<PeerNetworkState>>,
     ) {
         let transport = self.transport();
+        let target_members = self.target_members;
+        let replenisher = self.replenisher;
         let cancel = CancellationToken::new();
         let (outgoing, commands) = mpsc::channel(PACKET_BATCH_CHANNEL_CAPACITY);
         let (incoming, receive) = mpsc::channel(PACKET_BATCH_CHANNEL_CAPACITY);
         let control_updates = self.control.subscribe();
         let mut children = JoinSet::new();
         let mut child_kinds: HashMap<tokio::task::Id, ChildKind> = HashMap::new();
-        let mut sends = Vec::new();
-        let mut controls = Vec::new();
-        let mut aborts = Vec::new();
+        // Fixed slots up to the configured width: a dead lane's slot is
+        // reused by its replacement, so indices (and survivor flow
+        // pinning) stay stable and the pool cannot grow without bound
+        // over a long connection.
+        let mut sends: Vec<Option<MasqueSendHalf>> = Vec::with_capacity(target_members);
+        let mut controls: Vec<Option<watch::Receiver<PeerNetworkState>>> =
+            Vec::with_capacity(target_members);
+        let mut aborts: Vec<Option<AbortHandle>> = Vec::with_capacity(target_members);
+        let mut budgets: Vec<Option<watch::Receiver<Option<H3PacketBudget>>>> =
+            Vec::with_capacity(target_members);
         let changed = Arc::new(Notify::new());
         for (index, member) in self.members.into_iter().enumerate() {
-            let (send, mut read, driver, control) = member.into_parts();
-            sends.push(send);
-            let control = control.expect("CONNECT-IP member has control state");
-            controls.push(control.clone());
-            aborts.push(driver.abort_handle());
-            let handle =
-                children.spawn(async move { (ChildKind::Member(index), driver.wait().await) });
-            child_kinds.insert(handle.id(), ChildKind::Member(index));
-            let child_cancel = cancel.clone();
-            let incoming = incoming.clone();
-            let handle = children.spawn(async move {
-                let result = loop {
-                    let batch = tokio::select! {
-                        biased;
-                        _ = child_cancel.cancelled() => break Ok(()),
-                        batch = read.receive_batch() => match batch {
-                            Ok(batch) => batch,
-                            Err(error) => break Err(error),
-                        },
-                    };
-                    tokio::select! {
-                        biased;
-                        _ = child_cancel.cancelled() => break Ok(()),
-                        result = incoming.send(batch) => {
-                            if result.is_err() {
-                                break Err(TransportError::TunnelClosed);
-                            }
-                        }
-                    }
-                };
-                (ChildKind::Member(index), result)
-            });
-            child_kinds.insert(handle.id(), ChildKind::Member(index));
-            let changed = changed.clone();
-            let child_cancel = cancel.clone();
-            children.spawn(async move {
-                let mut control = Some(control);
-                loop {
-                    tokio::select! {
-                        biased;
-                        _ = child_cancel.cancelled() => break,
-                        result = watch_change(&mut control) => {
-                            if result.is_err() { control = None; }
-                            changed.notify_one();
-                        }
-                    }
-                }
-                (ChildKind::Watch, Ok(()))
-            });
+            let slot = spawn_member_children(
+                &mut children,
+                &mut child_kinds,
+                &incoming,
+                &changed,
+                &cancel,
+                index,
+                member,
+            );
+            sends.push(Some(slot.send));
+            controls.push(Some(slot.control));
+            aborts.push(Some(slot.abort));
+            budgets.push(slot.budget);
         }
-        for budget in self.budgets.iter().flatten() {
-            let mut source = Some(budget.clone());
-            let changed = changed.clone();
-            let child_cancel = cancel.clone();
-            children.spawn(async move {
-                loop {
-                    tokio::select! {
-                        biased;
-                        _ = child_cancel.cancelled() => break,
-                        result = watch_change(&mut source) => {
-                            if result.is_err() { source = None; }
-                            changed.notify_one();
-                        }
-                    }
-                }
-                (ChildKind::Watch, Ok(()))
-            });
+        while sends.len() < target_members {
+            sends.push(None);
+            controls.push(None);
+            aborts.push(None);
+            budgets.push(None);
         }
-        drop(incoming);
         let manager_cancel = cancel.clone();
         let task = tokio::spawn(async move {
             let mut router = FlowRouter::new(sends.len());
             let mut commands = commands;
-            let mut alive = vec![true; sends.len()];
+            let mut alive: Vec<bool> = sends.iter().map(Option::is_some).collect();
             let mut lane_scaler = LaneScaler::new(Instant::now());
             let mut first_failure: Option<TransportError> = None;
             let mut published_path: Option<RuntimePath> = None;
+            // Replenishment state: at most one dial in flight, failures
+            // back off, and a terminal/pin failure disables it (the
+            // supervisor owns those recoveries; redialing them in a
+            // loop would only hammer the endpoint).
+            let mut replenisher = replenisher;
+            let mut replenish_at: Option<tokio::time::Instant> = None;
+            let mut replenish_failures = 0u32;
+            let mut dialing = false;
+            let mut dial_abort: Option<AbortHandle> = None;
+            let (dial_tx, mut dial_rx) = mpsc::channel::<Result<MasqueTunnel, TransportError>>(1);
             let result = loop {
                 // Control and budget are conservative over survivors only;
                 // a dead member must not restrict the rest forever.
@@ -498,7 +520,7 @@ impl ParallelTunnel {
                 }
                 self.budget.send_if_modified(|state| {
                     let next = minimum_budget(
-                        self.budgets
+                        budgets
                             .iter()
                             .zip(&alive)
                             .filter(|(_, alive)| **alive)
@@ -511,16 +533,121 @@ impl ParallelTunnel {
                         true
                     }
                 });
+                if replenisher.is_some()
+                    && !dialing
+                    && replenish_at.is_none()
+                    && alive.iter().filter(|alive| **alive).count() < target_members
+                {
+                    let delay = if replenish_failures == 0 {
+                        REPLENISH_FIRST_DELAY
+                    } else {
+                        usque_core::recovery::supervisor_retry_delay(replenish_failures)
+                    };
+                    replenish_at = Some(tokio::time::Instant::now() + delay);
+                }
                 tokio::select! {
                     biased;
                     _ = manager_cancel.cancelled() => break Ok(()),
+                    _ = tokio::time::sleep_until(
+                        replenish_at.unwrap_or_else(tokio::time::Instant::now),
+                    ), if replenish_at.is_some() && !dialing => {
+                        replenish_at = None;
+                        if let Some(replenisher) = &replenisher {
+                            dialing = true;
+                            let replenisher = Arc::clone(replenisher);
+                            let dial_tx = dial_tx.clone();
+                            let dial_cancel = manager_cancel.child_token();
+                            let handle = tokio::spawn(async move {
+                                let result = replenisher(dial_cancel).await;
+                                let _ = dial_tx.send(result).await;
+                            });
+                            dial_abort = Some(handle.abort_handle());
+                        }
+                    },
+                    result = dial_rx.recv(), if dialing => {
+                        dialing = false;
+                        dial_abort = None;
+                        match result {
+                            Some(Ok(member))
+                                if member.transport() == transport
+                                    && !matches!(member, MasqueTunnel::Parallel(_))
+                                    && crate::endpoint_race::RaceConnection::is_alive(&member) =>
+                            {
+                                member.activate_network_quality();
+                                let lane = alive
+                                    .iter()
+                                    .position(|alive| !*alive)
+                                    .expect("a dial only starts with a free slot");
+                                let slot = spawn_member_children(
+                                    &mut children,
+                                    &mut child_kinds,
+                                    &incoming,
+                                    &changed,
+                                    &manager_cancel,
+                                    lane,
+                                    member,
+                                );
+                                sends[lane] = Some(slot.send);
+                                controls[lane] = Some(slot.control);
+                                aborts[lane] = Some(slot.abort);
+                                budgets[lane] = slot.budget;
+                                alive[lane] = true;
+                                replenish_failures = 0;
+                                tracing::info!(
+                                    lane,
+                                    alive = alive.iter().filter(|alive| **alive).count(),
+                                    target = target_members,
+                                    "parallel MASQUE member replenished"
+                                );
+                                if alive.iter().filter(|alive| **alive).count()
+                                    < target_members
+                                {
+                                    replenish_at = Some(
+                                        tokio::time::Instant::now() + REPLENISH_STAGGER,
+                                    );
+                                }
+                            }
+                            Some(Ok(member)) => {
+                                // Wrong transport, nested pool, or dead
+                                // on arrival: never route over it.
+                                crate::endpoint_race::shutdown_bounded(member).await;
+                                replenish_failures = replenish_failures.saturating_add(1);
+                                tracing::warn!(
+                                    failures = replenish_failures,
+                                    "parallel MASQUE replenishment member rejected"
+                                );
+                            }
+                            Some(Err(error)) => {
+                                replenish_failures = replenish_failures.saturating_add(1);
+                                let decision = crate::recovery_policy::RecoveryDecision::for_failure(
+                                    &error.failure(None, None),
+                                );
+                                if decision != crate::recovery_policy::RecoveryDecision::Retry {
+                                    replenisher = None;
+                                    tracing::warn!(
+                                        %error,
+                                        "parallel MASQUE replenishment disabled; supervisor owns this failure"
+                                    );
+                                } else {
+                                    tracing::debug!(
+                                        %error,
+                                        failures = replenish_failures,
+                                        "parallel MASQUE replenishment dial failed; backing off"
+                                    );
+                                }
+                            }
+                            None => {
+                                replenish_failures = replenish_failures.saturating_add(1);
+                            }
+                        }
+                    },
                     child = children.join_next() => {
                         if let Some(error) = note_child_exit(
                             child,
                             &child_kinds,
                             &mut alive,
                             &mut sends,
-                            &aborts,
+                            &mut aborts,
                             &mut first_failure,
                         ) {
                             break Err(error);
@@ -646,7 +773,7 @@ impl ParallelTunnel {
                             if first_failure.is_none() {
                                 first_failure = Some(TransportError::TunnelClosed);
                             }
-                            mark_member_dead(lane, &mut alive, &mut sends, &aborts, &error);
+                            mark_member_dead(lane, &mut alive, &mut sends, &mut aborts, &error);
                         }
                         if !manager_cancel.is_cancelled() {
                             for (lane, error) in &outcome.failures {
@@ -661,7 +788,7 @@ impl ParallelTunnel {
                                     *lane,
                                     &mut alive,
                                     &mut sends,
-                                    &aborts,
+                                    &mut aborts,
                                     error,
                                 );
                                 if first_failure.is_none() {
@@ -692,10 +819,13 @@ impl ParallelTunnel {
                 }
             };
             manager_cancel.cancel();
-            for send in &mut sends {
+            if let Some(handle) = dial_abort {
+                handle.abort();
+            }
+            for send in sends.iter_mut().flatten() {
                 send.close();
             }
-            for handle in aborts {
+            for handle in aborts.into_iter().flatten() {
                 handle.abort();
             }
             // Joining the driver waits is the socket/lease cleanup barrier.
@@ -725,19 +855,118 @@ enum ChildKind {
     Watch,
 }
 
+/// The manager-owned halves of one occupied slot.
+struct MemberSlot {
+    send: MasqueSendHalf,
+    control: watch::Receiver<PeerNetworkState>,
+    abort: AbortHandle,
+    budget: Option<watch::Receiver<Option<H3PacketBudget>>>,
+}
+
+/// Splits one member into its slot and spawns its driver, receiver and
+/// watch children. Shared by initial members and replenished ones so a
+/// replacement lane is indistinguishable from an original.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the manager's child registry, channels and cancellation are explicit at both call sites"
+)]
+fn spawn_member_children(
+    children: &mut JoinSet<(ChildKind, Result<(), TransportError>)>,
+    child_kinds: &mut HashMap<tokio::task::Id, ChildKind>,
+    incoming: &mpsc::Sender<PacketBatch>,
+    changed: &Arc<Notify>,
+    cancel: &CancellationToken,
+    index: usize,
+    member: MasqueTunnel,
+) -> MemberSlot {
+    let budget = member.packet_budget();
+    let (send, mut read, driver, control) = member.into_parts();
+    let control = control.expect("CONNECT-IP member has control state");
+    let abort = driver.abort_handle();
+    let handle = children.spawn(async move { (ChildKind::Member(index), driver.wait().await) });
+    child_kinds.insert(handle.id(), ChildKind::Member(index));
+    let child_cancel = cancel.clone();
+    let incoming = incoming.clone();
+    let handle = children.spawn(async move {
+        let result = loop {
+            let batch = tokio::select! {
+                biased;
+                _ = child_cancel.cancelled() => break Ok(()),
+                batch = read.receive_batch() => match batch {
+                    Ok(batch) => batch,
+                    Err(error) => break Err(error),
+                },
+            };
+            tokio::select! {
+                biased;
+                _ = child_cancel.cancelled() => break Ok(()),
+                result = incoming.send(batch) => {
+                    if result.is_err() {
+                        break Err(TransportError::TunnelClosed);
+                    }
+                }
+            }
+        };
+        (ChildKind::Member(index), result)
+    });
+    child_kinds.insert(handle.id(), ChildKind::Member(index));
+    spawn_watch_child(children, changed, cancel, Some(control.clone()));
+    if let Some(budget) = &budget {
+        spawn_watch_child(children, changed, cancel, Some(budget.clone()));
+    }
+    MemberSlot {
+        send,
+        control,
+        abort,
+        budget,
+    }
+}
+
+/// Forwards watch changes to the manager's `changed` notify. The child
+/// ends on pool cancellation or when the watched sender is gone.
+fn spawn_watch_child<T: Clone + Send + Sync + 'static>(
+    children: &mut JoinSet<(ChildKind, Result<(), TransportError>)>,
+    changed: &Arc<Notify>,
+    cancel: &CancellationToken,
+    source: Option<watch::Receiver<T>>,
+) {
+    let changed = Arc::clone(changed);
+    let child_cancel = cancel.clone();
+    children.spawn(async move {
+        let mut source = source;
+        loop {
+            tokio::select! {
+                biased;
+                _ = child_cancel.cancelled() => break,
+                result = watch_change(&mut source) => {
+                    if result.is_err() {
+                        break;
+                    }
+                    changed.notify_one();
+                }
+            }
+        }
+        (ChildKind::Watch, Ok(()))
+    });
+}
+
 fn mark_member_dead(
     lane: usize,
     alive: &mut [bool],
-    sends: &mut [MasqueSendHalf],
-    aborts: &[AbortHandle],
+    sends: &mut [Option<MasqueSendHalf>],
+    aborts: &mut [Option<AbortHandle>],
     error: &TransportError,
 ) {
     if !alive.get(lane).copied().unwrap_or(false) {
         return;
     }
     alive[lane] = false;
-    sends[lane].close();
-    aborts[lane].abort();
+    if let Some(mut send) = sends[lane].take() {
+        send.close();
+    }
+    if let Some(handle) = aborts[lane].take() {
+        handle.abort();
+    }
     tracing::warn!(
         lane,
         survivors = alive.iter().filter(|alive| **alive).count(),
@@ -752,8 +981,8 @@ fn note_child_exit(
     child: ChildExit,
     child_kinds: &HashMap<tokio::task::Id, ChildKind>,
     alive: &mut [bool],
-    sends: &mut [MasqueSendHalf],
-    aborts: &[AbortHandle],
+    sends: &mut [Option<MasqueSendHalf>],
+    aborts: &mut [Option<AbortHandle>],
     first_failure: &mut Option<TransportError>,
 ) -> Option<TransportError> {
     match child {
@@ -819,7 +1048,7 @@ impl SendBatchOutcome {
 }
 
 async fn send_batch(
-    sends: &[MasqueSendHalf],
+    sends: &[Option<MasqueSendHalf>],
     router: &mut FlowRouter,
     // Routable lanes: surviving *and* adaptively active. The router's
     // dead-lane re-pin logic applies unchanged to inactive lanes.
@@ -852,12 +1081,23 @@ async fn send_batch(
                 .push_back(packet);
         }
     }
-    let mut pending: [Option<BatchSendFuture>; MAX_LANES] = std::array::from_fn(|_| None);
-    for (slot, (send, batch)) in pending.iter_mut().zip(sends.iter().zip(lanes)) {
-        *slot = batch.map(|batch| send.start_owned_batch(batch));
-    }
     let mut result = PacketBatchResult::default();
     let mut failures: Vec<(usize, TransportError)> = Vec::new();
+    let mut pending: [Option<BatchSendFuture>; MAX_LANES] = std::array::from_fn(|_| None);
+    for (lane, (slot, (send, batch))) in pending.iter_mut().zip(sends.iter().zip(lanes)).enumerate()
+    {
+        *slot = match (send, batch) {
+            (Some(send), Some(batch)) => Some(send.start_owned_batch(batch)),
+            // A routable lane without a send half breaks the slot
+            // invariant; report it as that lane's failure instead of
+            // silently dropping its share.
+            (None, Some(_)) => {
+                failures.push((lane, TransportError::TunnelClosed));
+                None
+            }
+            _ => None,
+        };
+    }
     let mut succeeded = false;
     poll_fn(|cx| {
         for (lane, future) in pending.iter_mut().enumerate() {

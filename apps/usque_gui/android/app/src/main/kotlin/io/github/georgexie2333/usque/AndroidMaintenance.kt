@@ -56,9 +56,15 @@ internal object AndroidMaintenance {
     }
 
     fun cleanupLegacyUpdateState(context: Context) {
-        context
-            .getSharedPreferences(UPDATE_PREFERENCES, Context.MODE_PRIVATE)
-            .edit(commit = true) { clear() }
+        // Runs on the main thread in MainActivity.onCreate. The legacy
+        // file is empty on every launch after the first, so skip the
+        // write entirely then; when there is something to clear,
+        // apply() updates the in-memory map synchronously (same-process
+        // readers see it gone) without blocking launch on a disk commit.
+        val preferences =
+            context.getSharedPreferences(UPDATE_PREFERENCES, Context.MODE_PRIVATE)
+        if (preferences.all.isEmpty()) return
+        preferences.edit { clear() }
     }
 
     fun writeDiagnostics(

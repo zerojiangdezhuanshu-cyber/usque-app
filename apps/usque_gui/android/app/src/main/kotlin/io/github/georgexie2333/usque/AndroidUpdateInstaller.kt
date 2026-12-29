@@ -8,11 +8,13 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Looper
 import androidx.core.content.edit
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.Executors
 import java.util.zip.ZipFile
 
 internal class AndroidUpdateInstaller(
@@ -39,8 +41,19 @@ internal class AndroidUpdateInstaller(
     fun prepareCache(recoverAbandonedOperation: Boolean = false) {
         val root = cacheDirectory
         root.mkdirs()
+        // Recovery stays synchronous: it must retire an abandoned
+        // pending journal before any new operation can be tracked.
         if (recoverAbandonedOperation) recoverAbandonedOperation(root)
-        cleanupStale(root)
+        // Stale cleanup is directory listing + deletes. MainActivity
+        // calls this from onCreate, so keep that IO off the main
+        // thread; it only removes week-old managed files, which a
+        // fresh download can never be, so deferring it cannot race a
+        // new operation. Background callers keep the inline path.
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            staleCleanupExecutor.execute { cleanupStale(root) }
+        } else {
+            cleanupStale(root)
+        }
     }
 
     fun trackPending(request: Request) {
@@ -398,6 +411,10 @@ internal class AndroidUpdateInstaller(
         internal const val PENDING_REQUEST_PATH = "pending_request_path"
         private const val STALE_MILLIS = 7L * 24L * 60L * 60L * 1000L
         private val SHA256 = Regex("^[0-9a-f]{64}$")
+        private val staleCleanupExecutor =
+            Executors.newSingleThreadExecutor { task ->
+                Thread(task, "usque-update-cache-cleanup").apply { isDaemon = true }
+            }
 
         @Volatile
         internal var terminalListener: ((Boolean, String?) -> Unit)? = null

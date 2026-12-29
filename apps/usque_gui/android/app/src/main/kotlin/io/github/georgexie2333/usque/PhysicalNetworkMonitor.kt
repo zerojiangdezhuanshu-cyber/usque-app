@@ -73,7 +73,15 @@ internal class PhysicalNetworkMonitor(
     private val networkRestartGeneration = NetworkRestartGeneration()
     private val recoverySnapshot = AtomicReference(RecoveryNetworkSnapshot())
     private val generationNetworks = GenerationNetworkHistory<Network>()
-    private val networkSelectionTask = Runnable(::selectUnderlyingNetwork)
+
+    // Guarded by mainHandler: every writer runs on the main thread, the
+    // same thread that runs the selection itself.
+    private var selectionPending = false
+    private val networkSelectionTask =
+        Runnable {
+            selectionPending = false
+            selectUnderlyingNetwork()
+        }
     private var connectivity: ConnectivityManager? = null
     private val periodicSelection =
         object : Runnable {
@@ -81,7 +89,17 @@ internal class PhysicalNetworkMonitor(
                 val manager = connectivity ?: return
                 refreshCandidates(manager)
                 selectUnderlyingNetwork()
-                mainHandler.postDelayed(this, 1_000L)
+                // Enumeration is only insurance against a missed callback;
+                // real changes arrive through the callback within
+                // [selectionDelayMillis]. Poll fast while no usable
+                // network is selected (recovery), slowly once one is, so
+                // a stable connection does not pay allNetworks +
+                // per-network binder IPC on the main thread every second
+                // for the life of the service.
+                mainHandler.postDelayed(
+                    this,
+                    periodicSelectionIntervalMillis(underlyingNetwork.get() != null),
+                )
             }
         }
 
@@ -95,7 +113,13 @@ internal class PhysicalNetworkMonitor(
             val capabilities = runCatching { manager.getNetworkCapabilities(network) }.getOrNull()
             val properties = runCatching { manager.getLinkProperties(network) }.getOrNull()
             availableNetworks.compute(network) { _, previous ->
-                (previous ?: NetworkCandidate()).copy(capabilities = capabilities, linkProperties = properties)
+                // A transient null from the binder must not erase known
+                // state: that excluded a healthy candidate for one beat
+                // and bumped the restart generation for nothing.
+                (previous ?: NetworkCandidate()).copy(
+                    capabilities = capabilities ?: previous?.capabilities,
+                    linkProperties = properties ?: previous?.linkProperties,
+                )
             }
         }
     }
@@ -111,30 +135,30 @@ internal class PhysicalNetworkMonitor(
                 network: Network,
                 networkCapabilities: NetworkCapabilities,
             ) {
-                availableNetworks.compute(network) { _, previous ->
-                    (previous ?: NetworkCandidate()).copy(capabilities = networkCapabilities)
+                // Signal-strength churn re-delivers equal capabilities
+                // many times a second on cellular; only a real change
+                // is worth a reselection.
+                if (updateCandidate(network) { it.copy(capabilities = networkCapabilities) }) {
+                    scheduleSelection()
                 }
-                scheduleSelection()
             }
 
             override fun onLinkPropertiesChanged(
                 network: Network,
                 linkProperties: LinkProperties,
             ) {
-                availableNetworks.compute(network) { _, previous ->
-                    (previous ?: NetworkCandidate()).copy(linkProperties = linkProperties)
+                if (updateCandidate(network) { it.copy(linkProperties = linkProperties) }) {
+                    scheduleSelection()
                 }
-                scheduleSelection()
             }
 
             override fun onBlockedStatusChanged(
                 network: Network,
                 blocked: Boolean,
             ) {
-                availableNetworks.compute(network) { _, previous ->
-                    (previous ?: NetworkCandidate()).copy(blocked = blocked)
+                if (updateCandidate(network) { it.copy(blocked = blocked) }) {
+                    scheduleSelection()
                 }
-                scheduleSelection()
             }
 
             override fun onLost(network: Network) {
@@ -142,6 +166,20 @@ internal class PhysicalNetworkMonitor(
                 scheduleSelection()
             }
         }
+
+    /** Applies [transform] atomically; returns true when the candidate changed. */
+    private fun updateCandidate(
+        network: Network,
+        transform: (NetworkCandidate) -> NetworkCandidate,
+    ): Boolean {
+        var changed = false
+        availableNetworks.compute(network) { _, previous ->
+            val next = transform(previous ?: NetworkCandidate())
+            changed = next != previous
+            next
+        }
+        return changed
+    }
 
     fun register(connectivityManager: ConnectivityManager) {
         val request =
@@ -159,12 +197,19 @@ internal class PhysicalNetworkMonitor(
     fun unregister(connectivityManager: ConnectivityManager) {
         connectivity = null
         mainHandler.removeCallbacks(periodicSelection)
-        mainHandler.removeCallbacks(networkSelectionTask)
+        cancelScheduledSelection()
         try {
             connectivityManager.unregisterNetworkCallback(networkCallback)
         } catch (_: IllegalArgumentException) {
             // The callback may already have been revoked while the process exited.
         }
+        // Drop every retained candidate/selection: a stale underlying
+        // network must not satisfy awaitPhysicalNetwork or socket
+        // binding after the monitor stops, nor leak into a re-register.
+        availableNetworks.clear()
+        underlyingNetwork.set(null)
+        underlyingFamilyMask.set(0)
+        underlyingDnsServers.set(emptyList())
         generationNetworks.clear()
         recoverySnapshot.set(RecoveryNetworkSnapshot(generation = generation()))
     }
@@ -189,11 +234,18 @@ internal class PhysicalNetworkMonitor(
     fun networkForGeneration(generation: Long): Network? = generationNetworks.get(generation)
 
     fun scheduleSelection() {
-        mainHandler.removeCallbacks(networkSelectionTask)
+        // Coalesce, never defer: removing and re-posting on every
+        // callback let a flapping network push selection out
+        // indefinitely (only the periodic sweep rescued it). A pending
+        // selection already reads the latest candidate map when it
+        // runs, so later callbacks need no new post.
+        if (selectionPending) return
+        selectionPending = true
         mainHandler.postDelayed(networkSelectionTask, selectionDelayMillis)
     }
 
     fun cancelScheduledSelection() {
+        selectionPending = false
         mainHandler.removeCallbacks(networkSelectionTask)
     }
 
@@ -296,6 +348,15 @@ internal class PhysicalNetworkMonitor(
         }
     }
 }
+
+/**
+ * Cadence of the missed-callback enumeration sweep. Fast while no usable
+ * underlying network is selected so recovery is prompt; slow once one is,
+ * because ConnectivityManager callbacks (not this sweep) drive real
+ * changes and each sweep is binder IPC on the main thread.
+ */
+internal fun periodicSelectionIntervalMillis(hasUnderlyingNetwork: Boolean): Long =
+    if (hasUnderlyingNetwork) 10_000L else 1_000L
 
 /**
  * Returns true when the selected physical network handle or address-family mask changed.

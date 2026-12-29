@@ -1560,6 +1560,12 @@ async fn send_udp_unpinned(
     if geo_target.route(&context.geo_policy) == GeoRoute::Reject {
         return Ok(None);
     }
+    // Blocked QUIC to a non-direct target must not trigger DNS resolution.
+    if geo_target.route(&context.geo_policy) != GeoRoute::Direct
+        && context.traffic_policy.blocks_udp(port)
+    {
+        return Ok(None);
+    }
     if context.geo_policy.has_ip_rules()
         && let Target::Domain(name) = target
     {
@@ -2661,7 +2667,10 @@ mod tests {
     async fn waiting_socks_client_close_releases_its_request() {
         let (mut context, _udp, _server, tasks) =
             test_socks_context(Arc::new(crate::socket::NoopSocketProtector)).await;
-        context.geo_policy = Arc::new(GeoDirectPolicy::disabled());
+        context.geo_policy = Arc::new(crate::geo_direct::routing_test_policy(&[
+            ("127.0.0.1", usque_core::RoutingAction::Proxy),
+            ("::1", usque_core::RoutingAction::Proxy),
+        ]));
         let (sender, health) = watch::channel(RuntimeHealth::Connecting {
             requested: context.health.borrow().path(),
             attempt: 1,
@@ -2702,7 +2711,10 @@ mod tests {
         for payload in [b"once".as_slice(), b"once-more".as_slice()] {
             let (mut context, _udp, server, tasks) =
                 test_socks_context(Arc::new(crate::socket::NoopSocketProtector)).await;
-            context.geo_policy = Arc::new(GeoDirectPolicy::disabled());
+            context.geo_policy = Arc::new(crate::geo_direct::routing_test_policy(&[
+                ("127.0.0.1", usque_core::RoutingAction::Proxy),
+                ("::1", usque_core::RoutingAction::Proxy),
+            ]));
             context.relay_buffer = 4;
             let connected = context.health.borrow().clone();
             let (health, updates) = watch::channel(RuntimeHealth::Connecting {
@@ -2765,7 +2777,10 @@ mod tests {
     async fn socks_waits_thirty_minutes_and_keeps_established_relay_across_recovery() {
         let (mut context, _udp, server, tasks) =
             test_socks_context(Arc::new(crate::socket::NoopSocketProtector)).await;
-        context.geo_policy = Arc::new(GeoDirectPolicy::disabled());
+        context.geo_policy = Arc::new(crate::geo_direct::routing_test_policy(&[
+            ("127.0.0.1", usque_core::RoutingAction::Proxy),
+            ("::1", usque_core::RoutingAction::Proxy),
+        ]));
         let connected = context.health.borrow().clone();
         let pending = RuntimeHealth::Connecting {
             requested: connected.path(),
@@ -2836,7 +2851,10 @@ mod tests {
     async fn udp_association_retains_control_and_port_during_long_recovery() {
         let (mut context, _udp, server, tasks) =
             test_socks_context(Arc::new(crate::socket::NoopSocketProtector)).await;
-        context.geo_policy = Arc::new(GeoDirectPolicy::disabled());
+        context.geo_policy = Arc::new(crate::geo_direct::routing_test_policy(&[
+            ("127.0.0.1", usque_core::RoutingAction::Proxy),
+            ("::1", usque_core::RoutingAction::Proxy),
+        ]));
         let connected = context.health.borrow().clone();
         let (health, updates) = watch::channel(RuntimeHealth::Connecting {
             requested: connected.path(),
@@ -3532,7 +3550,10 @@ mod tests {
             .into_iter()
             .map(tokio_util::task::AbortOnDropHandle::new)
             .collect::<Vec<_>>();
-        context.geo_policy = Arc::new(GeoDirectPolicy::disabled());
+        context.geo_policy = Arc::new(crate::geo_direct::routing_test_policy(&[
+            ("127.0.0.1", usque_core::RoutingAction::Proxy),
+            ("::1", usque_core::RoutingAction::Proxy),
+        ]));
         let policy = context.geo_policy.clone();
         let _cancel = context.cancellation.clone().drop_guard();
         let dns = channel
@@ -3714,7 +3735,10 @@ mod tests {
                 .into_iter()
                 .map(tokio_util::task::AbortOnDropHandle::new)
                 .collect::<Vec<_>>();
-            context.geo_policy = Arc::new(GeoDirectPolicy::disabled());
+            context.geo_policy = Arc::new(crate::geo_direct::routing_test_policy(&[
+                ("127.0.0.1", usque_core::RoutingAction::Proxy),
+                ("::1", usque_core::RoutingAction::Proxy),
+            ]));
             let direct = DirectUdpSockets::new(context.protector.as_ref());
             let association = HotUdpAssociation::default();
             hot_udp_send(&context, &direct, &association, other.local_addr().unwrap())
@@ -3834,7 +3858,10 @@ mod tests {
             .into_iter()
             .map(tokio_util::task::AbortOnDropHandle::new)
             .collect::<Vec<_>>();
-        context.geo_policy = Arc::new(GeoDirectPolicy::disabled());
+        context.geo_policy = Arc::new(crate::geo_direct::routing_test_policy(&[
+            ("127.0.0.1", usque_core::RoutingAction::Proxy),
+            ("::1", usque_core::RoutingAction::Proxy),
+        ]));
         let direct = DirectUdpSockets::default();
         let association = HotUdpAssociation::default();
         let remote: SocketAddr = "127.0.0.1:9000".parse().unwrap();
@@ -4168,7 +4195,10 @@ mod tests {
             .into_iter()
             .map(tokio_util::task::AbortOnDropHandle::new)
             .collect::<Vec<_>>();
-        context.geo_policy = Arc::new(GeoDirectPolicy::disabled());
+        context.geo_policy = Arc::new(crate::geo_direct::routing_test_policy(&[
+            ("127.0.0.1", usque_core::RoutingAction::Proxy),
+            ("::1", usque_core::RoutingAction::Proxy),
+        ]));
         let direct = DirectUdpSockets::default();
         let association = HotUdpAssociation::default();
         for port in 1..=MAX_UDP_TARGETS as u16 {

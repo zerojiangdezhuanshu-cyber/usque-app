@@ -504,3 +504,182 @@ fn lane_scaler_idle_gap_does_not_scale_down_and_mask_skips_dead_lanes() {
     pair.observe(100_000_000, 100_000, 2, t0 + Duration::from_millis(250));
     assert_eq!(pair.active, 2);
 }
+
+type ScriptedPeers = Arc<std::sync::Mutex<Vec<crate::h3::regression_tests::ScriptedTunnelPeer>>>;
+
+fn scripted_replenisher(
+    peers: ScriptedPeers,
+    dials: Arc<std::sync::atomic::AtomicUsize>,
+    failures_before_success: usize,
+) -> LaneReplenisher {
+    Arc::new(move |_cancellation| {
+        let peers = Arc::clone(&peers);
+        let dials = Arc::clone(&dials);
+        Box::pin(async move {
+            let attempt = dials.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if attempt < failures_before_success {
+                return Err(TransportError::Http3("scripted dial failure".into()));
+            }
+            let (tunnel, peer) = crate::h3::regression_tests::scripted_tunnel();
+            peers.lock().unwrap().push(peer);
+            Ok(MasqueTunnel::Http3(Box::new(tunnel)))
+        })
+    })
+}
+
+fn scripted_pool(
+    count: usize,
+) -> (
+    Vec<MasqueTunnel>,
+    Vec<crate::h3::regression_tests::ScriptedTunnelPeer>,
+) {
+    let mut members = Vec::new();
+    let mut peers = Vec::new();
+    for _ in 0..count {
+        let (tunnel, peer) = crate::h3::regression_tests::scripted_tunnel();
+        members.push(MasqueTunnel::Http3(Box::new(tunnel)));
+        peers.push(peer);
+    }
+    (members, peers)
+}
+
+fn pool_addresses() -> (Ipv4Addr, Ipv6Addr) {
+    (Ipv4Addr::new(172, 16, 0, 2), "2001:db8::2".parse().unwrap())
+}
+
+#[tokio::test]
+async fn dead_lane_is_replenished_and_routes_again() {
+    let (members, mut peers) = scripted_pool(2);
+    let replacements: ScriptedPeers = Arc::default();
+    let dials = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let pool = ParallelTunnel::new(members, AddressFamily::Ipv4, pool_addresses())
+        .with_replenisher(
+            2,
+            scripted_replenisher(Arc::clone(&replacements), Arc::clone(&dials), 0),
+        );
+    let (mut send, _receive, driver, _) = pool.into_parts();
+    // Kill lane 1; the pool degrades to one lane, then the manager
+    // redials the slot instead of staying shrunk for the connection's
+    // whole life.
+    drop(peers.pop());
+    tokio::time::sleep(Duration::from_millis(1_600)).await;
+    assert_eq!(dials.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(replacements.lock().unwrap().len(), 1);
+    // The replacement lane takes its share of new batches.
+    let mut batch = PacketBatch::new();
+    for port in 50000..50016 {
+        batch.push_back(Bytes::from(packet(port))).unwrap();
+    }
+    let sender = tokio::spawn(send.start_owned_batch(batch));
+    let mut counts = [0usize; 2];
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+        if let Some((batch, completion)) = peers[0].take_outgoing() {
+            counts[0] += batch.len();
+            completion
+                .send(PacketBatchResult {
+                    accepted_bytes: batch.bytes(),
+                    oversized: Vec::new(),
+                })
+                .unwrap();
+        }
+        let mut replacements = replacements.lock().unwrap();
+        if let Some((batch, completion)) = replacements[0].take_outgoing() {
+            counts[1] += batch.len();
+            completion
+                .send(PacketBatchResult {
+                    accepted_bytes: batch.bytes(),
+                    oversized: Vec::new(),
+                })
+                .unwrap();
+        }
+        drop(replacements);
+        if counts.iter().sum::<usize>() == 16 {
+            break;
+        }
+    }
+    assert!(counts.iter().all(|n| *n > 0), "counts {counts:?}");
+    assert_eq!(sender.await.unwrap().unwrap().accepted_bytes, 16 * 40);
+    send.close();
+    tokio::time::timeout(Duration::from_secs(2), driver.wait())
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn degraded_start_replenishes_up_to_the_configured_width() {
+    let (members, _peers) = scripted_pool(2);
+    let replacements: ScriptedPeers = Arc::default();
+    let dials = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    // Configured for four, started with two: the missing lanes are
+    // dialed in the background, one at a time with a stagger.
+    let pool = ParallelTunnel::new(members, AddressFamily::Ipv4, pool_addresses())
+        .with_replenisher(
+            4,
+            scripted_replenisher(Arc::clone(&replacements), Arc::clone(&dials), 0),
+        );
+    let (mut send, mut receive, driver, _) = pool.into_parts();
+    tokio::time::sleep(Duration::from_millis(2_000)).await;
+    assert_eq!(dials.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(replacements.lock().unwrap().len(), 2);
+    // A replenished lane's receive path is merged like an original's.
+    let incoming = replacements.lock().unwrap()[1].incoming.clone();
+    incoming
+        .send(PacketBatch::single(Bytes::from(packet(51000))))
+        .await
+        .unwrap();
+    assert_eq!(receive.receive_batch().await.unwrap().len(), 1);
+    send.close();
+    tokio::time::timeout(Duration::from_secs(2), driver.wait())
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn replenishment_retries_transient_failures_but_stops_on_terminal_ones() {
+    // Transient dial failure: backoff, then success.
+    let (members, mut peers) = scripted_pool(2);
+    let replacements: ScriptedPeers = Arc::default();
+    let dials = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let pool = ParallelTunnel::new(members, AddressFamily::Ipv4, pool_addresses())
+        .with_replenisher(
+            2,
+            scripted_replenisher(Arc::clone(&replacements), Arc::clone(&dials), 1),
+        );
+    let (mut send, _receive, driver, _) = pool.into_parts();
+    drop(peers.pop());
+    tokio::time::sleep(Duration::from_millis(2_800)).await;
+    assert_eq!(dials.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(replacements.lock().unwrap().len(), 1);
+    send.close();
+    tokio::time::timeout(Duration::from_secs(2), driver.wait())
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Pin mismatch: replenishment disables itself instead of redialing
+    // a failure only the supervisor's pin refresh can fix.
+    let (members, mut peers) = scripted_pool(2);
+    let dials = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let terminal_dials = Arc::clone(&dials);
+    let replenisher: LaneReplenisher = Arc::new(move |_cancellation| {
+        let dials = Arc::clone(&terminal_dials);
+        Box::pin(async move {
+            dials.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(TransportError::EndpointPinMismatch)
+        })
+    });
+    let pool = ParallelTunnel::new(members, AddressFamily::Ipv4, pool_addresses())
+        .with_replenisher(2, replenisher);
+    let (mut send, _receive, driver, _) = pool.into_parts();
+    drop(peers.pop());
+    tokio::time::sleep(Duration::from_millis(2_800)).await;
+    assert_eq!(dials.load(std::sync::atomic::Ordering::SeqCst), 1);
+    send.close();
+    tokio::time::timeout(Duration::from_secs(2), driver.wait())
+        .await
+        .unwrap()
+        .unwrap();
+}

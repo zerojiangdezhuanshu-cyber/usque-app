@@ -214,7 +214,7 @@ OvpnAnalysis analyzeOvpn(String ovpn) {
             if (RegExp(r'^[0-9]+$').hasMatch(token)) {
               if (seenPort) valid = false;
               seenPort = true;
-              port = int.parse(token);
+              port = int.tryParse(token) ?? -1;
             } else if (ovpnProtoFamily(token).isNotEmpty) {
               if (proto.isNotEmpty) valid = false;
               proto = ovpnProtoFamily(token);
@@ -797,7 +797,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
         var valid = true;
         for (final token in parts.skip(2)) {
           if (RegExp(r'^[0-9]+$').hasMatch(token)) {
-            port = int.parse(token);
+            port = int.tryParse(token) ?? -1;
           } else if (ovpnProtoFamily(token).isNotEmpty) {
             proto = ovpnProtoFamily(token);
           } else {
@@ -898,7 +898,7 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
         host = parts[1];
         for (final token in parts.skip(2)) {
           if (RegExp(r'^[0-9]+$').hasMatch(token)) {
-            port = int.parse(token);
+            port = int.tryParse(token) ?? -1;
           } else if (ovpnProtoFamily(token).isNotEmpty) {
             proto = ovpnProtoFamily(token);
           }
@@ -1206,8 +1206,11 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
   final seenRemote = <String>{};
   remotes = remotes
       .where((r) => seenRemote.add('${r.host}:${r.port}'))
-      .take(16)
       .toList();
+  if (remotes.length > 16) {
+    drop('remote 共 ${remotes.length} 个，链内只导入前 16 个');
+    remotes = remotes.take(16).toList();
+  }
   final isTcp = chosenProto == 'tcp';
   final isUdp = chosenProto == 'udp';
 
@@ -1386,9 +1389,13 @@ String buildOptimizedOvpn(String ovpn, OvpnBuffSettings b,
           'verb', 'connect-timeout', 'connect-retry', 'server-poll-timeout',
           'ping', 'ping-restart', 'ping-exit', 'keepalive', 'tun-mtu',
           'mssfix', 'explicit-exit-notify', 'persist-tun', 'persist-key',
-          'nobind', 'auth-nocache', 'resolv-retry', 'route-nopull',
+          'nobind', 'auth-nocache', 'resolv-retry',
         };
-        if (!managed.contains(head)) {
+        if (head == 'route-nopull') {
+          drop('route-nopull 链内未保留：服务器下发路由会被接受，'
+              '与原配置「不拉路由」语义不同');
+        }
+        if (head != 'route-nopull' && !managed.contains(head)) {
           drop('$head 链引擎白名单外，已丢弃（外部客户端版保留）');
         }
     }
@@ -1645,7 +1652,10 @@ OvpnDiagnosis classifyOvpnLog(String log) {
     return const OvpnDiagnosis('压缩兼容', '服务器强制压缩而本地已去压缩（或反之）。',
         '关掉「去压缩」重试。', 'stable');
   }
-  if (has(['route', 'add_route', 'ipconfig', 'ifconfig'])) {
+  if (has([
+    'add_route', 'route add', 'cannot add route', 'ipconfig', 'ifconfig',
+    'route.exe',
+  ])) {
     return const OvpnDiagnosis('路由下发', '路由/TUN 配置失败（权限或残留路由）。',
         '重连让引擎回收 TUN；关 redirect-gateway 跟随配置。', 'stable');
   }
@@ -1786,3 +1796,37 @@ const List<ErrorGuide> errorGuides = <ErrorGuide>[
     ],
   ),
 ];
+
+/// v2.5 remote 排名可解释：复述 rankProbes 的真实档位与加权——
+/// 可达优先、链式时直连不可达不判死、抗封锁档 UDP/非标准端口
+/// 惩罚、协议未写明不猜。只解释已公开 remote，不生成新 remote。
+String remoteProbeExplanation(
+  RemoteProbe p, {
+  bool china = false,
+  bool chainViaWarp = false,
+}) {
+  final parts = <String>[];
+  if (p.proto.isEmpty) {
+    parts.add('协议未写明（不猜 TCP/UDP，未探测）');
+  } else {
+    parts.add('${p.proto.toUpperCase()} 为配置已公开协议');
+  }
+  switch (p.reachable) {
+    case true:
+      parts.add('直连可达 ${p.latencyMs ?? '-'}ms（排在不确定/不可达前）');
+      if (china && p.proto == 'udp') {
+        parts.add('抗封锁档 UDP +120ms 惩罚（易被 QoS/封）');
+      }
+      if (china && !_chinaPreferredPorts.contains(p.remote.port)) {
+        parts.add('抗封锁档非标准端口 ${p.remote.port} +40ms 惩罚');
+      }
+    case null:
+      parts.add('探测不确定（tls-crypt/auth 可能丢弃探测包，不判死）');
+    case false:
+      parts.add(chainViaWarp
+          ? '直连不可达（链式经 WARP 可能绕过，不判死、与不确定同级）'
+          : '直连不可达（排在最后）');
+  }
+  if (p.dnsMs != null) parts.add('DNS ${p.dnsMs}ms');
+  return parts.join(' · ');
+}

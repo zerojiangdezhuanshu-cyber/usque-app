@@ -224,7 +224,7 @@ fn packets() -> (TrackedSender<OutboundPacket>, PacketIo) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn offline_keeps_one_second_retries_for_two_hours_and_network_event_accelerates() {
+async fn offline_backoff_is_capped_at_the_transport_ceiling_and_network_event_accelerates() {
     let network = Network(watch::channel(snapshot(1, Availability::Offline)).0);
     let mut schedule = reconnect::ReconnectSchedule::new(&network, IpPolicy::Auto);
     let (_packets, mut packets) = packets();
@@ -237,7 +237,10 @@ async fn offline_keeps_one_second_retries_for_two_hours_and_network_event_accele
                 .await,
             Some(false)
         );
-        assert_eq!(now.elapsed(), Duration::from_secs(1));
+        // A 30 s request is capped at the 5 s transport ceiling, so a
+        // long outage backs off instead of re-running the full endpoint
+        // race every second, yet recovery is never parked longer.
+        assert_eq!(now.elapsed(), Duration::from_secs(5));
     }
     network.0.send_replace(snapshot(
         2,
@@ -274,7 +277,7 @@ async fn unknown_and_closed_observer_keep_bounded_timed_retries() {
                 .await,
             Some(false)
         );
-        assert_eq!(now.elapsed(), Duration::from_secs(1));
+        assert_eq!(now.elapsed(), Duration::from_secs(2));
     }
 }
 

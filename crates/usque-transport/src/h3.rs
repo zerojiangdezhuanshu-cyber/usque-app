@@ -102,6 +102,15 @@ const ACTOR_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 // Below the common 30s NAT UDP-mapping lifetime, with margin for a
 // delayed tick; 30s exactly races mapping expiry on idle tunnels.
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+
+/// Whether DATAGRAM counters moved since the last observation. Only
+/// datagram counters count as activity: the keepalive PING's own ACK
+/// must not count, or each PING would defer the next one and the idle
+/// cadence would silently stretch past the NAT mapping lifetime.
+fn datagram_activity(seen: (usize, usize), current: (usize, usize)) -> bool {
+    seen != current
+}
+
 const MAX_IDLE_TIMEOUT_MS: u64 = 90_000;
 /// Advertised `max_ack_delay`. quiche has no delayed-ACK timer: an ACK
 /// is packed on the next send once ack-eliciting data arrives, and this
@@ -1005,9 +1014,16 @@ async fn drive_h3_actor(
             .network_generation,
     );
     let mut migration_commands_open = true;
-    let mut keepalive = interval_at(Instant::now() + KEEPALIVE_INTERVAL, KEEPALIVE_INTERVAL);
+    // Deadline-based, not interval-based: datagram activity observed on
+    // the 1 s quality tick pushes the deadline out, so the PING fires
+    // one interval after the last traffic instead of on a fixed
+    // metronome. Traffic already refreshed the NAT mapping and proved
+    // the path; pinging anyway is a redundant radio wakeup on Android.
+    // Detection lags traffic by at most the quality interval, so the
+    // mapping idle gap stays within ~16 s.
+    let mut keepalive_deadline = Instant::now() + KEEPALIVE_INTERVAL;
+    let mut keepalive_datagrams: (usize, usize) = (0, 0);
     let mut liveness = liveness::Liveness::default();
-    keepalive.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut quality_tick = interval_at(
         Instant::now() + QUALITY_SAMPLE_INTERVAL,
         QUALITY_SAMPLE_INTERVAL,
@@ -1345,16 +1361,25 @@ async fn drive_h3_actor(
             _ = sleep_until(wire_deadline), if !wire_datagrams.is_empty() && !wire_is_due => {}
             _ = sleep_until(Instant::from_std(pmtu_suppressed_until.unwrap_or_else(StdInstant::now))), if pmtu_suppressed_until.is_some() => {}
             _ = sleep_until(quic_deadline) => connection.on_timeout(),
-            _ = keepalive.tick(), if connection.is_established() => {
+            _ = sleep_until(keepalive_deadline), if connection.is_established() => {
+                keepalive_deadline = Instant::now() + KEEPALIVE_INTERVAL;
                 if l4.as_ref().is_none_or(crate::l4::L4Actor::has_activity) {
-                connection
-                    .send_ack_eliciting()
-                    .map_err(|error| TransportError::Http3(format!(
-                        "queue QUIC keepalive: {error:?}"
-                    )))?;
+                    connection
+                        .send_ack_eliciting()
+                        .map_err(|error| TransportError::Http3(format!(
+                            "queue QUIC keepalive: {error:?}"
+                        )))?;
                 }
             }
             _ = quality_tick.tick(), if connection.is_established() => {
+                if l4.is_none() {
+                    let stats = connection.stats();
+                    let current = (stats.dgram_sent, stats.dgram_recv);
+                    if datagram_activity(keepalive_datagrams, current) {
+                        keepalive_datagrams = current;
+                        keepalive_deadline = Instant::now() + KEEPALIVE_INTERVAL;
+                    }
+                }
                 if ready && let Some(path) = connection.path_stats().find(|path| path.active)
                     && liveness.stalled(
                         (path.local_addr, path.peer_addr),
@@ -2630,6 +2655,11 @@ pub(crate) mod tests {
     #[test]
     fn idle_keepalive_stays_below_nat_udp_mapping_lifetime() {
         assert_eq!(KEEPALIVE_INTERVAL, Duration::from_secs(15));
+        // Datagram movement is activity; an unchanged counter pair is
+        // not, so the PING's own ACK cannot defer the next PING.
+        assert!(!datagram_activity((10, 20), (10, 20)));
+        assert!(datagram_activity((10, 20), (11, 20)));
+        assert!(datagram_activity((10, 20), (10, 21)));
     }
 
     #[test]

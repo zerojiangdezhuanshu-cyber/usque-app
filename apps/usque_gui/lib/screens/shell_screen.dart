@@ -15,6 +15,7 @@ import '../widgets/section_navigator.dart';
 import '../widgets/zero/zero_design.dart';
 import 'diagnostics_screen.dart';
 import 'home_screen.dart';
+import 'professional_center_screen.dart';
 import 'profiles_screen.dart';
 import 'proxy_section.dart';
 import 'settings_screen.dart';
@@ -40,6 +41,22 @@ const EdgeInsets _destinationPadding = EdgeInsets.symmetric(
   vertical: 3,
   horizontal: 8,
 );
+
+/// Bottom-bar / rail groups (v2.5.0). Five clear groups over the four
+/// existing sections: 专业 is the existing ProfessionalCenterScreen opened
+/// as a Settings subpage, so no section, route or persisted state changes.
+/// 节点/配置 keeps its localized label (nav_profiles) — that page is
+/// profiles/scenarios/accounts, and renaming it would mislabel it.
+enum _ShellGroup {
+  home(AppSection.home),
+  nodes(AppSection.profiles),
+  proxy(AppSection.proxy),
+  professional(AppSection.settings),
+  settings(AppSection.settings);
+
+  const _ShellGroup(this.section);
+  final AppSection section;
+}
 
 class ShellScreen extends StatefulWidget {
   const ShellScreen({required this.controller, super.key});
@@ -89,11 +106,34 @@ class _ShellScreenState extends State<ShellScreen> {
   bool _changingSection = false;
   bool _openingChainProxy = false;
   bool _openingDiagnostics = false;
+  bool _openingProfessional = false;
+  PageRoute<void>? _professionalRoute;
   bool _profilesNavigationScheduled = false;
   PageRoute<void>? _accountsRoute;
   late final bool Function() _nativeNetworkActionGuard =
       _canRunNativeNetworkAction;
   bool _nativeActionNotificationScheduled = false;
+
+  /// Identical page widgets across shell rebuilds (section/language/subpage
+  /// toggles): an unchanged page element is skipped instead of rebuilding
+  /// its whole top subtree. Keyed by controller + catalog (strings are read
+  /// from the controller, not an InheritedWidget) + active flag.
+  final _pageCache = <AppSection, (Object, Widget)>{};
+
+  Widget _cachedPage(
+    AppSection section,
+    Object key,
+    Widget Function() make,
+  ) {
+    final hit = _pageCache[section];
+    if (hit != null && hit.$1 == key) return hit.$2;
+    final page = make();
+    _pageCache[section] = (key, page);
+    return page;
+  }
+
+  void _openChainProxyFromHome() => unawaited(_openChainProxy());
+  void _openDiagnosticsFromHome() => unawaited(_openDiagnostics());
 
   void _nativeActionAvailabilityChanged() {
     if (_nativeActionNotificationScheduled) return;
@@ -119,6 +159,7 @@ class _ShellScreenState extends State<ShellScreen> {
     LogicalKeyboardKey.digit2,
     LogicalKeyboardKey.digit3,
     LogicalKeyboardKey.digit4,
+    LogicalKeyboardKey.digit5,
   ];
 
   @override
@@ -208,7 +249,7 @@ class _ShellScreenState extends State<ShellScreen> {
     }
   }
 
-  /// Cmd/Ctrl+1–4 select a section; Escape and Alt+Left leave a subpage.
+  /// Cmd/Ctrl+1–5 select a nav group; Escape and Alt+Left leave a subpage.
   bool _handleShortcut(KeyEvent event) {
     if (event is! KeyDownEvent || !mounted || !routeChainIsCurrent(context)) {
       return false;
@@ -232,9 +273,8 @@ class _ShellScreenState extends State<ShellScreen> {
         primary &&
         !keyboard.isAltPressed &&
         !keyboard.isShiftPressed) {
-      final sections = controller.availableSections;
-      if (index >= sections.length) return false;
-      unawaited(_selectSection(sections[index]));
+      if (index >= _ShellGroup.values.length) return false;
+      unawaited(_selectGroup(_ShellGroup.values[index]));
       return true;
     }
     final back =
@@ -327,6 +367,67 @@ class _ShellScreenState extends State<ShellScreen> {
     }
   }
 
+  /// The nav group the selected pill should show. 专业 and 设置 share the
+  /// settings section; the tracked professional route tells them apart.
+  _ShellGroup _currentGroup(AppSection section) {
+    if (section == AppSection.settings &&
+        (_professionalRoute?.isActive ?? false)) {
+      return _ShellGroup.professional;
+    }
+    return _ShellGroup.values.firstWhere(
+      (group) =>
+          group.section == section && group != _ShellGroup.professional,
+    );
+  }
+
+  Future<bool> _selectGroup(_ShellGroup group) =>
+      group == _ShellGroup.professional
+      ? _openProfessional()
+      : _selectSection(group.section);
+
+  /// Opens the existing ProfessionalCenterScreen inside Settings (same
+  /// pattern as Diagnostics), promoted to a top-level nav group. Leaving
+  /// via any other group goes through the usual subpage guard; Back returns
+  /// to the Settings root with the pill back on 设置.
+  Future<bool> _openProfessional() async {
+    if (_professionalRoute?.isCurrent ?? false) return true;
+    if (_openingProfessional) return false;
+    _openingProfessional = true;
+    final selectedController = controller;
+    try {
+      if (!await _selectSection(AppSection.settings)) return false;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted ||
+          controller != selectedController ||
+          controller.section != AppSection.settings) {
+        return false;
+      }
+      final section = _sectionNavigators[AppSection.settings]?.currentState;
+      if (section == null || !await section.closeSubpages()) return false;
+      final navigator = section.navigator;
+      if (!mounted || controller != selectedController || navigator == null) {
+        return false;
+      }
+      final route = MaterialPageRoute<void>(
+        settings: const RouteSettings(name: '/settings/professional-center'),
+        builder: (_) => ProfessionalCenterScreen(controller: controller),
+      );
+      _professionalRoute = route;
+      unawaited(
+        navigator.push<void>(route).whenComplete(() {
+          if (_professionalRoute == route) {
+            _professionalRoute = null;
+            if (mounted) setState(() {});
+          }
+        }),
+      );
+      if (mounted) setState(() {});
+      return true;
+    } finally {
+      _openingProfessional = false;
+    }
+  }
+
   Future<bool> _selectSection(
     AppSection section, {
     bool openAccounts = false,
@@ -396,15 +497,16 @@ class _ShellScreenState extends State<ShellScreen> {
     }
   }
 
-  final _destinationKeys = <AppSection, GlobalKey<TooltipState>>{
-    for (final section in AppSection.values) section: GlobalKey<TooltipState>(),
-  };
+  final _destinationKeys = <ZeroNavItemKey>[
+    for (final _ in _ShellGroup.values) ZeroNavItemKey(),
+  ];
 
-  static const _icons = <AppSection, IconData>{
-    AppSection.home: LucideIcons.house,
-    AppSection.profiles: LucideIcons.layers3,
-    AppSection.proxy: LucideIcons.waypoints,
-    AppSection.settings: LucideIcons.settings,
+  static const _icons = <_ShellGroup, IconData>{
+    _ShellGroup.home: LucideIcons.house,
+    _ShellGroup.nodes: LucideIcons.layers3,
+    _ShellGroup.proxy: LucideIcons.waypoints,
+    _ShellGroup.professional: LucideIcons.sparkles,
+    _ShellGroup.settings: LucideIcons.settings,
   };
 
   KeyEventResult _handleNavigationKey(
@@ -428,22 +530,22 @@ class _ShellScreenState extends State<ShellScreen> {
     if (delta == 0) {
       return KeyEventResult.ignored;
     }
-    final sections = controller.availableSections;
+    final groups = _ShellGroup.values;
     final next =
-        (sections.indexOf(controller.section) + delta + sections.length) %
-        sections.length;
-    final selected = sections[next];
+        (_currentGroup(controller.section).index + delta + groups.length) %
+        groups.length;
+    final selected = groups[next];
     final selectedController = controller;
     final navigationFocus = FocusManager.instance.primaryFocus;
     unawaited(
-      _selectSection(selected).then((changed) {
+      _selectGroup(selected).then((changed) {
         if (changed) {
           // A section's first visit creates its Navigator, which can request
           // focus. Keep arrow-key navigation in the bar or rail after mounting.
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted ||
                 controller != selectedController ||
-                controller.section != selected) {
+                _currentGroup(controller.section) != selected) {
               return;
             }
             if (!vertical) {
@@ -452,17 +554,12 @@ class _ShellScreenState extends State<ShellScreen> {
               }
               return;
             }
-            final destinationContext =
-                _destinationKeys[selected]?.currentContext;
+            final destination = _destinationKeys[selected.index];
+            final destinationContext = destination.currentContext;
             if (destinationContext == null) return;
-            final destinationFocus = Focus.of(destinationContext);
-            destinationFocus.requestFocus();
+            destination.currentState?.requestFocus();
             // Selection alone does not reveal a scrollable rail destination.
-            unawaited(
-              Scrollable.ensureVisible(
-                destinationFocus.context ?? destinationContext,
-              ),
-            );
+            unawaited(Scrollable.ensureVisible(destinationContext));
           });
         }
       }),
@@ -485,54 +582,76 @@ class _ShellScreenState extends State<ShellScreen> {
         final section = view.section;
         final sections = controller.availableSections;
         final strings = controller.strings;
-        // Keyed by section: a fixed-position list silently mislabels
-        // every destination after any section the shell stops offering.
-        String navLabel(AppSection value) => strings.get(switch (value) {
-          AppSection.home => 'nav_home',
-          AppSection.profiles => 'nav_profiles',
-          AppSection.proxy => 'nav_proxy',
-          AppSection.settings => 'nav_settings',
-        });
-        String fullLabel(AppSection value) => strings.get(switch (value) {
-          AppSection.home => 'home',
-          AppSection.profiles => 'profiles',
-          AppSection.proxy => 'proxy',
-          AppSection.settings => 'settings',
-        });
-        final labels = <String>[for (final value in sections) navLabel(value)];
-        final fullLabels = <String>[
-          for (final value in sections) fullLabel(value),
+        // Keyed by group: a fixed-position list silently mislabels every
+        // destination after any group the shell stops offering. 专业 has no
+        // catalog string yet (the center itself is Chinese-only today), so
+        // it keeps the settings tile's wording instead of a new l10n key.
+        String navLabel(_ShellGroup value) => switch (value) {
+          _ShellGroup.home => strings.get('nav_home'),
+          _ShellGroup.nodes => strings.get('nav_profiles'),
+          _ShellGroup.proxy => strings.get('nav_proxy'),
+          _ShellGroup.professional => '专业',
+          _ShellGroup.settings => strings.get('nav_settings'),
+        };
+        String fullLabel(_ShellGroup value) => switch (value) {
+          _ShellGroup.home => strings.get('home'),
+          _ShellGroup.nodes => strings.get('profiles'),
+          _ShellGroup.proxy => strings.get('proxy'),
+          _ShellGroup.professional => '专业中心',
+          _ShellGroup.settings => strings.get('settings'),
+        };
+        final labels = <String>[
+          for (final value in _ShellGroup.values) navLabel(value),
         ];
+        final fullLabels = <String>[
+          for (final value in _ShellGroup.values) fullLabel(value),
+        ];
+        final groupIndex = _currentGroup(section).index;
         final pages = <Widget>[
           // Home subscribes per block, so it takes the controller directly.
-          HomeScreen(
-            key: const ValueKey<String>('home-page'),
-            controller: controller,
-            onOpenChainProxy: () => unawaited(_openChainProxy()),
-            onOpenDiagnostics: () => unawaited(_openDiagnostics()),
+          _cachedPage(
+            AppSection.home,
+            (controller, view.catalogId),
+            () => HomeScreen(
+              key: const ValueKey<String>('home-page'),
+              controller: controller,
+              onOpenChainProxy: _openChainProxyFromHome,
+              onOpenDiagnostics: _openDiagnosticsFromHome,
+            ),
           ),
-          SectionNavigator(
+          _cachedPage(
+            AppSection.profiles,
+            (controller, view.catalogId, section == AppSection.profiles),
+            () => SectionNavigator(
             key: _sectionNavigators[AppSection.profiles],
             active: section == AppSection.profiles,
             rootName: '/profiles',
             onSubpageChanged: _onSubpageChanged(AppSection.profiles),
             onInteractionChanged: _nativeActionAvailabilityChanged,
-            builder: (context) => ProfilesScreen(
-              controller: controller,
-              gateObservation: true,
-              onOpenAccounts: controller.openAccounts,
+              builder: (context) => ProfilesScreen(
+                controller: controller,
+                gateObservation: true,
+                onOpenAccounts: controller.openAccounts,
+              ),
             ),
           ),
-          ProxySection(
+          _cachedPage(
+            AppSection.proxy,
+            (controller, view.catalogId, section == AppSection.proxy),
+            () => ProxySection(
             key: _proxySection,
             navigatorKey: _sectionNavigators[AppSection.proxy]!,
             controller: controller,
             active: section == AppSection.proxy,
-            onSubpageChanged: _onSubpageChanged(AppSection.proxy),
-            onInteractionChanged: _nativeActionAvailabilityChanged,
+              onSubpageChanged: _onSubpageChanged(AppSection.proxy),
+              onInteractionChanged: _nativeActionAvailabilityChanged,
+            ),
           ),
-          SectionNavigator(
-            key: _sectionNavigators[AppSection.settings],
+          _cachedPage(
+            AppSection.settings,
+            (controller, view.catalogId, section == AppSection.settings),
+            () => SectionNavigator(
+              key: _sectionNavigators[AppSection.settings],
             active: section == AppSection.settings,
             rootName: '/settings',
             onSubpageChanged: _onSubpageChanged(AppSection.settings),
@@ -650,9 +769,12 @@ class _ShellScreenState extends State<ShellScreen> {
                   builder: (context, _) =>
                       SettingsScreen(controller: controller),
                 ),
+            ),
           ),
         ];
-        final selected = sections
+        // Page index (4 sections) and nav-group index (5 groups) differ
+        // once 专业/设置 share the settings page.
+        final pageIndex = sections
             .indexOf(section)
             .clamp(0, sections.length - 1);
 
@@ -673,13 +795,16 @@ class _ShellScreenState extends State<ShellScreen> {
                             _handleNavigationKey(event, vertical: true),
                         child: ZeroInkColumn(
                           icons: [
-                            for (final section in sections) _icons[section]!,
+                            for (final group in _ShellGroup.values)
+                              _icons[group]!,
                           ],
                           labels: fullLabels,
-                          selected: selected,
+                          selected: groupIndex,
                           extended: extended,
-                          onSelect: (index) =>
-                              unawaited(_selectSection(sections[index])),
+                          itemKeys: _destinationKeys,
+                          onSelect: (index) => unawaited(
+                            _selectGroup(_ShellGroup.values[index]),
+                          ),
                         ),
                       ),
                       VerticalDivider(
@@ -691,14 +816,19 @@ class _ShellScreenState extends State<ShellScreen> {
                     Expanded(
                       key: const ValueKey('shell-content'),
                       child: AnimatedIndexStack(
-                        index: selected,
+                        index: pageIndex,
                         children: pages,
                       ),
                     ),
                   ],
                 ),
               ),
-              bottomNavigationBar: useRail || _subpageOpen.contains(section)
+              // 专业 is a top-level group, so its page keeps the bar (like
+              // the rail); other subpages still hide it for content room.
+              bottomNavigationBar:
+                  useRail ||
+                      (_subpageOpen.contains(section) &&
+                          _currentGroup(section) != _ShellGroup.professional)
                   ? null
                   : Focus(
                       canRequestFocus: false,
@@ -706,12 +836,15 @@ class _ShellScreenState extends State<ShellScreen> {
                           _handleNavigationKey(event, vertical: false),
                       child: ZeroCapsuleNav(
                         icons: [
-                          for (final section in sections) _icons[section]!,
+                          for (final group in _ShellGroup.values)
+                            _icons[group]!,
                         ],
                         labels: labels,
-                        selected: selected,
-                        onSelect: (index) =>
-                            unawaited(_selectSection(sections[index])),
+                        selected: groupIndex,
+                        itemKeys: _destinationKeys,
+                        onSelect: (index) => unawaited(
+                          _selectGroup(_ShellGroup.values[index]),
+                        ),
                       ),
                     ),
             );

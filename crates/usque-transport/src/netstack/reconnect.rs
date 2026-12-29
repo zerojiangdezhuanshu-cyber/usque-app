@@ -2,7 +2,7 @@
 use super::*;
 use crate::socket::PhysicalNetworkSnapshot;
 
-use usque_core::recovery::{NETWORK_SETTLE, RETRY_INTERVAL};
+use usque_core::recovery::{NETWORK_SETTLE, TRANSPORT_RETRY_MAX_DELAY};
 
 pub(super) struct ReconnectSchedule {
     network: Option<watch::Receiver<PhysicalNetworkSnapshot>>,
@@ -59,7 +59,9 @@ impl ReconnectSchedule {
     }
 
     /// Network observations can accelerate retry, but never suspend the timer.
-    /// Cancellation or closed packet input returns None.
+    /// The caller's backoff is honoured up to the transport ceiling: a
+    /// longer requested delay can never park recovery, and a shorter one
+    /// is never stretched. Cancellation or closed packet input returns None.
     pub(super) async fn wait(
         &mut self,
         delay: Duration,
@@ -67,7 +69,7 @@ impl ReconnectSchedule {
         cancellation: &CancellationToken,
     ) -> Option<bool> {
         self.refresh();
-        let retry_at = Instant::now() + delay.min(RETRY_INTERVAL);
+        let retry_at = Instant::now() + delay.min(TRANSPORT_RETRY_MAX_DELAY);
         loop {
             let deadline = self.fast_retry_at.map_or(retry_at, |at| at.min(retry_at));
             tokio::select! {

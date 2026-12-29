@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/usque_motion.dart';
 import '../../core/usque_theme.dart';
@@ -268,14 +269,19 @@ class ZeroMasthead extends StatelessWidget {
 }
 
 /// Floating capsule navigator (mobile). A detached ink pill hovering above
-/// the canvas; the selected destination expands into a labelled lozenge.
-/// Deliberately not a platform tab bar.
+/// the canvas. Every group keeps an equal-width cell with icon + label, so
+/// five groups fit a narrow phone without crowding and selection never
+/// shifts the layout (the old expanding-lozenge row reflowed on every tap
+/// and shrank touch targets through a whole-bar FittedBox). The selected
+/// cell inverts into a white pill with a soft white micro-glow; OLED black
+/// and monochrome only. Deliberately not a platform tab bar.
 class ZeroCapsuleNav extends StatelessWidget {
   const ZeroCapsuleNav({
     required this.icons,
     required this.labels,
     required this.selected,
     required this.onSelect,
+    this.itemKeys,
     super.key,
   });
 
@@ -284,53 +290,60 @@ class ZeroCapsuleNav extends StatelessWidget {
   final int selected;
   final ValueChanged<int> onSelect;
 
+  /// Optional per-item keys so the shell can restore keyboard focus to the
+  /// newly selected destination after an arrow-key switch.
+  final List<ZeroNavItemKey>? itemKeys;
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final tokens = UsqueTokens.of(context);
-    final dark = theme.brightness == Brightness.dark;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Cap label scaling: at accessibility text sizes five labels would
+    // crowd out the icons; semantics still carry the full label.
+    final scaler = MediaQuery.textScalerOf(context);
+    final labelScaler = TextScaler.linear(
+      (scaler.scale(11) / 11).clamp(1.0, 1.3),
+    );
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
         child: RepaintBoundary(
           child: Container(
-          height: 76,
-          decoration: BoxDecoration(
-            color: dark
-                ? const Color(0xD9141418)
-                : const Color(0xE6FFFFFF),
-            borderRadius: const BorderRadius.all(Radius.circular(38)),
-            border: Border.all(
+            height: 66,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            decoration: BoxDecoration(
               color: dark
-                  ? Colors.white.withValues(alpha: 0.12)
-                  : Colors.black.withValues(alpha: 0.08),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: dark ? 0.5 : 0.22),
-                blurRadius: 18,
-                offset: const Offset(0, 10),
+                  ? const Color(0xD9141418)
+                  : const Color(0xE6FFFFFF),
+              borderRadius: const BorderRadius.all(Radius.circular(33)),
+              border: Border.all(
+                color: dark
+                    ? Colors.white.withValues(alpha: 0.12)
+                    : Colors.black.withValues(alpha: 0.08),
               ),
-            ],
-          ),
-          // Long labels / large text on a narrow phone scale the pill
-          // down instead of overflowing the capsule.
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: dark ? 0.5 : 0.22),
+                  blurRadius: 18,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 for (var i = 0; i < icons.length; i++)
-                  _CapsuleItem(
-                    icon: icons[i],
-                    label: labels[i],
-                    selected: i == selected,
-                    onTap: () => onSelect(i),
+                  Expanded(
+                    child: _CapsuleItem(
+                      pressableKey: itemKeys?[i],
+                      icon: icons[i],
+                      label: labels[i],
+                      labelScaler: labelScaler,
+                      selected: i == selected,
+                      onTap: () => onSelect(i),
+                    ),
                   ),
               ],
             ),
-          ),
           ),
         ),
       ),
@@ -338,105 +351,170 @@ class ZeroCapsuleNav extends StatelessWidget {
   }
 }
 
-class _CapsuleItem extends StatefulWidget {
-  const _CapsuleItem({
-    required this.icon,
+/// Press/focus shell shared by capsule and rail destinations: one focus
+/// stop per item, Enter/Space activation, arrow keys bubble to the shell.
+/// Key for one nav destination, so the shell can move keyboard focus to
+/// the newly selected item after an arrow-key switch.
+typedef ZeroNavItemKey = GlobalKey<ZeroNavPressableState>;
+
+class ZeroNavPressable extends StatefulWidget {
+  const ZeroNavPressable({
     required this.label,
     required this.selected,
     required this.onTap,
+    required this.builder,
+    super.key,
   });
 
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget Function(bool focused, bool pressed) builder;
+
+  @override
+  State<ZeroNavPressable> createState() => ZeroNavPressableState();
+}
+
+class ZeroNavPressableState extends State<ZeroNavPressable> {
+  bool _pressed = false;
+  bool _focused = false;
+  final FocusNode _focusNode = FocusNode();
+
+  void requestFocus() => _focusNode.requestFocus();
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyDownEvent &&
+        (event.logicalKey == LogicalKeyboardKey.enter ||
+            event.logicalKey == LogicalKeyboardKey.numpadEnter ||
+            event.logicalKey == LogicalKeyboardKey.space)) {
+      widget.onTap();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      label: widget.label,
+      onTap: widget.onTap,
+      excludeSemantics: true,
+      child: Focus(
+        focusNode: _focusNode,
+        onKeyEvent: _onKey,
+        onFocusChange: (focused) => setState(() => _focused = focused),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          behavior: HitTestBehavior.opaque,
+          child: AnimatedScale(
+            scale: _pressed ? 0.94 : 1,
+            duration: UsqueMotion.of(
+              context,
+              const Duration(milliseconds: 140),
+            ),
+            curve: Curves.easeOutCubic,
+            child: widget.builder(_focused, _pressed),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CapsuleItem extends StatelessWidget {
+  const _CapsuleItem({
+    required this.pressableKey,
+    required this.icon,
+    required this.label,
+    required this.labelScaler,
+    required this.selected,
+    required this.onTap,
+    super.key,
+  });
+
+  final ZeroNavItemKey? pressableKey;
   final IconData icon;
   final String label;
+  final TextScaler labelScaler;
   final bool selected;
   final VoidCallback onTap;
 
   @override
-  State<_CapsuleItem> createState() => _CapsuleItemState();
-}
-
-class _CapsuleItemState extends State<_CapsuleItem> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
-    final icon = widget.icon;
-    final label = widget.label;
-    final selected = widget.selected;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: label,
-      onTap: widget.onTap,
-      excludeSemantics: true,
-      child: GestureDetector(
-        onTap: widget.onTap,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        behavior: HitTestBehavior.opaque,
-        child: AnimatedScale(
-          scale: _pressed ? 0.94 : 1,
+    final foreground = selected
+        ? (dark ? Colors.black : Colors.white)
+        : (dark
+              ? Colors.white.withValues(alpha: 0.55)
+              : Colors.black.withValues(alpha: 0.5));
+    // Isolate the pill animation's repaint to this cell.
+    return RepaintBoundary(
+      child: ZeroNavPressable(
+        key: pressableKey,
+        label: label,
+        selected: selected,
+        onTap: onTap,
+        builder: (focused, _) => AnimatedContainer(
           duration: UsqueMotion.of(
             context,
-            const Duration(milliseconds: 140),
+            const Duration(milliseconds: 260),
           ),
           curve: Curves.easeOutCubic,
-          child: AnimatedContainer(
-              duration: UsqueMotion.of(
-                context,
-                const Duration(milliseconds: 320),
-              ),
-              curve: Curves.easeOutCubic,
-              padding: EdgeInsets.symmetric(
-                horizontal: selected ? 20 : 14,
-                vertical: 12,
-              ),
-              decoration: BoxDecoration(
-                color: selected
-                    ? (dark ? Colors.white : Colors.black)
-                    : Colors.transparent,
-                borderRadius: const BorderRadius.all(Radius.circular(24)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    icon,
-                    size: 26,
-                    color: selected
-                        ? (dark ? Colors.black : Colors.white)
-                        : (dark
-                              ? Colors.white.withValues(alpha: 0.55)
-                              : Colors.black.withValues(alpha: 0.5)),
-                  ),
-                  AnimatedSize(
-                    duration: UsqueMotion.of(
-                      context,
-                      const Duration(milliseconds: 320),
-                    ),
-                    curve: Curves.easeOutCubic,
-                    child: selected
-                        ? Padding(
-                            padding: const EdgeInsets.only(left: 7),
-                            child: Text(
-                              label,
-                              maxLines: 1,
-                              style: TextStyle(
-                                color: dark ? Colors.black : Colors.white,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                ],
-              ),
+          margin: const EdgeInsets.symmetric(horizontal: 2),
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          decoration: BoxDecoration(
+            color: selected
+                ? (dark ? Colors.white : Colors.black)
+                : Colors.transparent,
+            borderRadius: const BorderRadius.all(Radius.circular(24)),
+            border: Border.all(
+              color: focused
+                  ? (dark ? Colors.white : Colors.black)
+                        .withValues(alpha: selected ? 0.35 : 0.55)
+                  : Colors.transparent,
             ),
+            boxShadow: selected && dark
+                ? [
+                    BoxShadow(
+                      color: Colors.white.withValues(alpha: 0.16),
+                      blurRadius: 14,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 22, color: foreground),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textScaler: labelScaler,
+                style: TextStyle(
+                  color: foreground,
+                  fontSize: 11,
+                  height: 1,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
+            ],
           ),
         ),
+      ),
     );
   }
 }
@@ -450,6 +528,7 @@ class ZeroInkColumn extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.extended,
+    this.itemKeys,
     super.key,
   });
 
@@ -458,6 +537,7 @@ class ZeroInkColumn extends StatelessWidget {
   final int selected;
   final ValueChanged<int> onSelect;
   final bool extended;
+  final List<ZeroNavItemKey>? itemKeys;
 
   @override
   Widget build(BuildContext context) {
@@ -505,6 +585,7 @@ class ZeroInkColumn extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   itemCount: icons.length,
                   itemBuilder: (context, i) => _InkNode(
+                    pressableKey: itemKeys?[i],
                     icon: icons[i],
                     label: labels[i],
                     selected: i == selected,
@@ -536,12 +617,15 @@ class ZeroInkColumn extends StatelessWidget {
 
 class _InkNode extends StatelessWidget {
   const _InkNode({
+    required this.pressableKey,
     required this.icon,
     required this.label,
     required this.selected,
     required this.extended,
     required this.onTap,
   });
+
+  final ZeroNavItemKey? pressableKey;
 
   final IconData icon;
   final String label;
@@ -553,68 +637,106 @@ class _InkNode extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = UsqueTokens.of(context);
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: label,
-      onTap: onTap,
-      excludeSemantics: true,
-      child: GestureDetector(
+    final iconColor = selected
+        ? theme.colorScheme.onPrimary
+        : theme.colorScheme.onSurfaceVariant;
+    return RepaintBoundary(
+      child: ZeroNavPressable(
+        key: pressableKey,
+        label: label,
+        selected: selected,
         onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(extended ? 18 : 14, 7, 14, 7),
+        builder: (focused, _) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            extended ? 18 : 10,
+            5,
+            extended ? 14 : 10,
+            5,
+          ),
           child: AnimatedContainer(
             duration: UsqueMotion.of(
               context,
-              const Duration(milliseconds: 300),
+              const Duration(milliseconds: 260),
             ),
             curve: Curves.easeOutCubic,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            padding: EdgeInsets.symmetric(
+              horizontal: extended ? 12 : 4,
+              vertical: extended ? 11 : 8,
+            ),
             decoration: BoxDecoration(
               color: selected ? tokens.brand : Colors.transparent,
               borderRadius: ZeroShape.plateSmall,
-            ),
-            child: Row(
-              mainAxisAlignment: extended
-                  ? MainAxisAlignment.start
-                  : MainAxisAlignment.center,
-              children: [
-                Icon(
-                  icon,
-                  size: 20,
-                  color: selected
-                      ? theme.colorScheme.onPrimary
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
-                if (extended) ...[
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        color: selected
-                            ? theme.colorScheme.onPrimary
-                            : theme.colorScheme.onSurface,
-                        fontWeight:
-                            selected ? FontWeight.w800 : FontWeight.w600,
+              border: Border.all(
+                color: focused
+                    ? tokens.brand.withValues(alpha: selected ? 0.4 : 0.7)
+                    : Colors.transparent,
+              ),
+              boxShadow: selected
+                  ? [
+                      BoxShadow(
+                        color: tokens.glow.withValues(alpha: 0.14),
+                        blurRadius: 14,
                       ),
-                    ),
+                    ]
+                  : null,
+            ),
+            child: extended
+                ? Row(
+                    children: [
+                      Icon(icon, size: 20, color: iconColor),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: selected
+                                ? theme.colorScheme.onPrimary
+                                : theme.colorScheme.onSurface,
+                            fontWeight: selected
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      if (selected)
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.onPrimary,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                    ],
+                  )
+                // Compact rail keeps the group name under the icon, so the
+                // five groups stay legible instead of icon-only guessing.
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: 20, color: iconColor),
+                      const SizedBox(height: 3),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textScaler: TextScaler.linear(
+                          (MediaQuery.textScalerOf(context).scale(10) / 10)
+                              .clamp(1.0, 1.3),
+                        ),
+                        style: TextStyle(
+                          color: iconColor,
+                          fontSize: 10,
+                          height: 1,
+                          fontWeight: selected
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
-                  if (selected)
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.onPrimary,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                ],
-              ],
-            ),
           ),
         ),
       ),

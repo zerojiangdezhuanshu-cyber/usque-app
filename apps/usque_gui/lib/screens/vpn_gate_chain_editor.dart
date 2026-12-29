@@ -154,6 +154,28 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
   int _refreshGeneration = 0;
   Future<void>? _refreshRequest;
   bool _cancellingRefresh = false;
+  // v2.5 数据源刷新退避：自动刷新连续失败指数退避，手动不受限。
+  final _refreshBackoff = VpnGateRefreshBackoff();
+  String _lastRefreshStageSeen = 'idle';
+  bool _refreshFailureCounted = false;
+
+  void _noteRefreshStage(String stage) {
+    if (stage == _lastRefreshStageSeen) return;
+    final previous = _lastRefreshStageSeen;
+    _lastRefreshStageSeen = stage;
+    if (stage == 'complete') {
+      _refreshBackoff.recordSuccess();
+      _refreshFailureCounted = false;
+    } else if (stage == 'failed' &&
+        previous != 'failed' &&
+        !_refreshFailureCounted) {
+      _refreshBackoff.recordFailure(widget.now().millisecondsSinceEpoch);
+      _refreshFailureCounted = true;
+    } else if (stage != 'failed' && stage != 'complete') {
+      // A new refresh is running: its outcome counts afresh.
+      _refreshFailureCounted = false;
+    }
+  }
   bool _loading = false,
       _pollingRefresh = false,
       _saving = false,
@@ -339,6 +361,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
           refreshGeneration != _refreshGeneration) {
         return;
       }
+      _noteRefreshStage(value.refreshStage);
       if (_offset > 0 && _offset >= value.total) {
         // Pool shrank under us: land on the last page that still has
         // rows, not back at the first page.
@@ -395,6 +418,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
           _nodeOperation != null) {
         return;
       }
+      _noteRefreshStage(value.refreshStage);
       if (!value.refreshing) await _load();
     } on Object {
       if (mounted && _foreground && query == _query && _fetchError == null) {
@@ -407,13 +431,19 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
     }
   }
 
-  Future<void> _refresh() async {
+  Future<void> _refresh({bool manual = false}) async {
     if (!mounted ||
         _ownsRefresh ||
         _cancellingRefresh ||
         !_foreground ||
         _nodeOperation != null ||
         _saving) {
+      return;
+    }
+    // Auto refresh backs off after repeated datasource failures;
+    // a manual refresh is the user's explicit action and always runs.
+    if (!manual &&
+        !_refreshBackoff.allowsAuto(widget.now().millisecondsSinceEpoch)) {
       return;
     }
     final generation = ++_refreshGeneration;
@@ -429,6 +459,10 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
     try {
       await request;
     } on Object catch (error) {
+      if (!_refreshFailureCounted) {
+        _refreshBackoff.recordFailure(widget.now().millisecondsSinceEpoch);
+        _refreshFailureCounted = true;
+      }
       if (mounted && generation == _refreshGeneration) {
         setState(() {
           _ownsRefresh = false;
@@ -801,7 +835,8 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
         _directory.total == 0;
     if (!stale && !_ownsRefresh && !_directory.refreshing) return null;
     if (stale && !_ownsRefresh && !_directory.refreshing) {
-      await _refresh();
+      // One-tap is a user action: manual refresh bypasses backoff.
+      await _refresh(manual: true);
       if (!mounted || !_foreground) return '已取消，未做任何更改。';
       if (_fetchError != null && !_ownsRefresh) {
         return '刷新失败，已用现有列表扫描；';
@@ -1127,10 +1162,14 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
           VpnGateProbeStatus.failed => '池探测失败',
           _ => '池探测未验证',
         };
+        final riskFlags =
+            vpnGateVolunteerRiskFlags(node, now: widget.now());
         return '${node.countryCode ?? ''} · ${node.ip} · ${node.protocol?.toUpperCase() ?? '协议未报告'} · '
             '${node.pingMs == null ? 'ping 未报告' : '${node.pingMs} ms'} · '
             '${vpnGateResidentialLabel(node)} · $probeText'
-            '（已扫描 ${scanned.length}/$total 个四国节点，实测主机RTT ${_measuredRtt.containsKey(node.id) ? (_measuredRtt[node.id]?.toString() ?? '超时') : '竞速未测'}ms）';
+            '（已扫描 ${scanned.length}/$total 个四国节点，实测主机RTT ${_measuredRtt.containsKey(node.id) ? (_measuredRtt[node.id] == null ? '超时' : '${_measuredRtt[node.id]}ms') : '竞速未测'}）'
+            '\n为什么选它：${vpnGateRankExplanation(node, measuredRttMs: _measuredRtt, reputation: _reputation, l4: l4)}'
+            '${riskFlags.isEmpty ? '' : '\n风险旗标：${riskFlags.join('、')}'}';
       }
 
       final summary = summaryOf(best);
@@ -1260,7 +1299,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
           ? null
           : refreshing
           ? _cancelRefresh
-          : _refresh;
+          : () => unawaited(_refresh(manual: true));
       // Grouped page: headers interleaved with the same server rows (same
       // radio keys), so selection and paging behave as before.
       final visibleServers = _visibleServers;
@@ -1396,7 +1435,8 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     '经日本 WARP 前置（Buff 50ms 猎取日本 colo）；池探测为远程镜像检测+检测时间，'
-                    '无 OpenVPN 端口不做本地假探测；住宅仅主机名启发式，绝不冒充已证实。',
+                    '无 OpenVPN 端口不做本地假探测；住宅仅主机名启发式，绝不冒充已证实。\n'
+                    '$vpnGateVolunteerRiskNote',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -1413,6 +1453,40 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
                           : StatusTone.brand,
                     ),
                   ),
+                Builder(builder: (context) {
+                  final backoffNote = _refreshBackoff
+                      .noteZh(widget.now().millisecondsSinceEpoch);
+                  final now = DateTime.now();
+                  final switchesLastHour = _watchdogSwitches
+                      .where(
+                        (t) =>
+                            now.difference(t) <= const Duration(hours: 1),
+                      )
+                      .length;
+                  final health = chainSessionHealth(
+                    enabled: _baseline.enabled &&
+                        _profile.chainSource == ChainSource.vpnGate,
+                    phaseConnected: snapshot.isConnected,
+                    phaseError: snapshot.phase == ConnectionPhase.error,
+                    phaseTransitional: snapshot.isTransitional,
+                    chainStage: snapshot.chainExit.stage,
+                    gateStage: snapshot.vpnGate.stage,
+                    consecutiveBad: _watchdogBad,
+                    switchesLastHour: switchesLastHour,
+                    inCooldown: _watchdogCooldownUntil != null &&
+                        now.isBefore(_watchdogCooldownUntil!),
+                  );
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      '会话健康：${health.labelZh} · ${health.detailZh}'
+                      '${backoffNote == null ? '' : '\n$backoffNote'}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  );
+                }),
                 const SizedBox(height: 8),
                 VpnGateFilters(
                   strings: strings,
@@ -1627,7 +1701,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
         activator: const SingleActivator(LogicalKeyboardKey.f5),
         onInvoke: _nodeOperation != null || _cancellingRefresh || refreshing
             ? null
-            : () => unawaited(_refresh()),
+            : () => unawaited(_refresh(manual: true)),
         child: page,
       );
       return UnsavedChangesGuard(

@@ -51,6 +51,15 @@ android {
         }
     }
 
+    packaging {
+        resources {
+            // License texts bundled by dependencies are dead weight in
+            // every APK/AAB; nothing at runtime reads them. (Service
+            // loader files under META-INF/services are untouched.)
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+
     signingConfigs {
         create("release") {
             val keystorePath = System.getenv("USQUE_ANDROID_KEYSTORE")

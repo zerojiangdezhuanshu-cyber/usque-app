@@ -7,33 +7,54 @@ import android.content.pm.ShortcutManager
 import android.graphics.drawable.Icon
 
 internal object AndroidShortcutController {
+    // Labels last pushed to the launcher. sync() runs on every
+    // configuration change (rotation, font scale, dark mode) and on
+    // locale updates; re-setting identical dynamic shortcuts is
+    // launcher IPC on the main thread and counts against the
+    // system's shortcut rate limit, so only a label change re-pushes.
+    private var lastLabels: List<String>? = null
+
+    @Synchronized
     fun sync(context: Context) {
-        val manager = context.getSystemService(ShortcutManager::class.java)
-        val icon = Icon.createWithResource(context, R.drawable.ic_stat_usque)
-        manager.dynamicShortcuts =
+        val labels =
             listOf(
-                shortcut(
-                    context,
-                    id = "connect",
-                    label = AndroidLocaleController.getString(context, R.string.shortcut_connect),
-                    action = MainActivity.ACTION_SHORTCUT_CONNECT,
-                    icon = icon,
-                ),
-                shortcut(
-                    context,
-                    id = "disconnect",
-                    label = AndroidLocaleController.getString(context, R.string.shortcut_disconnect),
-                    action = MainActivity.ACTION_SHORTCUT_DISCONNECT,
-                    icon = icon,
-                ),
-                shortcut(
-                    context,
-                    id = "profiles",
-                    label = AndroidLocaleController.getString(context, R.string.shortcut_profiles),
-                    action = MainActivity.ACTION_SHORTCUT_PROFILES,
-                    icon = icon,
-                ),
+                AndroidLocaleController.getString(context, R.string.shortcut_connect),
+                AndroidLocaleController.getString(context, R.string.shortcut_disconnect),
+                AndroidLocaleController.getString(context, R.string.shortcut_profiles),
             )
+        if (labels == lastLabels) return
+        // ShortcutManager is absent on some TV/embedded builds; a
+        // missing launcher shortcut must never crash onCreate.
+        val manager = context.getSystemService(ShortcutManager::class.java) ?: return
+        val icon = Icon.createWithResource(context, R.drawable.ic_stat_usque)
+        val pushed =
+            runCatching {
+                manager.dynamicShortcuts =
+                    listOf(
+                        shortcut(
+                            context,
+                            id = "connect",
+                            label = labels[0],
+                            action = MainActivity.ACTION_SHORTCUT_CONNECT,
+                            icon = icon,
+                        ),
+                        shortcut(
+                            context,
+                            id = "disconnect",
+                            label = labels[1],
+                            action = MainActivity.ACTION_SHORTCUT_DISCONNECT,
+                            icon = icon,
+                        ),
+                        shortcut(
+                            context,
+                            id = "profiles",
+                            label = labels[2],
+                            action = MainActivity.ACTION_SHORTCUT_PROFILES,
+                            icon = icon,
+                        ),
+                    )
+            }.isSuccess
+        if (pushed) lastLabels = labels
     }
 
     private fun shortcut(

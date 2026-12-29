@@ -79,6 +79,9 @@ class PageFrame extends StatelessWidget {
         // without building 1200dp of heavy rows around the viewport on
         // the first frame of a low-end phone.
         cacheExtent: 320,
+        // Scrolling a form page dismisses the keyboard instead of
+        // leaving it covering the rows being scrolled to.
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         key: PageStorageKey<String>(title),
         slivers: <Widget>[
           if (showHeading)

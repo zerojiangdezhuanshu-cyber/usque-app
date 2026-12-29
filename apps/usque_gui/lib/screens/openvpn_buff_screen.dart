@@ -8,8 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../models/chain_exit_models.dart';
 import '../models/app_models.dart';
+import '../models/auto_try_sequence.dart';
+import '../models/chain_exit_models.dart';
 import '../models/openvpn_buff.dart';
 import '../models/warp_endpoint_auto.dart';
 import '../state/app_controller.dart';
@@ -40,6 +41,7 @@ const String _kWarpSpeedCache = 'zero_warp_speed_cache';
 const String _kWarpBestJapan = 'zero_warp_best_japan';
 const String _kWarpV19 = 'zero_warp_v19_migrated';
 const String _kWarpV20 = 'zero_warp_v20_migrated';
+const String _kAutoTryWinners = 'zero_auto_try_winners_v250';
 
 class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   final TextEditingController _ovpn = TextEditingController();
@@ -82,6 +84,27 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   int _watchdogActions = 0;
   Timer? _huntTimer;
   bool _huntBusy = false;
+  // v2.5 猎取阶段进度 + 取消：取消只停本轮新任务（在飞候选测完），
+  // 部分结果展示但不写缓存、不覆盖最佳节点记录。
+  WarpHuntProgress? _huntProgress;
+  bool _warpHuntCancel = false;
+  bool _warpHuntSilent = false;
+  // v2.5.0 自动尝试：对冲探测竞速 + 引擎真连失败自动换方法，
+  // 胜出按网络指纹+服务器记忆；用户断开/取消立即停，不背后重连。
+  AutoTryState _autoTry = const AutoTryState();
+  AutoTryCancelToken? _autoTryToken;
+  AutoTryWinnerStore _autoTryWinners = AutoTryWinnerStore();
+  String _networkFingerprint = 'unknown-network';
+  bool _autoTrySelfDisconnect = false;
+
+  void _cancelWarpHunt() {
+    if (!_warpProbing || _warpHuntSilent) return;
+    setState(() => _warpHuntCancel = true);
+    _setNotice('正在取消探测…在飞候选测完即停，已精测结果保留展示、不写缓存。');
+  }
+  int? _watchdogLastAvgMs;
+  int _watchdogLastJitterMs = 0;
+  int _watchdogLastLossPercent = 0;
 
   // Memoised parse: build and every Buff toggle read [_analysis], and
   // re-parsing the pasted .ovpn each time is wasted work.
@@ -96,14 +119,27 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     return _analysisCache;
   }
 
+  /// 用户在别处断开（非自动尝试自己断的）→ 立即取消序列，
+  /// 绝不把用户断开当失败再自动重连。
+  void _onControllerChanged() {
+    if (!_autoTry.running || _autoTrySelfDisconnect) return;
+    if (widget.controller.snapshot.phase ==
+        ConnectionPhase.disconnecting) {
+      _autoTryToken?.cancel();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.controller.addListener(_onControllerChanged);
     unawaited(_load());
   }
 
   @override
   void dispose() {
+    _autoTryToken?.cancel();
+    widget.controller.removeListener(_onControllerChanged);
     _warpWatch?.cancel();
     _watchdogTimer?.cancel();
     _huntTimer?.cancel();
@@ -128,6 +164,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       }
     }
     _ovpn.text = prefs.getString(_kOvpn) ?? '';
+    _autoTryWinners =
+        AutoTryWinnerStore.decode(prefs.getString(_kAutoTryWinners));
+    unawaited(_refreshNetworkFingerprint());
     try {
       final mem = jsonDecode(prefs.getString(_kWarpMemory) ?? '{}');
       if (mem is Map) {
@@ -251,6 +290,164 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   void _setNotice(String msg) {
     if (mounted) _notice.value = msg;
   }
+
+  // ---------------------------------------------------------------------
+  // v2.5.0 自动尝试共用件：状态/取消/等待真连/胜出记忆/快速吞吐实测。
+  // 引擎只有一个隧道：探测层对冲竞速（并行、错峰、取消败者），
+  // 引擎层胜出者先真连、失败自动换下一个方法（有界+短退避）。
+  // ---------------------------------------------------------------------
+
+  void _setAutoTry(AutoTryState state) {
+    if (!mounted) return;
+    setState(() => _autoTry = state);
+    if (state.statusLine.isNotEmpty) _setNotice(state.statusLine);
+  }
+
+  Future<void> _refreshNetworkFingerprint() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        includeLoopback: false,
+        includeLinkLocal: false,
+      ).timeout(const Duration(seconds: 2));
+      final parts = <String>[
+        for (final iface in interfaces)
+          for (final addr in iface.addresses)
+            '${iface.name}/${addr.address}',
+      ];
+      // 只存哈希指纹，不存原始局域网地址。
+      _networkFingerprint = autoTryNetworkFingerprint(parts);
+    } on Object {
+      // 拿不到接口信息：保持 unknown-network，仍按服务器记忆。
+    }
+  }
+
+  Future<void> _persistAutoTryWinners() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kAutoTryWinners, _autoTryWinners.encode());
+  }
+
+  /// 取消按钮：停序列 + 断开在飞尝试（用户意图，不再自动换方法）。
+  Future<void> _cancelAutoTry() async {
+    _autoTryToken?.cancel();
+    _setAutoTry(AutoTryState(
+      phase: AutoTryPhase.cancelled,
+      methods: _autoTry.methods,
+      currentIndex: _autoTry.currentIndex,
+      detail: '用户取消',
+    ));
+    final snap = widget.controller.snapshot;
+    if (snap.isConnected || snap.isTransitional) {
+      _autoTrySelfDisconnect = true;
+      try {
+        await widget.controller.connectOrDisconnect();
+      } finally {
+        _autoTrySelfDisconnect = false;
+      }
+    }
+  }
+
+  /// 自动尝试自己的断开（换方法前）：标记自断，防误判用户断开。
+  Future<void> _autoTryDisconnect() async {
+    final snap = widget.controller.snapshot;
+    if (!snap.isConnected && !snap.isTransitional) return;
+    _autoTrySelfDisconnect = true;
+    try {
+      await widget.controller.connectOrDisconnect();
+      for (var i = 0; i < 40; i++) {
+        if (widget.controller.snapshot.phase ==
+            ConnectionPhase.disconnected) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+    } finally {
+      _autoTrySelfDisconnect = false;
+    }
+  }
+
+  /// 等引擎真连结果：'connected' / 'failed' / 'cancelled'。
+  /// OpenVPN 拨号还须链式出口 stage=connected（WARP 通≠出口通）。
+  Future<String> _waitAutoTryConnected({
+    required bool requireChain,
+    required AutoTryCancelToken token,
+    required Duration timeout,
+  }) async {
+    final startedAt = DateTime.now();
+    final deadline = startedAt.add(timeout);
+    var sawTransitional = false;
+    while (true) {
+      if (token.cancelled || !mounted) return 'cancelled';
+      final snap = widget.controller.snapshot;
+      if (snap.isTransitional) sawTransitional = true;
+      if (snap.isConnected &&
+          (!requireChain || snap.chainExit.stage == 'connected')) {
+        return 'connected';
+      }
+      if (snap.phase == ConnectionPhase.error) return 'failed';
+      if (requireChain && snap.isConnected &&
+          snap.chainExit.stage == 'error') {
+        return 'failed';
+      }
+      if (snap.phase == ConnectionPhase.disconnecting) {
+        // 等待期间进入断开中：用户/外部断开，停序列不重连。
+        return 'cancelled';
+      }
+      if (snap.phase == ConnectionPhase.disconnected &&
+          (sawTransitional ||
+              DateTime.now().difference(startedAt) >
+                  const Duration(milliseconds: 1500))) {
+        return 'failed';
+      }
+      if (DateTime.now().isAfter(deadline)) return 'failed';
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+  }
+
+  /// 连接成功后快速吞吐实测（4 流、约 4 秒封顶、非阻塞）：
+  /// 测到才回填胜出记忆与状态行，测不到如实保持「吞吐未测」。
+  Future<void> _quickThroughputCheck(String key, AutoTryMethod method) async {
+    if (!widget.controller.snapshot.isConnected) return;
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 5);
+    var total = 0;
+    final sw = Stopwatch()..start();
+    try {
+      await Future.wait(List<Future<void>>.generate(4, (_) async {
+        final req = await client.getUrl(Uri.parse(
+            'https://speed.cloudflare.com/__down?bytes=8000000'));
+        final resp = await req.close().timeout(const Duration(seconds: 6));
+        await for (final chunk in resp) {
+          total += chunk.length;
+          if (sw.elapsed > const Duration(seconds: 4)) break;
+        }
+      }));
+    } on Object {
+      return;
+    } finally {
+      client.close(force: true);
+    }
+    final secs = sw.elapsedMilliseconds / 1000;
+    if (total == 0 || secs <= 0 || !mounted) return;
+    if (!widget.controller.snapshot.isConnected) return;
+    final mbps = total * 8 / secs / 1000000;
+    _autoTryWinners.recordThroughput(key, method.id, mbps);
+    await _persistAutoTryWinners();
+    final winner = _autoTryWinners.winnerFor(key);
+    if (winner != null && _autoTry.phase == AutoTryPhase.succeeded) {
+      _setAutoTry(AutoTryState(
+        phase: AutoTryPhase.succeeded,
+        methods: _autoTry.methods,
+        currentIndex: _autoTry.currentIndex,
+        winner: winner,
+      ));
+    }
+  }
+
+  TransportPolicy _transportPolicyOf(String transport) => switch (transport) {
+        'http3' => TransportPolicy.http3,
+        'http2' => TransportPolicy.http2,
+        _ => TransportPolicy.automatic,
+      };
 
   /// 改 Buff：手动改变自定义；新出现冲突弹提醒（可撤销）。
   void _apply(OvpnBuffSettings next, {bool preset = false}) {
@@ -627,6 +824,10 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     // 结果逐节点打「隧道内探测」标，不算达标、不自动切换。静默后台
     // 探测不弹警告，但同样打标（_preciseWarp 按当时状态判定）。
     if (!silent && _probeViaTunnel) _setNotice(warpProbeTunnelWarning);
+    _warpHuntCancel = false;
+    _warpHuntSilent = silent;
+    final prevProbes = _warpProbes;
+    final prevCountry = Map<String, String>.of(_warpCountry);
     if (!silent) setState(() => _warpProbing = true);
     _warpProbing = true;
     final sw = Stopwatch()..start();
@@ -644,8 +845,10 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       final colo = Map<String, String>.of(_warpCountry); // 新鲜缓存机房复用
       final quick = <WarpEndpointCandidate, int>{};
       final byKey = <String, WarpEndpointProbe>{};
+      final scannedKeys = <String>{};
       var scanned = 0;
       var lastUiMs = -1000;
+      var stage = WarpHuntStage.core;
 
       // 早停计数 ignoreTunnel：隧道内扫描也别拖满预算；这只是停扫
       // 时机，不产生达标宣称（展示/自动切换仍走严格 warpIsQualified）。
@@ -700,22 +903,31 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       }
 
       // 渐进显示：边测边出结果，不等全部测完。
-      void publish() {
+      void publish({bool force = false}) {
         if (!mounted || silent) return;
         final now = sw.elapsedMilliseconds;
         // Throttled even from verify(): force-publishing per verified
         // candidate rebuilt this whole long page up to ~100 times per
         // scan. The final setState below always shows the full result.
-        if (now - lastUiMs < 300) return;
+        if (!force && now - lastUiMs < 300) return;
         lastUiMs = now;
+        final progress = WarpHuntProgress(
+          stage: _warpHuntCancel ? WarpHuntStage.cancelled : stage,
+          scanned: scanned,
+          total: candidates.length,
+          verified: byKey.length,
+          qualified: qualifiedCount(),
+          elapsedMs: now,
+        );
         setState(() {
+          _huntProgress = progress;
           _warpProbes = warpDisplayOrder(byKey.values.toList(), colo);
           _warpCountry = Map<String, String>.of(colo);
         });
-        _setNotice('⚡ 极速探测中…已测 $scanned/${candidates.length} · '
-            '已确认${_warpBuff.sameCountry.isEmpty ? '四国' : _warpBuff.sameCountry} '
-            '≤${_warpBuff.targetMs}ms 达标 ${qualifiedCount()} 个 · '
-            '${(now / 1000).toStringAsFixed(1)}s');
+        _setNotice('⚡ 极速探测中…${progress.summaryZh(
+          scope: _warpBuff.sameCountry.isEmpty ? '四国' : _warpBuff.sameCountry,
+          targetMs: _warpBuff.targetMs,
+        )}（可取消）');
       }
 
       Future<void> quickScan(List<WarpEndpointCandidate> items,
@@ -735,7 +947,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                 c.probeHost, c.port, Duration(milliseconds: timeoutMs));
             if (retry != null && (ms == null || retry < ms)) ms = retry;
           }
-          scanned++;
+          if (scannedKeys.add(c.key)) scanned++;
           if (ms != null) {
             final prev = quick[c];
             if (prev == null || ms < prev) quick[c] = ms;
@@ -743,6 +955,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
           publish();
         }, stop: () =>
             !mounted ||
+            _warpHuntCancel ||
             earlyExit() ||
             (budgetMs != null && sw.elapsedMilliseconds > budgetMs));
       }
@@ -771,7 +984,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
           }
           byKey[c.key] = probe;
           publish();
-        }, stop: () => !mounted || earlyExit());
+        }, stop: () => !mounted || _warpHuntCancel || earlyExit());
       }
 
       List<WarpEndpointCandidate> promising({required bool onlyFast}) {
@@ -806,7 +1019,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
         for (var offset = 0; offset < items.length; offset += chunkSize) {
           // Page closed mid-scan: stop burning network/CPU on a result
           // nobody will see (in-flight workers finish their candidate).
-          if (!mounted || earlyExit()) return;
+          if (!mounted || _warpHuntCancel || earlyExit()) return;
           if (budgetMs != null && sw.elapsedMilliseconds > budgetMs) return;
           final end = min(offset + chunkSize, items.length);
           await quickScan(items.sublist(offset, end),
@@ -817,29 +1030,78 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
 
       // 新鲜缓存已在页面上秒显，流水线从缓存候选开始复测刷新。
       // 阶段一：核心集（缓存+443全段+备用/IPv6代表）流水线。
+      publish(force: true);
       await scanPipeline(core, timeoutMs: 300);
       // 阶段二：不够达标才扩扫剩余（总预算 9s，有达标即提前收）。
-      if (!earlyExit()) {
+      if (!_warpHuntCancel && !earlyExit()) {
+        stage = WarpHuntStage.expand;
+        publish(force: true);
         await scanPipeline(rest,
             timeoutMs: 250,
             budgetMs: qualifiedCount() > 0 ? 6000 : 9000);
-        await verify(promising(onlyFast: false));
+        if (!_warpHuntCancel) await verify(promising(onlyFast: false));
       }
       // 线路整体慢（快筛几乎全超时）：放宽超时补扫核心集保底，
       // 保证有最优结果如实显示，不空白。
-      if (quick.length < 20 && !earlyExit()) {
+      if (!_warpHuntCancel && quick.length < 20 && !earlyExit()) {
+        stage = WarpHuntStage.relaxed;
+        publish(force: true);
         await scanPipeline(core, timeoutMs: 900);
-        await verify(promising(onlyFast: false));
+        if (!_warpHuntCancel) await verify(promising(onlyFast: false));
       }
+      stage = _warpHuntCancel
+          ? WarpHuntStage.cancelled
+          : WarpHuntStage.finishing;
 
       // colo 只保留本轮精测过的候选，旧条目不带进新结果。
       colo.removeWhere((key, _) => !byKey.containsKey(key));
       final results = warpDisplayOrder(byKey.values.toList(), colo);
       final japan = warpAutoRanked(results, colo, _warpBuff);
-      if (mounted) {
-        setState(() { _warpProbes = results; _warpCountry = colo; });
+      if (_warpHuntCancel) {
+        // 取消：部分精测结果保留展示（空则恢复上一轮），不写缓存、
+        // 不更新最佳节点记录，不冒充完整一轮。
+        if (mounted && !silent) {
+          setState(() {
+            _huntProgress = WarpHuntProgress(
+              stage: WarpHuntStage.cancelled,
+              scanned: scanned,
+              total: candidates.length,
+              verified: byKey.length,
+              qualified: qualifiedCount(),
+              elapsedMs: sw.elapsedMilliseconds,
+            );
+            if (results.isEmpty) {
+              _warpProbes = prevProbes;
+              _warpCountry = prevCountry;
+            } else {
+              _warpProbes = results;
+              _warpCountry = colo;
+            }
+          });
+          _setNotice('已取消探测：已快筛 $scanned/${candidates.length}、'
+              '已精测 ${byKey.length} 个'
+              '${results.isEmpty ? '，无新结果，已恢复上一轮列表' : '，部分结果已保留展示'}；'
+              '未写入缓存。$warpProbeUnverifiedNote');
+        }
+        return results;
       }
-      if (_warpBuff.cacheResults) {
+      if (mounted) {
+        setState(() {
+          _warpProbes = results;
+          _warpCountry = colo;
+          if (!silent) {
+            _huntProgress = WarpHuntProgress(
+              stage: WarpHuntStage.done,
+              scanned: scanned,
+              total: candidates.length,
+              verified: byKey.length,
+              qualified: qualifiedCount(),
+              elapsedMs: sw.elapsedMilliseconds,
+            );
+          }
+        });
+      }
+      if (_warpBuff.cacheResults && results.isNotEmpty) {
         final prefs = await SharedPreferences.getInstance();
         final nowMs = DateTime.now().millisecondsSinceEpoch;
         await prefs.setString(_kWarpProbeCache, jsonEncode(<Object?>[
@@ -853,7 +1115,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
               'colo': colo[r.candidate.key], 'at': nowMs,
             },
         ]));
-        if (japan.isNotEmpty) {
+        if (japan.isEmpty) {
+          await prefs.remove(_kWarpBestJapan);
+        } else {
           await prefs.setString(_kWarpBestJapan, jsonEncode(<String, Object?>{
             'key': japan.first.candidate.key,
             'colo': colo[japan.first.candidate.key],
@@ -912,7 +1176,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   }
 
   Future<void> _huntTick() async {
-    if (_huntBusy || _warpProbing || !mounted) return;
+    if (_huntBusy || _warpProbing || !mounted || _autoTry.running) return;
     _huntBusy = true;
     try {
       final ranked = await _probeWarp(silent: true);
@@ -1163,59 +1427,244 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     }
   }
 
-  /// 单独节点模式一键连接：只要 trace 实测日本节点，关链式出口，
-  /// WARP 本身就是出口节点；吞吐 Buff 一并生效，看门狗启动。
+  /// 单独节点一键连接（v2.5.0 自动尝试）：只认 trace 实测日韩台港，
+  /// ≤50ms 达标档优先、未达标如实回退；探测对冲竞速选最快可用，
+  /// 引擎真连失败自动换端点/传输/预设（有界），胜出按网络+服务器记忆。
   Future<void> _connectStandalone() async {
+    if (_autoTry.running) return;
+    final token = AutoTryCancelToken();
+    _autoTryToken = token;
     setState(() => _standaloneBusy = true);
+    _setAutoTry(const AutoTryState(
+        phase: AutoTryPhase.probing, detail: '猎取日韩台港≤50ms节点'));
     try {
       if (_warpProbes.isEmpty) await _probeWarp();
-      final japan = warpAutoRanked(_warpProbes, _warpCountry, _warpBuff);
-      if (japan.isEmpty || japan.first.avgMs == null) {
-        _setNotice('无 trace 实测日韩台港机房节点，未连接其他节点冒充；'
-            '换网络/时段再扫，或展开非日本手动选。');
+      if (token.cancelled || !mounted) return;
+      final ranked = warpAutoRanked(_warpProbes, _warpCountry, _warpBuff);
+      if (ranked.isEmpty || ranked.first.avgMs == null) {
+        _setAutoTry(const AutoTryState(
+          phase: AutoTryPhase.failed,
+          detail: '无 trace 实测日韩台港机房节点，未连接其他节点冒充；'
+              '换网络/时段再扫，或展开其他/未确认手动选',
+        ));
         return;
       }
-      final best = japan.first;
-      final c = best.candidate;
-      final profile = widget.controller.activeProfile;
-      final saved = await widget.controller.saveNetwork(
-        profile.copyWith(
-          endpointSelection: EndpointSelection.custom,
-          endpointIpv4: c.ipv4, endpointIpv6: c.ipv6, endpointPort: c.port,
-          clearEndpointPresetRegion: true, clearEndpointSubscriptionId: true,
-          chainExit: profile.chainExit?.copyWith(enabled: false) ??
-              const ChainExitSettings(enabled: false),
-          vpnGate: profile.vpnGate.copyWith(enabled: false),
-          masqueConnections: _warpBuff.masqueConnections.clamp(1, 8),
-          mtu: _effectiveMtu.clamp(1280, 9000),
-          congestionControl: _congestionAlgo,
-          transport: _transportPolicyFor(best),
-        ),
-        changedFields: const <String>[
-          'endpoint.selection', 'endpoint.ipv4', 'endpoint.ipv6',
-          'endpoint.port', 'endpoint.preset_region',
-          'endpoint.subscription_id', 'chain_exit', 'vpn_gate',
-          'masque_connections', 'mtu', 'congestion_control', 'transport',
-        ],
+      await _refreshNetworkFingerprint();
+      final analysis = _analysis;
+      final serverHost = (analysis != null && analysis.remotes.isNotEmpty)
+          ? analysis.remotes.first.host
+          : 'warp-standalone';
+      final winnerKey = AutoTryWinnerStore.keyFor(
+        networkFingerprint: _networkFingerprint,
+        serverHost: serverHost,
       );
-      if (!saved) {
-        _setNotice('保存失败：${widget.controller.lastError ?? ''}');
+      final plan = planWarpAutoTry(
+        ranked: ranked,
+        coloByKey: _warpCountry,
+        settings: _warpBuff,
+        currentPreset: _warpBuff.preset,
+        throughputByKey: <String, double>{
+          for (final e in _warpSpeed.entries) e.key: e.value.downMbps,
+        },
+        winnerId: _autoTryWinners.winnerFor(winnerKey)?.method.id,
+      );
+      if (plan.isEmpty) {
+        _setAutoTry(const AutoTryState(
+          phase: AutoTryPhase.failed,
+          detail: '四国名单为空，未自动分配其他机房冒充；可展开手动列表选',
+        ));
         return;
       }
-      await _rememberWarp(c, '单独节点连接');
-      _expectConnected = true;
-      _startWatchdog();
-      final already = widget.controller.snapshot.isConnected &&
-          profile.endpointIpv4 == c.ipv4 &&
-          profile.endpointIpv6 == c.ipv6 &&
-          profile.endpointPort == c.port &&
-          !(profile.chainExit?.enabled ?? false);
-      if (!already) await _reconnect();
-      _setNotice('单独节点模式：${warpColoLabel(_warpCountry[c.key])} '
-          '${c.key}（最低 ${best.minMs}ms 平均 ${best.avgMs}ms'
-          '${warpIsQualified(best, _warpBuff.targetMs) ? ' ⚡达标≤${_warpBuff.targetMs}ms' : '，未达标≤${_warpBuff.targetMs}ms 持续猎取中'}）连接中，WARP 即出口；'
-          'MASQUE ${_warpBuff.masqueConnections} 并行 · MTU ${_warpBuff.mtu} · '
-          '${_congestionAlgo.label}。连上后点测速看真实上下行。');
+      final probeByKey = <String, WarpEndpointProbe>{
+        for (final p in ranked) p.candidate.key: p,
+      };
+      // 已连在计划首选端点且链式关：不 churn，直接记胜出。
+      final profile0 = widget.controller.activeProfile;
+      final firstProbe = probeByKey[plan.first.endpointKey];
+      if (widget.controller.snapshot.isConnected &&
+          firstProbe != null &&
+          profile0.endpointIpv4 == firstProbe.candidate.ipv4 &&
+          profile0.endpointIpv6 == firstProbe.candidate.ipv6 &&
+          profile0.endpointPort == firstProbe.candidate.port &&
+          !(profile0.chainExit?.enabled ?? false)) {
+        _autoTryWinners.recordSuccess(winnerKey, plan.first,
+            nowMs: DateTime.now().millisecondsSinceEpoch);
+        await _persistAutoTryWinners();
+        _expectConnected = true;
+        _startWatchdog();
+        _setAutoTry(AutoTryState(
+          phase: AutoTryPhase.succeeded,
+          methods: plan,
+          winner: _autoTryWinners.winnerFor(winnerKey),
+        ));
+        unawaited(_quickThroughputCheck(winnerKey, plan.first));
+        return;
+      }
+      // 对冲探测：每个端点取首个方法竞速（新鲜 TCP 连接计时），
+      // 错峰 250–800ms、并发 ≤3，先成功者最快，败者取消。
+      final seenEndpoints = <String>{};
+      final probeMethods = <AutoTryMethod>[
+        for (final m in plan)
+          if (seenEndpoints.add(m.endpointKey)) m,
+      ].take(6).toList();
+      _setAutoTry(AutoTryState(
+        phase: AutoTryPhase.probing,
+        methods: plan,
+        inFlight: probeMethods.take(1).toList(),
+        detail: '达标≤${_warpBuff.targetMs}ms优先，未达标如实回退',
+      ));
+      final hedge = await runHedgedProbe(
+        methods: probeMethods,
+        token: token,
+        onUpdate: (inFlight, started) {
+          if (!token.cancelled) {
+            _setAutoTry(AutoTryState(
+              phase: AutoTryPhase.probing,
+              methods: plan,
+              currentIndex: (started - 1).clamp(0, plan.length - 1),
+              inFlight: inFlight,
+              detail: '达标≤${_warpBuff.targetMs}ms优先，未达标如实回退',
+            ));
+          }
+        },
+        probe: (method, probeToken) async {
+          final probe = probeByKey[method.endpointKey];
+          if (probe == null || probeToken.cancelled) return null;
+          final ms = await _tcpOnce(probe.candidate.probeHost,
+              probe.candidate.port, const Duration(milliseconds: 900));
+          if (ms == null || probeToken.cancelled) return null;
+          return AutoTryProbeResult(
+            method: method,
+            latencyMs: ms,
+            throughputMbps: _warpSpeed[method.endpointKey]?.downMbps,
+          );
+        },
+      );
+      if (token.cancelled || !mounted) {
+        _setAutoTry(AutoTryState(
+            phase: AutoTryPhase.cancelled, methods: plan, detail: '用户断开/取消'));
+        return;
+      }
+      // 引擎尝试序：对冲胜出端点的方法在前，其余按计划序，有界。
+      final ordered = <AutoTryMethod>[
+        if (hedge != null)
+          ...plan.where((m) => m.endpointKey == hedge.method.endpointKey),
+        ...plan.where(
+            (m) => hedge == null || m.endpointKey != hedge.method.endpointKey),
+      ].take(autoTryMaxEngineAttempts).toList();
+      for (var i = 0; i < ordered.length; i++) {
+        if (token.cancelled || !mounted) break;
+        final method = ordered[i];
+        final probe = probeByKey[method.endpointKey];
+        if (probe == null) continue;
+        final c = probe.candidate;
+        _setAutoTry(AutoTryState(
+          phase: AutoTryPhase.connecting,
+          methods: ordered,
+          currentIndex: i,
+          detail: hedge == null
+              ? '探测全未响应，仍按计划真连'
+              : '对冲胜出 ${hedge.method.endpointKey} 探测 ${hedge.latencyMs}ms',
+        ));
+        // 预设真参数随方法走：custom 当前档保留用户设置不重置。
+        final presetSettings =
+            (_warpBuff.preset == 'custom' &&
+                    method.presetId ==
+                        autoTryNormalizePreset(_warpBuff.preset))
+                ? _warpBuff
+                : warpBuffPreset(method.presetId, _warpBuff);
+        final profile = widget.controller.activeProfile;
+        final saved = await widget.controller.saveNetwork(
+          profile.copyWith(
+            endpointSelection: EndpointSelection.custom,
+            endpointIpv4: c.ipv4, endpointIpv6: c.ipv6, endpointPort: c.port,
+            clearEndpointPresetRegion: true,
+            clearEndpointSubscriptionId: true,
+            chainExit: profile.chainExit?.copyWith(enabled: false) ??
+                const ChainExitSettings(enabled: false),
+            vpnGate: profile.vpnGate.copyWith(enabled: false),
+            masqueConnections: presetSettings.masqueConnections.clamp(1, 8),
+            mtu: (presetSettings.mtuAuto ? _effectiveMtu : presetSettings.mtu)
+                .clamp(1280, 9000),
+            congestionControl: CongestionControlAlgorithm.values.firstWhere(
+                (e) => e.name == presetSettings.congestion,
+                orElse: () => CongestionControlAlgorithm.bbr3),
+            transport: _transportPolicyOf(method.transport),
+          ),
+          changedFields: const <String>[
+            'endpoint.selection', 'endpoint.ipv4', 'endpoint.ipv6',
+            'endpoint.port', 'endpoint.preset_region',
+            'endpoint.subscription_id', 'chain_exit', 'vpn_gate',
+            'masque_connections', 'mtu', 'congestion_control', 'transport',
+          ],
+        );
+        if (!saved) {
+          _autoTryWinners.recordFailure(winnerKey, method.id);
+          continue;
+        }
+        await _autoTryDisconnect();
+        if (token.cancelled || !mounted) break;
+        await widget.controller.connectOrDisconnect();
+        final result = await _waitAutoTryConnected(
+          requireChain: false,
+          token: token,
+          timeout: const Duration(seconds: 25),
+        );
+        if (result == 'connected') {
+          if (mounted) setState(() => _warpBuff = presetSettings);
+          unawaited(SharedPreferences.getInstance().then((prefs) =>
+              prefs.setString(_kWarpBuff, jsonEncode(_warpBuff.toJson()))));
+          _startContinuousHunt();
+          await _rememberWarp(c, '自动尝试胜出');
+          _autoTryWinners.recordSuccess(
+            winnerKey,
+            method,
+            latencyMs: (hedge != null &&
+                    hedge.method.endpointKey == method.endpointKey)
+                ? hedge.latencyMs
+                : method.latencyMs,
+            throughputMbps: _warpSpeed[method.endpointKey]?.downMbps,
+            nowMs: DateTime.now().millisecondsSinceEpoch,
+          );
+          await _persistAutoTryWinners();
+          _expectConnected = true;
+          _startWatchdog();
+          _setAutoTry(AutoTryState(
+            phase: AutoTryPhase.succeeded,
+            methods: ordered,
+            currentIndex: i,
+            winner: _autoTryWinners.winnerFor(winnerKey),
+          ));
+          unawaited(_quickThroughputCheck(winnerKey, method));
+          return;
+        }
+        if (result == 'cancelled') {
+          _setAutoTry(AutoTryState(
+              phase: AutoTryPhase.cancelled,
+              methods: ordered,
+              currentIndex: i,
+              detail: '用户断开/取消，未再自动重连'));
+          return;
+        }
+        // 真连失败：记失败、断开残局、短退避后自动换下一个方法。
+        _autoTryWinners.recordFailure(winnerKey, method.id);
+        await _persistAutoTryWinners();
+        await _autoTryDisconnect();
+        if (i + 1 < ordered.length) {
+          await Future<void>.delayed(autoTryBackoff(i));
+        }
+      }
+      if (token.cancelled) {
+        _setAutoTry(AutoTryState(
+            phase: AutoTryPhase.cancelled, methods: ordered, detail: '用户断开/取消'));
+      } else {
+        _setAutoTry(AutoTryState(
+          phase: AutoTryPhase.failed,
+          methods: ordered,
+          detail: '已自动试完 ${ordered.length} 个方法（端点/传输/预设轮换），'
+              '换网络/时段再扫，或展开手动列表选',
+        ));
+      }
     } finally {
       if (mounted) setState(() => _standaloneBusy = false);
     }
@@ -1230,7 +1679,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       return;
     }
     setState(() { _speedTesting = true; _speedLive = '下载测速中…'; });
-    final streams = _warpBuff.throughputAutoTune ? 8 : _warpBuff.speedStreams.clamp(1, 8);
+    final streams = _warpBuff.speedStreams.clamp(1, 8);
     try {
       final down = await _measureDown(streams);
       if (mounted) setState(() => _speedLive = '上传测速中…');
@@ -1351,7 +1800,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   }
 
   Future<void> _watchdogTick() async {
-    if (_watchdogBusy || !mounted) return;
+    if (_watchdogBusy || !mounted || _autoTry.running) return;
     _watchdogBusy = true;
     try {
       final snap = widget.controller.snapshot;
@@ -1384,6 +1833,9 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
           }
         }
         final degraded = warpCurrentDegraded(avg, jitter, loss, _warpBuff);
+        _watchdogLastAvgMs = avg;
+        _watchdogLastJitterMs = jitter;
+        _watchdogLastLossPercent = loss;
         _watchdogBad = degraded ? _watchdogBad + 1 : 0;
         if (!degraded) _watchdogActions = 0; // 健康：退避清零
       }
@@ -1622,57 +2074,260 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     _setNotice('优化后的 .ovpn 已复制');
   }
 
-  /// 一键拨号：优化配置经链式出口导入并启用；WARP 模式先连 WARP。
+  /// 一键拨号（v2.5.0 自动尝试）：只用已公开 remote/TCP/UDP，
+  /// 探测对冲竞速选最快 remote，引擎真连（链式出口 stage=connected）
+  /// 失败自动换 remote 族/预设/WARP 传输（有界），胜出按网络+服务器记忆。
   Future<void> _dial() async {
     final raw = _ovpn.text.trim();
     if (raw.isEmpty) {
       _setNotice('先粘贴或导入 .ovpn');
       return;
     }
+    if (_autoTry.running) return;
+    final analysis = _analysis;
+    if (analysis == null || analysis.remotes.isEmpty) {
+      _setNotice('先粘贴或导入含 remote 的 .ovpn');
+      return;
+    }
+    final token = AutoTryCancelToken();
+    _autoTryToken = token;
     setState(() => _busy = true);
+    _setAutoTry(const AutoTryState(
+        phase: AutoTryPhase.probing, detail: '准备自动尝试计划'));
     try {
-      var ranked = _probes;
-      if (_buff.probeFirst && ranked.isEmpty) ranked = await _probe();
-      // 链引擎白名单导入：必须用链专用生成，外部客户端版整份导入
-      // 会因 sndbuf/hand-window/dhcp-option 等未知指令被拒。
-      final (config, dropped) = buildChainOvpn(raw, _buff,
-          rankedRemotes: ranked.map((p) => p.remote).toList());
-      final result = await widget.controller.chainProfile(<String, Object?>{
-        'action': 'import',
-        'source': ChainSource.openvpnCustom.wire,
-        'name': 'ゼロ OpenVPN 出口',
-        'configuration': config,
-        'username': '',
-        'password': '',
-        'private_key_password': '',
-      });
-      final preview = result.preview;
-      if (result.error != null || preview == null) {
-        _setNotice('OpenVPN 导入失败：${result.error ?? '无预览'}'
-            '（需账号密码请到链式出口页补凭据）');
+      // 已有探测结果供计划排名；新鲜可达性由对冲竞速测，不重复全量探测。
+      final ranked = _probes;
+      if (token.cancelled || !mounted) return;
+      await _refreshNetworkFingerprint();
+      final winnerKey = AutoTryWinnerStore.keyFor(
+        networkFingerprint: _networkFingerprint,
+        serverHost: analysis.remotes.first.host,
+      );
+      final plan = planOpenVpnAutoTry(
+        analysis: analysis,
+        probes: ranked,
+        currentPreset: _buff.preset,
+        mode: _buff.mode,
+        currentTransport:
+            widget.controller.activeProfile.transport.name,
+        winnerId: _autoTryWinners.winnerFor(winnerKey)?.method.id,
+      );
+      if (plan.isEmpty) {
+        _setNotice('无已公开 remote 可拨号（不猜未公开协议/端口）');
         return;
       }
-      final profile = widget.controller.activeProfile;
-      final saved = await widget.controller.saveNetwork(
-        profile.copyWith(
-          killSwitch: _buff.killSwitch,
-          chainExit: ChainExitSettings(
-            enabled: true,
-            source: ChainSource.openvpnCustom,
-            profileId: preview.id,
-            revision: preview.revision,
-          ),
-          vpnGate: profile.vpnGate.copyWith(enabled: false),
-        ),
-        changedFields: <String>['chain_exit', 'vpn_gate', 'kill_switch'],
+      // 对冲探测：每个 remote 取首个方法竞速（已公开协议真探测），
+      // 错峰 250–800ms、并发 ≤3；tls-crypt 不确定不算胜出也不判死，
+      // 全不确定/失败仍按计划真连。
+      final seenRemotes = <String>{};
+      final probeMethods = <AutoTryMethod>[
+        for (final m in plan)
+          if (seenRemotes
+              .add('${m.remoteHost}:${m.remotePort}/${m.remoteProto}'))
+            m,
+      ].take(6).toList();
+      _setAutoTry(AutoTryState(
+        phase: AutoTryPhase.probing,
+        methods: plan,
+        inFlight: probeMethods.take(1).toList(),
+        detail: '只用已公开 TCP/UDP，未写明不猜',
+      ));
+      final hedge = !_buff.probeFirst
+          ? null
+          : await runHedgedProbe(
+        methods: probeMethods,
+        token: token,
+        perAttemptTimeout: const Duration(seconds: 6),
+        onUpdate: (inFlight, started) {
+          if (!token.cancelled) {
+            _setAutoTry(AutoTryState(
+              phase: AutoTryPhase.probing,
+              methods: plan,
+              currentIndex: (started - 1).clamp(0, plan.length - 1),
+              inFlight: inFlight,
+              detail: '只用已公开 TCP/UDP，未写明不猜',
+            ));
+          }
+        },
+        probe: (method, probeToken) async {
+          if (probeToken.cancelled) return null;
+          final remote = analysis.remotes.firstWhere(
+            (r) =>
+                r.host == method.remoteHost &&
+                r.port == method.remotePort &&
+                effectiveProto(r, analysis) == method.remoteProto,
+            orElse: () => analysis.remotes.first,
+          );
+          final result = await _probeOne(remote, analysis);
+          if (result.reachable != true || probeToken.cancelled) return null;
+          return AutoTryProbeResult(
+            method: method,
+            latencyMs: result.latencyMs ?? method.latencyMs ?? 0,
+          );
+        },
       );
-      if (saved && !widget.controller.snapshot.isConnected) {
-        await widget.controller.connectOrDisconnect();
+      if (token.cancelled || !mounted) {
+        _setAutoTry(AutoTryState(
+            phase: AutoTryPhase.cancelled, methods: plan, detail: '用户断开/取消'));
+        return;
       }
-      _setNotice(saved
-          ? 'OpenVPN 出口已启用（${_buff.mode == 'warp' ? 'WARP→OpenVPN' : '直连 OpenVPN'}），连接即拨号'
-              '${dropped.isEmpty ? '' : '；链内调整 ${dropped.length} 项：${dropped.first}'}'
-          : '保存失败：${widget.controller.lastError ?? ''}');
+      final ordered = <AutoTryMethod>[
+        if (hedge != null)
+          ...plan.where((m) =>
+              m.remoteHost == hedge.method.remoteHost &&
+              m.remotePort == hedge.method.remotePort &&
+              m.remoteProto == hedge.method.remoteProto),
+        ...plan.where((m) =>
+            hedge == null ||
+            m.remoteHost != hedge.method.remoteHost ||
+            m.remotePort != hedge.method.remotePort ||
+            m.remoteProto != hedge.method.remoteProto),
+      ].take(autoTryMaxEngineAttempts).toList();
+      final dualPublished = analysis.publishedProtos.length > 1;
+      for (var i = 0; i < ordered.length; i++) {
+        if (token.cancelled || !mounted) break;
+        final method = ordered[i];
+        _setAutoTry(AutoTryState(
+          phase: AutoTryPhase.connecting,
+          methods: ordered,
+          currentIndex: i,
+          detail: hedge == null
+              ? '探测未确认可达，仍按计划真连'
+              : '对冲胜出 ${hedge.method.remoteHost}:${hedge.method.remotePort} '
+                  '探测 ${hedge.latencyMs}ms',
+        ));
+        // 预设真参数随方法走；custom 当前档保留用户设置。
+        var settings = (_buff.preset == 'custom' &&
+                method.presetId == autoTryNormalizePreset(_buff.preset))
+            ? _buff
+            : ovpnBuffPreset(method.presetId, _buff);
+        if (dualPublished && method.remoteProto.isNotEmpty) {
+          settings = settings.copyWith(preferProto: method.remoteProto);
+        }
+        // 排名：胜出 remote 第一，其后同族探测名次（只重排已公开）。
+        final chosen = analysis.remotes.where((r) =>
+            r.host == method.remoteHost &&
+            r.port == method.remotePort &&
+            effectiveProto(r, analysis) == method.remoteProto);
+        final seenRemoteKeys = <String>{};
+        bool freshRemote(OvpnRemote r) => seenRemoteKeys
+            .add('${r.host}:${r.port}/${effectiveProto(r, analysis)}');
+        final rankedRemotes = <OvpnRemote>[
+          for (final r in chosen)
+            if (freshRemote(r)) r,
+          for (final p in ranked)
+            if (freshRemote(p.remote)) p.remote,
+          for (final r in analysis.remotes)
+            if (freshRemote(r)) r,
+        ];
+        // 链引擎白名单导入：必须用链专用生成，外部客户端版整份导入
+        // 会因 sndbuf/hand-window/dhcp-option 等未知指令被拒。
+        final (config, dropped) =
+            buildChainOvpn(raw, settings, rankedRemotes: rankedRemotes);
+        final result = await widget.controller.chainProfile(<String, Object?>{
+          'action': 'import',
+          'source': ChainSource.openvpnCustom.wire,
+          'name': 'ゼロ OpenVPN 出口',
+          'configuration': config,
+          'username': '',
+          'password': '',
+          'private_key_password': '',
+        });
+        final preview = result.preview;
+        if (result.error != null || preview == null) {
+          _autoTryWinners.recordFailure(winnerKey, method.id);
+          _setNotice('方法 ${i + 1}/${ordered.length} 导入失败：'
+              '${result.error ?? '无预览'}（需账号密码请到链式出口页补凭据），'
+              '自动换下一个方法');
+          continue;
+        }
+        final profile = widget.controller.activeProfile;
+        final saved = await widget.controller.saveNetwork(
+          profile.copyWith(
+            killSwitch: settings.killSwitch,
+            chainExit: ChainExitSettings(
+              enabled: true,
+              source: ChainSource.openvpnCustom,
+              profileId: preview.id,
+              revision: preview.revision,
+            ),
+            vpnGate: profile.vpnGate.copyWith(enabled: false),
+            transport: method.mode == 'warp' && method.transport.isNotEmpty
+                ? _transportPolicyOf(method.transport)
+                : profile.transport,
+          ),
+          changedFields: <String>[
+            'chain_exit', 'vpn_gate', 'kill_switch',
+            if (method.mode == 'warp' && method.transport.isNotEmpty)
+              'transport',
+          ],
+        );
+        if (!saved) {
+          _autoTryWinners.recordFailure(winnerKey, method.id);
+          continue;
+        }
+        await _autoTryDisconnect();
+        if (token.cancelled || !mounted) break;
+        await widget.controller.connectOrDisconnect();
+        final outcome = await _waitAutoTryConnected(
+          requireChain: true,
+          token: token,
+          timeout: const Duration(seconds: 35),
+        );
+        if (outcome == 'connected') {
+          if (mounted) setState(() => _buff = settings);
+          await _save();
+          _autoTryWinners.recordSuccess(
+            winnerKey,
+            method,
+            latencyMs: (hedge != null &&
+                    hedge.method.remoteHost == method.remoteHost &&
+                    hedge.method.remotePort == method.remotePort)
+                ? hedge.latencyMs
+                : method.latencyMs,
+            nowMs: DateTime.now().millisecondsSinceEpoch,
+          );
+          await _persistAutoTryWinners();
+          _setAutoTry(AutoTryState(
+            phase: AutoTryPhase.succeeded,
+            methods: ordered,
+            currentIndex: i,
+            winner: _autoTryWinners.winnerFor(winnerKey),
+          ));
+          if (dropped.isNotEmpty) {
+            _setNotice('${_autoTry.statusLine}；链内调整 ${dropped.length} 项：'
+                '${dropped.first}');
+          }
+          unawaited(_quickThroughputCheck(winnerKey, method));
+          return;
+        }
+        if (outcome == 'cancelled') {
+          _setAutoTry(AutoTryState(
+              phase: AutoTryPhase.cancelled,
+              methods: ordered,
+              currentIndex: i,
+              detail: '用户断开/取消，未再自动重连'));
+          return;
+        }
+        _autoTryWinners.recordFailure(winnerKey, method.id);
+        await _persistAutoTryWinners();
+        await _autoTryDisconnect();
+        if (i + 1 < ordered.length) {
+          await Future<void>.delayed(autoTryBackoff(i));
+        }
+      }
+      if (token.cancelled) {
+        _setAutoTry(AutoTryState(
+            phase: AutoTryPhase.cancelled, methods: ordered, detail: '用户断开/取消'));
+      } else {
+        _setAutoTry(AutoTryState(
+          phase: AutoTryPhase.failed,
+          methods: ordered,
+          detail: '已自动试完 ${ordered.length} 个方法'
+              '（remote 族/预设/传输轮换，只用已公开协议）；'
+              '看日志诊断或换配置/网络再试',
+        ));
+      }
     } on Object catch (error) {
       _setNotice('拨号失败：$error');
     } finally {
@@ -1765,7 +2420,12 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     // inline on every rebuild, including probe-progress rebuilds.
     final warpQualifiedNow = _tab == 0 && _warpProbes.isNotEmpty
         ? warpQualified(_warpProbes, _warpCountry,
-            targetMs: _warpBuff.targetMs)
+                targetMs: _warpBuff.targetMs)
+            .where((p) =>
+                _warpBuff.sameCountry.isEmpty ||
+                warpCountryOfColo(_warpCountry[p.candidate.key]) ==
+                    _warpBuff.sameCountry)
+            .toList()
         : const <WarpEndpointProbe>[];
     final warpGroupsNow = _tab == 0 && _warpProbes.isNotEmpty
         ? warpTargetCountryGroups(_warpProbes, _warpCountry)
@@ -1802,6 +2462,28 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                       ),
                     ),
             ),
+            if (_autoTry.phase != AutoTryPhase.idle)
+              ContentGroup(
+                title: '自动尝试',
+                hint: '探测并行对冲竞速（错峰250–800ms、并发≤3、先成功者胜出并取消败者）；'
+                    '引擎真连失败自动换端点/传输/预设/remote族，有界次数，胜出按网络+服务器记忆。',
+                children: <Widget>[
+                  ContentSection(
+                    padding: RowInsets.row,
+                    children: <Widget>[
+                      Text(_autoTry.statusLine),
+                      if (_autoTry.running) ...<Widget>[
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: _cancelAutoTry,
+                          icon: const Icon(LucideIcons.x, size: 16),
+                          label: const Text('取消自动尝试'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
             ContentGroup(
               title: '调试分类',
               children: <Widget>[
@@ -1882,8 +2564,8 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                               : _connectStandalone,
                           icon: const Icon(LucideIcons.zap, size: 16),
                           label: Text(_standaloneBusy
-                              ? '连接中…'
-                              : '⚡ 一键四国节点直连（≤50ms优先）'),
+                              ? '自动尝试连接中…'
+                              : '⚡ 一键四国节点直连（自动尝试·≤50ms优先）'),
                         ),
                         OutlinedButton.icon(
                           onPressed: _speedTesting ? null : _speedTest,
@@ -1914,9 +2596,23 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                       runSpacing: 8,
                       children: <Widget>[
                         OutlinedButton.icon(
-                          onPressed: _warpProbing ? null : _probeWarp,
-                          icon: const Icon(LucideIcons.radar, size: 16),
-                          label: Text(_warpProbing ? '探测中…' : '探测 WARP 节点'),
+                          onPressed: _warpProbing
+                              ? (_warpHuntSilent || _warpHuntCancel
+                                  ? null
+                                  : _cancelWarpHunt)
+                              : _probeWarp,
+                          icon: Icon(
+                              _warpProbing
+                                  ? LucideIcons.x
+                                  : LucideIcons.radar,
+                              size: 16),
+                          label: Text(_warpProbing
+                              ? (_warpHuntCancel
+                                  ? '取消中…'
+                                  : _warpHuntSilent
+                                      ? '后台探测中…'
+                                      : '取消探测')
+                              : '探测 WARP 节点'),
                         ),
                         FilledButton.icon(
                           onPressed: _warpProbing ? null : () => _applyWarpBest(),
@@ -1929,13 +2625,82 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                         ),
                       ],
                     ),
+                    if (_huntProgress != null) ...<Widget>[
+                      const SizedBox(height: 8),
+                      LinearProgressIndicator(
+                        value: _warpProbing
+                            ? _huntProgress!.fraction
+                            : (_huntProgress!.stage == WarpHuntStage.done
+                                ? 1
+                                : _huntProgress!.fraction),
+                        minHeight: 4,
+                      ),
+                      Text(
+                        _huntProgress!.summaryZh(
+                          scope: _warpBuff.sameCountry.isEmpty
+                              ? '四国'
+                              : _warpBuff.sameCountry,
+                          targetMs: _warpBuff.targetMs,
+                        ),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                    Builder(builder: (context) {
+                      final cooldownUntil = _watchdogCooldownUntil;
+                      final cooldownLeft = cooldownUntil == null
+                          ? 0
+                          : cooldownUntil
+                              .difference(DateTime.now())
+                              .inSeconds
+                              .clamp(0, 3600);
+                      final health = warpSessionHealth(
+                        expectConnected: _expectConnected ||
+                            widget.controller.snapshot.isConnected,
+                        isConnected:
+                            widget.controller.snapshot.isConnected,
+                        isError: widget.controller.snapshot.phase ==
+                            ConnectionPhase.error,
+                        settings: _warpBuff,
+                        currentAvgMs: _watchdogLastAvgMs,
+                        jitterMs: _watchdogLastJitterMs,
+                        lossPercent: _watchdogLastLossPercent,
+                        consecutiveBad: _watchdogBad,
+                        cooldownSecondsRemaining: cooldownLeft,
+                      );
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          '会话健康：${health.labelZh} · ${health.detailZh}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      );
+                    }),
                     if (_warpProbes.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 8),
                       Text(
-                        '故障转移名单（按序顶上）：'
-                        '${warpFailoverList(_warpProbes).map((p) => p.candidate.key).join(' → ')}',
+                        '故障转移名单（当前劣化/断开时按序复测顶上，理由=实测排名）：\n'
+                        '${warpFailoverList(_warpProbes.where((p) => warpIsTargetColo(_warpCountry[p.candidate.key]) && (_warpBuff.sameCountry.isEmpty || warpCountryOfColo(_warpCountry[p.candidate.key]) == _warpBuff.sameCountry)).toList()).asMap().entries.map((e) {
+                          final p = e.value;
+                          return '${e.key + 1}. ${p.candidate.key} · '
+                              '${warpColoLabel(_warpCountry[p.candidate.key])} · '
+                              '${p.quicOk ? 'H3' : 'H2'} · 最低 ${p.minMs ?? '-'}ms/中位 ${p.medianMs ?? '-'}ms · '
+                              '抖动 ${p.jitterMs}ms · 丢包 ${p.lossPercent}%'
+                              '${warpIsQualified(p, _warpBuff.targetMs) ? ' · ⚡达标' : ' · 未达标'}';
+                        }).join('\n')}',
                         style: theme.textTheme.bodySmall,
                       ),
+                      if (_currentProbe() case final current?)
+                        Text(
+                          '当前节点实测：${current.candidate.key} · '
+                          '${warpColoLabel(_warpCountry[current.candidate.key])} · '
+                          '${current.quicOk ? 'H3/QUIC实测通' : 'H2/TCP'} · '
+                          '最低 ${current.minMs ?? '-'}ms · 中位 ${current.medianMs ?? '-'}ms · '
+                          '平均 ${current.avgMs ?? '-'}ms · p95 ${current.p95Ms ?? '-'}ms · '
+                          '抖动 ${current.jitterMs}ms · 丢包 ${current.lossPercent}% · '
+                          '吞吐 ${_warpSpeed[current.candidate.key] != null && warpSpeedFresh(_warpSpeed[current.candidate.key]!, DateTime.now().millisecondsSinceEpoch) ? '实测 ${_warpSpeed[current.candidate.key]!.label}' : '未测速（不估算）'}'
+                          ' · ${current.verificationBadge}',
+                          style: theme.textTheme.bodySmall,
+                        ),
                       Text(
                         '点节点手动选择。只认日韩台港机房（trace 实测 colo），按国家分组、延迟升序；'
                         '达标 ≤50ms 置顶，未达标如实分开，其他机房折叠。'
@@ -1976,10 +2741,14 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                                 '${warpIsQualified(probe, _warpBuff.targetMs) ? ' ⚡达标' : ''}',
                               ),
                               subtitle: Text(
-                                  '延迟 最低 ${probe.minMs ?? '-'}ms · 平均 ${probe.avgMs ?? '-'}ms · '
+                                  '实测延迟 最低 ${probe.minMs ?? '-'}ms · 中位 ${probe.medianMs ?? '-'}ms · '
+                                  '平均 ${probe.avgMs ?? '-'}ms · p95 ${probe.p95Ms ?? '-'}ms · '
                                   '抖动 ${probe.jitterMs}ms · 丢包 ${probe.lossPercent}%'
+                                  '（${probe.samplesMs.length}/${probe.attempts} 样本）'
+                                  ' · ${probe.quicOk ? 'H3/QUIC实测通' : 'H2/TCP'}'
                                   ' · ${probe.verificationBadge}'
-                                  '${_warpSpeed[probe.candidate.key] != null ? ' · 实测 ${_warpSpeed[probe.candidate.key]!.label}' : ''}'),
+                                  ' · 吞吐 ${_warpSpeed[probe.candidate.key] != null && warpSpeedFresh(_warpSpeed[probe.candidate.key]!, DateTime.now().millisecondsSinceEpoch) ? '实测 ${_warpSpeed[probe.candidate.key]!.label}' : '未测速（不估算）'}'
+                                  '\n为什么排这里：${warpRankExplanation(probe, colo: _warpCountry[probe.candidate.key], settings: _warpBuff)}'),
                               trailing: const Icon(LucideIcons.chevronRight, size: 16),
                               onTap: () => _applyWarpCandidate(probe),
                             ),
@@ -2235,7 +3004,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                         FilledButton.icon(
                           onPressed: _busy ? null : _dial,
                           icon: const Icon(LucideIcons.play, size: 16),
-                          label: Text(_busy ? '拨号中…' : '一键拨号'),
+                          label: Text(_busy ? '自动尝试拨号中…' : '一键拨号（自动尝试）'),
                         ),
                       ],
                     ),
@@ -2280,9 +3049,17 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                           '${i + 1}. ${_probes[i].label} · '
                           '${_probes[i].reachable == true ? '${_probes[i].latencyMs}ms' : _probes[i].reachable == null ? '不确定' : '不可达'}'
                           '${_probes[i].dnsMs != null ? ' · DNS ${_probes[i].dnsMs}ms' : ''}'
-                          ' · ${_probes[i].detail}',
+                          ' · ${_probes[i].detail}'
+                          '\n   为什么排这里：${remoteProbeExplanation(_probes[i], china: _china, chainViaWarp: _buff.mode == 'warp')}',
                           style: theme.textTheme.bodySmall,
                         ),
+                      Text(
+                        '实测最优 remote：${_probes.first.label} · '
+                        '${_probes.first.reachable == true ? '直连 ${_probes.first.latencyMs}ms' : _probes.first.reachable == null ? '不确定（不判死）' : '直连不可达'}'
+                        '${_probes.first.dnsMs != null ? ' · DNS ${_probes.first.dnsMs}ms' : ''}'
+                        '（仅配置已公开协议/端口，未公开不猜）',
+                        style: theme.textTheme.bodySmall,
+                      ),
                       if (analysis != null) ...<Widget>[
                         const SizedBox(height: 6),
                         Text(
