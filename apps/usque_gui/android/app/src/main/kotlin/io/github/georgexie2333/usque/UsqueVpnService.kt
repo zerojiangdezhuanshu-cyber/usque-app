@@ -3373,7 +3373,7 @@ class UsqueVpnService : VpnService() {
                     transport = snapshotState.transport,
                 )
                 updateNotification()
-                
+
                 broadcastSnapshot()
             }
         }

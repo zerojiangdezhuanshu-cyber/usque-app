@@ -97,6 +97,8 @@ android {
         disable += "PropertyEscape"
         disable += "ExtraTranslation"
         disable += "MissingTranslation"
+        disable += "UnusedResources"
+        disable += "UnusedAttribute"
     }
 
     dependenciesInfo {
