@@ -84,17 +84,11 @@ const kScenarioZhTw = <String, String>{
   'scenario_discard_body': '此情境尚未儲存的變更將會遺失。',
 };
 
-;
 
-;
 
-;
 
-;
 
-;
 
-;
 
 const kScenarioZhHk = <String, String>{
   'scenario_fact': '{label}：{value}',

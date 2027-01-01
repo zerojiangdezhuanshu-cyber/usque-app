@@ -179,20 +179,11 @@ const kScenarioKo = <String, String>{
   'scenario_discard_body': '이 시나리오의 저장하지 않은 변경 사항은 사라집니다.',
 };
 
-;
 
-;
 
-;
 
-;
 
-;
 
-;
 
-;
 
-;
 
-;

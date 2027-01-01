@@ -14,6 +14,7 @@ import '../live_duration.dart';
 import '../profile_identity_dialog.dart';
 import '../setup_handoff.dart';
 import '../zero/zero_emotion.dart';
+import 'home_details.dart';
 import 'home_exit_geo.dart';
 import 'home_exit_location.dart';
 

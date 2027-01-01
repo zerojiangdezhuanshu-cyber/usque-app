@@ -62,6 +62,40 @@ class ChainHomeStatus {
     required String gateStage,
   }) => chainStage != 'disabled' ? chainStage : gateStage;
 
+  /// Main-catalog key naming the WARP hop alone, for the home chain card.
+  /// The engine-reported WARP stage wins; otherwise the connection phase
+  /// speaks. Null when no WARP session exists to name.
+  static String? warpLabelKey({
+    required ConnectionPhase phase,
+    required String chainStage,
+    required String gateStage,
+    required String? reportedStage,
+  }) {
+    final reported = switch (reportedStage) {
+      'connected' => 'connected',
+      'connecting' => 'connecting',
+      'reconnecting' => 'reconnecting',
+      'error' => 'error',
+      _ => null,
+    };
+    if (reported != null) return reported;
+    if (stage(chainStage: chainStage, gateStage: gateStage) == 'disabled' &&
+        phase == ConnectionPhase.disconnected) {
+      return null;
+    }
+    return switch (phase) {
+      ConnectionPhase.connected => 'connected',
+      ConnectionPhase.degraded => 'degraded',
+      ConnectionPhase.preparing => 'preparing',
+      ConnectionPhase.connectingH3 ||
+      ConnectionPhase.connectingH2 => 'connecting',
+      ConnectionPhase.reconnecting => 'reconnecting',
+      ConnectionPhase.disconnecting => 'disconnecting',
+      ConnectionPhase.error => 'error',
+      ConnectionPhase.disconnected => 'disconnected',
+    };
+  }
+
   static ChainHomeStatus of({
     required ConnectionPhase phase,
     required bool chainEnabled,

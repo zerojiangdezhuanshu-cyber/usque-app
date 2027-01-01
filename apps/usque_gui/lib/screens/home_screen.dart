@@ -9,6 +9,7 @@ import '../state/exit_choice.dart';
 import '../widgets/common.dart';
 import '../widgets/controller_selector.dart';
 import '../widgets/exit_picker.dart';
+import '../widgets/exit_region.dart';
 import '../widgets/home/home_hero.dart';
 import '../widgets/home/home_phone.dart';
 import '../widgets/home/home_traffic.dart';
