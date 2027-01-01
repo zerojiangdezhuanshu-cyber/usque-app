@@ -234,47 +234,34 @@ class ZeroMasthead extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Row(
+    // Preview page head: 26px title, 13px muted subtitle under it,
+    // 18px of air before the first card. No eyebrow line.
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'ZERO · ゼロ',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  letterSpacing: 3.2,
-                  color: theme.colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(title, style: theme.textTheme.headlineMedium),
-              if (subtitle != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  subtitle!,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ],
+        Text(title, style: theme.textTheme.headlineMedium),
+        if (subtitle != null) ...[
+          const SizedBox(height: 5),
+          Text(
+            subtitle!,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontSize: 13,
+              height: 1.6,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
-        ),
+        ],
+        const SizedBox(height: 18),
       ],
     );
   }
 }
 
-/// Floating capsule navigator (mobile). A detached ink pill hovering above
-/// the canvas. Every group keeps an equal-width cell with icon + label, so
-/// five groups fit a narrow phone without crowding and selection never
-/// shifts the layout (the old expanding-lozenge row reflowed on every tap
-/// and shrank touch targets through a whole-bar FittedBox). The selected
-/// cell inverts into a white pill with a soft white micro-glow; OLED black
-/// and monochrome only. Deliberately not a platform tab bar.
+/// Preview bottom bar (mobile): a flat translucent dark bar pinned to the
+/// screen edge with a hairline top border — not a floating capsule. Five
+/// equal cells, 23px icon over 11.5px label; the selected cell is plain
+/// white with a soft white micro-glow, unselected cells are faint grey.
+/// Selection never shifts the layout.
 class ZeroCapsuleNav extends StatelessWidget {
   const ZeroCapsuleNav({
     required this.icons,
@@ -301,34 +288,28 @@ class ZeroCapsuleNav extends StatelessWidget {
     // crowd out the icons; semantics still carry the full label.
     final scaler = MediaQuery.textScalerOf(context);
     final labelScaler = TextScaler.linear(
-      (scaler.scale(11) / 11).clamp(1.0, 1.3),
+      (scaler.scale(11.5) / 11.5).clamp(1.0, 1.3),
     );
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
-        child: RepaintBoundary(
-          child: Container(
-            height: 66,
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            decoration: BoxDecoration(
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
+          color: dark
+              ? const Color(0xEB101013)
+              : const Color(0xF2FFFFFF),
+          border: Border(
+            top: BorderSide(
               color: dark
-                  ? const Color(0xD9141418)
-                  : const Color(0xE6FFFFFF),
-              borderRadius: const BorderRadius.all(Radius.circular(33)),
-              border: Border.all(
-                color: dark
-                    ? Colors.white.withValues(alpha: 0.12)
-                    : Colors.black.withValues(alpha: 0.08),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: dark ? 0.5 : 0.22),
-                  blurRadius: 18,
-                  offset: const Offset(0, 10),
-                ),
-              ],
+                  ? Colors.white.withValues(alpha: 0.12)
+                  : Colors.black.withValues(alpha: 0.08),
             ),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            // Preview bar: 10px top, 8px sides; the bottom inset is the
+            // system gesture area (preview's fixed 18px stood in for it).
+            padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
             child: Row(
               children: [
                 for (var i = 0; i < icons.length; i++)
@@ -453,52 +434,47 @@ class _CapsuleItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    // Preview: selected is plain white with a white micro-glow on icon
+    // and label; unselected is faint grey. No inverted pill.
     final foreground = selected
-        ? (dark ? Colors.black : Colors.white)
+        ? (dark ? Colors.white : Colors.black)
         : (dark
-              ? Colors.white.withValues(alpha: 0.55)
-              : Colors.black.withValues(alpha: 0.5));
-    // Isolate the pill animation's repaint to this cell.
+              ? const Color(0xFF6B6B73)
+              : Colors.black.withValues(alpha: 0.45));
     return RepaintBoundary(
       child: ZeroNavPressable(
         key: pressableKey,
         label: label,
         selected: selected,
         onTap: onTap,
-        builder: (focused, _) => AnimatedContainer(
-          duration: UsqueMotion.of(
-            context,
-            const Duration(milliseconds: 260),
-          ),
-          curve: Curves.easeOutCubic,
-          margin: const EdgeInsets.symmetric(horizontal: 2),
+        builder: (focused, _) => Container(
           padding: const EdgeInsets.symmetric(vertical: 6),
           decoration: BoxDecoration(
-            color: selected
-                ? (dark ? Colors.white : Colors.black)
-                : Colors.transparent,
-            borderRadius: const BorderRadius.all(Radius.circular(24)),
+            borderRadius: const BorderRadius.all(Radius.circular(16)),
             border: Border.all(
               color: focused
-                  ? (dark ? Colors.white : Colors.black)
-                        .withValues(alpha: selected ? 0.35 : 0.55)
+                  ? foreground.withValues(alpha: 0.55)
                   : Colors.transparent,
             ),
-            boxShadow: selected && dark
-                ? [
-                    BoxShadow(
-                      color: Colors.white.withValues(alpha: 0.16),
-                      blurRadius: 14,
-                    ),
-                  ]
-                : null,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 22, color: foreground),
-              const SizedBox(height: 3),
+              Icon(
+                icon,
+                size: 23,
+                color: foreground,
+                shadows: selected && dark
+                    ? [
+                        Shadow(
+                          color: Colors.white.withValues(alpha: 0.55),
+                          blurRadius: 6,
+                        ),
+                      ]
+                    : null,
+              ),
+              const SizedBox(height: 4),
               Text(
                 label,
                 maxLines: 1,
@@ -506,9 +482,17 @@ class _CapsuleItem extends StatelessWidget {
                 textScaler: labelScaler,
                 style: TextStyle(
                   color: foreground,
-                  fontSize: 11,
+                  fontSize: 11.5,
                   height: 1,
-                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  shadows: selected && dark
+                      ? [
+                          Shadow(
+                            color: Colors.white.withValues(alpha: 0.6),
+                            blurRadius: 12,
+                          ),
+                        ]
+                      : null,
                 ),
               ),
             ],
@@ -740,6 +724,103 @@ class _InkNode extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Expandable group header + body (preview groups are tappable, not
+/// static rows). Children are only built while expanded, so a collapsed
+/// group with hundreds of rows costs one header; the chevron rotates to
+/// show state. Controlled: the caller owns [expanded] so group state
+/// survives rebuilds/scrolling exactly as long as it chooses.
+class ZeroGroupTile extends StatelessWidget {
+  const ZeroGroupTile({
+    required this.title,
+    required this.expanded,
+    required this.onToggle,
+    required this.children,
+    this.subtitle,
+    this.trailing,
+    super.key,
+  });
+
+  final String title;
+  final String? subtitle;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final Widget? trailing;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          button: true,
+          expanded: expanded,
+          label: title,
+          onTap: onToggle,
+          excludeSemantics: true,
+          child: InkWell(
+            onTap: onToggle,
+            borderRadius: const BorderRadius.all(Radius.circular(16)),
+            child: Padding(
+              // Preview linkrow: 14px vertical, chevron at the end.
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (subtitle != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: muted,
+                              height: 1.55,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (trailing != null) ...[
+                    trailing!,
+                    const SizedBox(width: 8),
+                  ],
+                  AnimatedRotation(
+                    turns: expanded ? 0.25 : 0,
+                    duration: UsqueMotion.of(
+                      context,
+                      const Duration(milliseconds: 220),
+                    ),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      Icons.chevron_right,
+                      size: 20,
+                      color: muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (expanded) ...children,
+      ],
     );
   }
 }

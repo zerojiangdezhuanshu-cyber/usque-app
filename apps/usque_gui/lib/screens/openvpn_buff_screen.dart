@@ -2626,24 +2626,10 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
           children: <Widget>[
             LinkRow(
               icon: LucideIcons.waypoints,
-              title: '端点选择',
-              subtitle: '自动选择 / 自定义 / 手动',
-              value: profile.endpointSelection ==
-                      EndpointSelection.automatic
-                  ? '自动选择'
-                  : '${profile.endpointIpv4}:${profile.endpointPort}',
-              onTap: openBuff,
-            ),
-            LinkRow(
-              icon: LucideIcons.waypoints,
-              title: '传输协议',
-              value: transportLabel,
-              onTap: openBuff,
-            ),
-            LinkRow(
-              icon: LucideIcons.waypoints,
-              title: '端点 IP 偏好',
-              value: _warpBuff.ipv6Prefer ? 'IPv6 优先' : '自动',
+              title: '端点 / 传输 / IP 偏好',
+              subtitle:
+                  '${profile.endpointSelection == EndpointSelection.automatic ? '自动选择' : '${profile.endpointIpv4}:${profile.endpointPort}'}'
+                  ' · $transportLabel · ${_warpBuff.ipv6Prefer ? 'IPv6 优先' : 'IP 自动'}',
               onTap: openBuff,
             ),
             LinkRow(

@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -122,9 +120,9 @@ class ZeroEmotionArea extends StatelessWidget {
                       style: TextStyle(
                         fontFamily: UsqueFonts.display,
                         fontFamilyFallback: _jpFallback,
-                        fontSize: compact ? 38 : 44,
+                        fontSize: compact ? 42 : 44,
                         fontWeight: FontWeight.w600,
-                        letterSpacing: 6,
+                        letterSpacing: 7,
                         height: 1.15,
                         color: ink,
                         shadows: [
@@ -135,15 +133,15 @@ class ZeroEmotionArea extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 5),
                     Text(
                       zeroEmotionLineOf(state),
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontFamilyFallback: _jpFallback,
-                        fontSize: compact ? 21 : 23,
+                        fontSize: compact ? 20 : 23,
                         fontWeight: FontWeight.w500,
-                        letterSpacing: 2.5,
+                        letterSpacing: 3,
                         height: 1.3,
                         color: ink.withValues(
                           alpha: state == ZeroEmotionState.error ? 0.72 : 0.92,
@@ -199,7 +197,7 @@ class _Sparkles extends StatelessWidget {
 
 /// New central connect control: a glass squircle (not the old tick ring /
 /// ensō dial). White/grey glow only. Press scales to 0.96; while the engine
-/// is transitional a single thin arc sweeps; once connected a soft white
+/// is transitional the centre ring brightens; once connected a soft white
 /// halo settles behind it. State comes from [phase] alone.
 class ZeroConnectButton extends StatefulWidget {
   const ZeroConnectButton({
@@ -207,7 +205,7 @@ class ZeroConnectButton extends StatefulWidget {
     required this.busy,
     required this.actionLabel,
     required this.onPressed,
-    this.size = 196,
+    this.size = 132,
     this.semanticLabel,
     super.key,
   });
@@ -223,12 +221,7 @@ class ZeroConnectButton extends StatefulWidget {
   State<ZeroConnectButton> createState() => _ZeroConnectButtonState();
 }
 
-class _ZeroConnectButtonState extends State<ZeroConnectButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _sweep = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1400),
-  );
+class _ZeroConnectButtonState extends State<ZeroConnectButton> {
   bool _pressed = false;
   bool _focused = false;
 
@@ -238,34 +231,13 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
       _state == ZeroEmotionState.disconnecting;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncSweep();
-  }
-
-  @override
   void didUpdateWidget(covariant ZeroConnectButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.phase != widget.phase) _syncSweep();
     // Disabling mid-press must not leave the button scaled/focus-ringed.
     if (widget.onPressed == null) {
       _pressed = false;
       _focused = false;
     }
-  }
-
-  void _syncSweep() {
-    if (_transitional && !UsqueMotion.reduced(context)) {
-      if (!_sweep.isAnimating) _sweep.repeat();
-    } else {
-      _sweep.stop();
-    }
-  }
-
-  @override
-  void dispose() {
-    _sweep.dispose();
-    super.dispose();
   }
 
   @override
@@ -277,27 +249,23 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
     final error = state == ZeroEmotionState.error;
     final enabled = widget.onPressed != null;
     final size = widget.size;
-    final radius = BorderRadius.circular(size * 0.32);
+    final radius = BorderRadius.circular(size * 42 / 132);
 
-    final Color fillTop = connected
-        ? const Color(0xFFFFFFFF)
-        : dark
+    // Preview: the button keeps its dark glass gradient when live; only
+    // the border and white glow strengthen. It never inverts to white.
+    final Color fillTop = dark
         ? const Color(0xFF2A2A2E)
         : const Color(0xFFFFFFFF);
-    final Color fillBottom = connected
-        ? const Color(0xFFD9D9DE)
-        : dark
-        ? const Color(0xFF131316)
+    final Color fillBottom = dark
+        ? const Color(0xFF101013)
         : const Color(0xFFE9E9EC);
-    final Color fg = connected
-        ? const Color(0xFF0A0A0C)
-        : dark
+    final Color fg = dark
         ? const Color(0xFFF5F5F7)
         : const Color(0xFF111114);
     final Color edge = error
         ? (dark ? const Color(0xFF8A8A92) : const Color(0xFF6E6E76))
         : dark
-        ? Colors.white.withValues(alpha: connected ? 0.9 : 0.22)
+        ? Colors.white.withValues(alpha: connected ? 0.5 : 0.22)
         : Colors.black.withValues(alpha: 0.10);
 
     return Semantics(
@@ -312,9 +280,10 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
       // Isolate the halo + large soft shadows from page repaints/scroll.
       child: RepaintBoundary(
         child: SizedBox.square(
-        dimension: size * 1.28,
+        dimension: size,
         child: Stack(
           alignment: Alignment.center,
+          clipBehavior: Clip.none,
           children: [
             // Soft white halo, strongest once truly connected. Its own
             // boundary keeps the resize animation from repainting the
@@ -345,21 +314,6 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
                 ),
               ),
             ),
-            if (_transitional)
-              RepaintBoundary(
-                child: AnimatedBuilder(
-                  animation: _sweep,
-                  builder: (context, _) => CustomPaint(
-                    isComplex: true,
-                    willChange: true,
-                    size: Size.square(size * 1.16),
-                    painter: _SweepPainter(
-                      t: _sweep.value,
-                      color: dark ? Colors.white : Colors.black,
-                    ),
-                  ),
-                ),
-              ),
             AnimatedScale(
               scale: _pressed ? 0.96 : 1,
               duration: UsqueMotion.of(
@@ -381,9 +335,9 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
                   boxShadow: [
                     BoxShadow(
                       color: (dark ? Colors.white : Colors.black).withValues(
-                        alpha: connected ? 0.28 : 0.10,
+                        alpha: connected ? 0.38 : 0.13,
                       ),
-                      blurRadius: connected ? 42 : 24,
+                      blurRadius: connected ? 52 : 34,
                       spreadRadius: connected ? 2 : 0,
                     ),
                     BoxShadow(
@@ -440,53 +394,50 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
                             ),
                           ),
                         Center(
-                          child: Padding(
-                            padding: EdgeInsets.all(size * 0.14),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if ((widget.busy || _transitional) &&
-                                      !UsqueMotion.reduced(context))
-                                    SizedBox(
-                                      width: 30,
-                                      height: 30,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2.4,
-                                        color: enabled
-                                            ? fg
-                                            : theme.disabledColor,
-                                      ),
-                                    )
-                                  else
-                                    Text(
-                                      'ゼ',
-                                      style: TextStyle(
-                                        fontSize: 34,
-                                        fontWeight: FontWeight.w700,
-                                        color: enabled
-                                            ? fg
-                                            : theme.disabledColor,
-                                      ),
-                                    ),
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    widget.actionLabel,
-                                    maxLines: 1,
-                                    textAlign: TextAlign.center,
-                                    style: theme.textTheme.labelLarge
-                                        ?.copyWith(
-                                          fontSize: 18,
-                                          color: enabled
-                                              ? fg
-                                              : theme.disabledColor,
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: 0.4,
-                                        ),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                // No ring: large thin 「ゼ」 centred,
+                                // white micro-glow strengthens when live.
+                                Text(
+                                  'ゼ',
+                                  style: TextStyle(
+                                    fontSize: 54,
+                                    fontWeight: FontWeight.w300,
+                                    height: 1,
+                                    color: enabled
+                                        ? fg
+                                        : theme.disabledColor,
+                                    shadows: connected && dark
+                                        ? [
+                                            Shadow(
+                                              color: Colors.white.withValues(
+                                                alpha: 0.65,
+                                              ),
+                                              blurRadius: 22,
+                                            ),
+                                          ]
+                                        : null,
                                   ),
-                                ],
-                              ),
+                                ),
+                                const SizedBox(height: 7),
+                                Text(
+                                  widget.actionLabel,
+                                  maxLines: 1,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    color: enabled
+                                        ? fg
+                                        : theme.disabledColor,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 2,
+                                    height: 1.2,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -502,28 +453,4 @@ class _ZeroConnectButtonState extends State<ZeroConnectButton>
       ),
     );
   }
-}
-
-class _SweepPainter extends CustomPainter {
-  const _SweepPainter({required this.t, required this.color});
-
-  final double t;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round
-      ..shader = SweepGradient(
-        colors: [color.withValues(alpha: 0), color.withValues(alpha: 0.75)],
-        transform: GradientRotation(t * math.pi * 2),
-      ).createShader(rect);
-    canvas.drawArc(rect.deflate(2), 0, math.pi * 2, false, paint);
-  }
-
-  @override
-  bool shouldRepaint(_SweepPainter old) => old.t != t || old.color != color;
 }

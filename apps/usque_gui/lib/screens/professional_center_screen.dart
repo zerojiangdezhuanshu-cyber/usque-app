@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -15,21 +14,12 @@ import '../models/professional_center.dart';
 import '../models/warp_endpoint_auto.dart';
 import '../services/chain_exit_reputation_store.dart';
 import '../state/app_controller.dart';
-import '../widgets/common.dart';
-import '../widgets/zero_tools_section.dart';
-import 'advanced_settings_screen.dart';
-import 'chain_proxy_screen.dart';
-import 'diagnostics_screen.dart';
-import 'geo_direct_settings_screen.dart';
-import 'network_quality_screen.dart';
-import 'openvpn_buff_screen.dart';
-import 'per_app_proxy_screen.dart';
 
 /// Professional Center (v2.5.0): one visible page for the measured
 /// core values — transport RTT/jitter/loss, live rates, WARP probe +
 /// speed-test results, OpenVPN/chain stage — plus health, failover
-/// policy, reputation, routing tester, DNS posture and entries to
-/// the existing managers. OLED pure black, white micro-glow only.
+/// policy, reputation, routing tester and DNS posture. OLED pure
+/// black, white micro-glow only.
 /// Every number is real snapshot/cache data; unmeasured = "未测".
 class ProfessionalCenterScreen extends StatefulWidget {
   const ProfessionalCenterScreen({required this.controller, super.key});
@@ -158,10 +148,6 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
     if (mounted) _snack('脱敏诊断摘要已复制（不含密钥/配置原文）');
   }
 
-  void _open(Widget page) => Navigator.of(
-    context,
-  ).push(MaterialPageRoute<void>(builder: (_) => page));
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -194,8 +180,6 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
                 _routingCard(profile),
                 const SizedBox(height: 14),
                 _dnsCard(profile),
-                const SizedBox(height: 14),
-                _entriesCard(profile),
                 const SizedBox(height: 14),
                 _diagnosticsCard(),
               ],
@@ -426,7 +410,7 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (best == null)
-            const _EmptyLine('暂无新鲜探测结果。去 Buff 页探测一次，这里会显示实测延迟/落点/测速。')
+            const _EmptyLine('暂无新鲜探测结果。在设置 → OpenVPN 优化（Buff）探测一次，这里会显示实测延迟/落点/测速。')
           else ...[
             _metricGrid([
               ('最佳端点', best.candidate.key),
@@ -463,19 +447,13 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
           ),
           const SizedBox(height: 8),
           if (latestSpeed == null)
-            const _EmptyLine('暂无测速记录。Buff 页测速后按时间列在这里，不估算吞吐。')
+            const _EmptyLine('暂无测速记录。在设置 → OpenVPN 优化（Buff）测速后按时间列在这里，不估算吞吐。')
           else
             for (final speed in _speedHistory.take(5))
               _row(
                 speed.endpointKey,
                 '${speed.label} · ${formatAge(speed.atMs, nowMs)}',
               ),
-          const SizedBox(height: 10),
-          _entryButton(
-            LucideIcons.gauge,
-            '去 Buff 页探测 / 测速',
-            () => _open(OpenVpnBuffScreen(controller: controller)),
-          ),
         ],
       ),
     );
@@ -737,74 +715,6 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
     );
   }
 
-  Widget _entriesCard(UsqueProfile profile) {
-    final android = defaultTargetPlatform == TargetPlatform.android;
-    final perApp = controller.perAppProxy;
-    return _Card(
-      title: '管理入口',
-      subtitle: '直达已有页面，不重复造功能',
-      icon: LucideIcons.slidersHorizontal,
-      child: Column(
-        children: [
-          if (android)
-            _entryRow(
-              LucideIcons.layers3,
-              '分应用代理',
-              switch (perApp.mode) {
-                PerAppMode.off => '全部应用走 VPN',
-                PerAppMode.include => '${perApp.packageNames.length} 个应用走代理',
-                PerAppMode.exclude => '${perApp.bypassPackageNames.length} 个应用直连',
-              },
-              () => _open(PerAppProxyScreen(controller: controller)),
-            ),
-          _entryRow(
-            LucideIcons.server,
-            '端点管理',
-            '端点选择 ${profile.endpointSelection.name} · '
-                '${profile.endpointIpv4}:${profile.endpointPort} · 高级设置',
-            () => _open(AdvancedSettingsScreen(controller: controller)),
-          ),
-          _entryRow(
-            LucideIcons.waypoints,
-            '链式出口管理',
-            profile.chainEnabled ? '已启用，点击调整出口' : '未启用，点击配置 OpenVPN/VPN Gate 出口',
-            () => _open(ChainProxyScreen(controller: controller)),
-          ),
-          _entryRow(
-            LucideIcons.globe,
-            '地区直连 / 路由',
-            '直连地区 ${profile.geoDirectCountries.length} 个 · 规则与直连目标',
-            () => _open(GeoDirectSettingsScreen(controller: controller)),
-          ),
-          _entryRow(
-            LucideIcons.gauge,
-            '网络质量详情',
-            '引擎质量样本、队列与迁移详情',
-            () => _open(NetworkQualityScreen(controller: controller)),
-          ),
-          _entryRow(
-            LucideIcons.logs,
-            '日志与诊断',
-            '诊断检查、日志与导出包',
-            () => _open(DiagnosticsScreen(controller: controller)),
-          ),
-          _entryRow(
-            LucideIcons.archive,
-            '备份 / 恢复',
-            '复用 ZERO 工具：设置备份到剪贴板（不含密钥）',
-            () => _open(
-              SubPage(
-                title: '备份 / 恢复',
-                backLabel: '返回',
-                child: ZeroToolsSection(controller: controller),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _diagnosticsCard() => _Card(
     title: '诊断导出',
     subtitle: '白名单字段脱敏摘要：不含密钥、.ovpn 原文、账号标识、自定义 DNS 服务器名',
@@ -883,49 +793,6 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
           ),
         ),
       ],
-    ),
-  );
-
-  Widget _entryRow(
-    IconData icon,
-    String title,
-    String subtitle,
-    VoidCallback onTap,
-  ) => InkWell(
-    onTap: onTap,
-    borderRadius: BorderRadius.circular(16),
-    child: Padding(
-      // Preview linkrow: 14px vertical, plain text, chevron end.
-      padding: const EdgeInsets.symmetric(vertical: 14),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    color: Colors.white54,
-                    fontSize: 12.5,
-                    height: 1.55,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Icon(LucideIcons.chevronRight, color: Colors.white38, size: 18),
-        ],
-      ),
     ),
   );
 
