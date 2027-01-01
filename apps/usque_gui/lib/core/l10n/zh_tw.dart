@@ -248,7 +248,6 @@ const Map<String, String> kZhTwCatalog = <String, String>{
   'kill_switch_help': '連線、重新連線或故障時封鎖流量。',
   'kill_switch_help_android': '連線、重新連線或故障時封鎖流量。僅在 VPN 服務執行時有效。',
   'start_on_boot_android': '裝置重新開機後啟動 ZERO。如要自動連線，也請開啟「啟動時自動連線目前帳號」。',
-      '在 Android 13 或更新版本新增 ZERO 圖塊。較舊版本請在快速設定中手動新增。',
   'always_on_vpn': '開啟「永久連線 VPN」設定',
   'always_on_vpn_help': '開啟「永久連線 VPN」與「封鎖沒有 VPN 的連線」，以便在應用程式被強制結束後防止洩漏。',
   'per_app_proxy': '個別應用程式代理',

@@ -247,7 +247,6 @@ const Map<String, String> kZhCnCatalog = <String, String>{
   'kill_switch_help': '连接、重连或故障时拦截流量。',
   'kill_switch_help_android': '连接、重连或故障时拦截流量。仅在 VPN 服务运行时有效。',
   'start_on_boot_android': '开机后启动 ZERO。如需自动连接，还需开启“启动时自动连接当前账号”。',
-      '在 Android 13 或更高版本上添加 ZERO 磁贴。更低版本请在快捷设置中手动添加。',
   'always_on_vpn': '打开“始终开启的 VPN”设置',
   'always_on_vpn_help': '在系统设置中开启“始终开启的 VPN”和“屏蔽未使用 VPN 的所有连接”，应用被终止后仍可防止泄漏。',
   'per_app_proxy': '分应用代理',

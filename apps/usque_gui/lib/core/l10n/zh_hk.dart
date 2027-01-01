@@ -248,7 +248,6 @@ const Map<String, String> kZhHkCatalog = <String, String>{
   'kill_switch_help': '連接、重新連接或故障時封鎖流量。',
   'kill_switch_help_android': '連接、重新連接或故障時封鎖流量。僅在 VPN 服務運作時有效。',
   'start_on_boot_android': '裝置重新開機後啟動 ZERO。如要自動連線，亦請開啟「啟動時自動連線目前帳戶」。',
-      '在 Android 13 或更新版本加入 ZERO 圖塊。較舊版本請在「快速設定」中手動加入。',
   'always_on_vpn': '開啟「保持開啟 VPN」設定',
   'always_on_vpn_help': '開啟「保持開啟 VPN」及「封鎖沒有使用 VPN 的所有連線」，以便在應用程式被終止後防止資料外洩。',
   'per_app_proxy': '按應用程式代理',

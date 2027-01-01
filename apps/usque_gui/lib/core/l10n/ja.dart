@@ -265,7 +265,6 @@ const Map<String, String> kJaCatalog = <String, String>{
   'kill_switch_help_android': '接続・再接続・障害時に通信を遮断。VPN サービス動作中のみ有効。',
   'start_on_boot_android':
       '端末の再起動後に ZERO を起動します。自動で接続するには、「起動時に現在のアカウントへ自動接続」もオンにしてください。',
-      'Android 13 以降では ZERO タイルを追加できます。それ以前のバージョンでは、クイック設定から手動で追加してください。',
   'always_on_vpn': '「常時接続 VPN」の設定を開く',
   'always_on_vpn_help':
       'アプリが強制終了された後の漏洩防止のため、「常時接続 VPN」と「VPN 以外の接続のブロック」を有効にしてください。',

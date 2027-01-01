@@ -228,8 +228,6 @@ const Map<String, String> kEnCatalog = <String, String>{
   'language_zh_tw': '繁體中文（台灣）',
   'language_ja': '日本語',
   'language_ko': '한국어',
-      'VPN and proxy connections will disconnect temporarily while the update is installed.',
-      'No installer is available for this device. Download it from the release page.',
   'notice': 'Completed',
   'identity': 'WARP account',
   'identity_and_license': 'Account and license',
@@ -285,7 +283,6 @@ const Map<String, String> kEnCatalog = <String, String>{
       'Block traffic while connecting, reconnecting or on failure. Only while the VPN service runs.',
   'start_on_boot_android':
       'Start ZERO after the device restarts. To connect automatically, also turn on “Connect the current account automatically on start”.',
-      'Add the ZERO tile on Android 13 or later. On older versions, add it manually from Quick Settings.',
   'always_on_vpn': 'Open Always-on VPN settings',
   'always_on_vpn_help':
       'Enable Always-on VPN and Block connections without VPN for leak protection after the app is killed.',

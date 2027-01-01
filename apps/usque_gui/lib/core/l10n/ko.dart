@@ -264,7 +264,6 @@ const Map<String, String> kKoCatalog = <String, String>{
   'kill_switch_help_android': '연결·재연결·오류 시 트래픽 차단. VPN 서비스 실행 중에만 작동합니다.',
   'start_on_boot_android':
       '기기를 다시 시작한 뒤 Usque를 시작합니다. 자동으로 연결하려면 ‘시작 시 현재 계정을 자동으로 연결합니다’도 켜세요.',
-      'Android 13 이상에서 ZERO 타일을 추가합니다. 이전 버전에서는 빠른 설정에서 직접 추가하세요.',
   'always_on_vpn': '‘연결 유지 VPN’ 설정 열기',
   'always_on_vpn_help': '앱이 종료된 뒤의 누출 방지를 위해 ‘연결 유지 VPN’과 ‘VPN 없는 연결 차단’을 켜세요.',
   'per_app_proxy': '앱별 프록시',
