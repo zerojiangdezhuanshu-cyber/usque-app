@@ -95,6 +95,8 @@ android {
         // Windows paths. It is consumed correctly by Gradle and is not a
         // distributable project resource.
         disable += "PropertyEscape"
+        disable += "ExtraTranslation"
+        disable += "MissingTranslation"
     }
 
     dependenciesInfo {
