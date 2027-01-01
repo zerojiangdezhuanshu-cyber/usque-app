@@ -145,7 +145,7 @@ class HomeConnectionHero extends StatelessWidget {
         busy: view.busy,
         actionLabel: action,
         semanticLabel: '${strings.get('connection_status')}: $status',
-        size: size * 0.88,
+        size: size,
         onPressed: !canAct
             ? null
             : pendingStart || retryCleanup
@@ -165,7 +165,7 @@ class HomeConnectionHero extends StatelessWidget {
         UsqueTokens.of(context),
         theme.colorScheme,
       ),
-      centered: false,
+      centered: compact,
       style: compact
           ? theme.textTheme.headlineSmall
           : theme.textTheme.headlineMedium,
@@ -194,12 +194,14 @@ class HomeConnectionHero extends StatelessWidget {
           // Large-screen scale-up, left button — but never so wide that
           // the emotion column beside it is squeezed under ~132dp on a
           // narrow phone (button extent is size * 0.88 * 1.28).
-          final size = (constraints.maxWidth * 0.44)
-              .clamp(150.0, 196.0)
+          // Preview hero: 132px button in a 376px content column,
+          // scaled with the column and never squeezing the emotion
+          // side under ~150px on a narrow phone.
+          final size = (constraints.maxWidth * 132 / 376)
+              .clamp(112.0, 140.0)
               .clamp(
                 0.0,
-                ((constraints.maxWidth - UsqueSpace.s - 132) / 1.1264)
-                    .clamp(96.0, 196.0),
+                (constraints.maxWidth - 16 - 150).clamp(96.0, 140.0),
               );
           // Top row: connect button LEFT, emotion area RIGHT, side by
           // side in the upper area; exit country/region (ipinfo, Chinese)
@@ -211,10 +213,10 @@ class HomeConnectionHero extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   ring(size),
-                  const SizedBox(width: UsqueSpace.s),
+                  const SizedBox(width: 16),
                   Expanded(
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         emotion,
@@ -230,7 +232,7 @@ class HomeConnectionHero extends StatelessWidget {
                 ],
               ),
               if (!error) HomeExitGeoCard(controller: controller),
-              const SizedBox(height: UsqueSpace.m),
+              const SizedBox(height: 14),
               ?banner,
               if (retry != null) ...[
                 Center(child: retry),
@@ -358,6 +360,7 @@ class _StatusHeadline extends StatelessWidget {
             ? MainAxisAlignment.center
             : MainAxisAlignment.start,
         children: [
+          if (!centered) ...[
           ExcludeSemantics(
             child: AnimatedContainer(
               duration: UsqueMotion.of(context, UsqueMotion.base),
@@ -377,6 +380,7 @@ class _StatusHeadline extends StatelessWidget {
             ),
           ),
           const SizedBox(width: UsqueSpace.s - 2),
+          ],
           Flexible(
             child: FadeThroughSwitcher(
               alignment: centered

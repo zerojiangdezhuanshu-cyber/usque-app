@@ -56,7 +56,7 @@ class PageFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final double gutter = MediaQuery.sizeOf(context).width < 600
-        ? 20
+        ? 18
         : compactDesktopSidebar
         ? 24
         : 36;
@@ -86,7 +86,7 @@ class PageFrame extends StatelessWidget {
         slivers: <Widget>[
           if (showHeading)
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(gutter, gutter, gutter, 18),
+              padding: EdgeInsets.fromLTRB(gutter, 14, gutter, 0),
               sliver: SliverToBoxAdapter(
                 child: Align(
                   alignment: Alignment.topCenter,
@@ -254,7 +254,7 @@ class SubPage extends StatelessWidget {
 /// Screens list their sections and never hand-space them, which is the only
 /// reliable way to keep a long settings page evenly ruled.
 class PanelStack extends StatelessWidget {
-  const PanelStack({required this.children, this.spacing = 16, super.key});
+  const PanelStack({required this.children, this.spacing = 14, super.key});
 
   final List<Widget> children;
   final double spacing;
@@ -440,7 +440,13 @@ class ContentHeading extends StatelessWidget {
             children: [
               Semantics(
                 header: true,
-                child: Text(title, style: theme.textTheme.titleMedium),
+                child: Text(
+                      title,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
               ),
               if (subtitle != null) ...[
                 const SizedBox(height: 4),
@@ -528,7 +534,7 @@ abstract final class RowInsets {
   /// Rows sized by their content, such as [LinkRow] and picker rows.
   static const EdgeInsets row = EdgeInsets.symmetric(
     horizontal: horizontal,
-    vertical: 12,
+    vertical: 14,
   );
 }
 
@@ -553,7 +559,7 @@ class ContentGroup extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: RowInsets.horizontal),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -561,7 +567,8 @@ class ContentGroup extends StatelessWidget {
                 header: true,
                 child: Text(
                   title,
-                  style: theme.textTheme.titleSmall?.copyWith(
+                  // Preview section label: 13px, 2px tracking, muted.
+                  style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
@@ -570,9 +577,11 @@ class ContentGroup extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         Panel(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          // Row insets add 12px: 6+12 lands content on the preview's
+          // 18px card padding.
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           child: ContentList(children: children),
         ),
       ],
@@ -724,21 +733,7 @@ class LinkRow extends StatelessWidget {
                   MediaQuery.textScalerOf(context).scale(14) > 21);
           return Row(
             children: [
-              ExcludeSemantics(
-                child: Container(
-                  width: 34,
-                  height: 34,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primary.withValues(
-                      alpha: UsqueTokens.of(context).tint,
-                    ),
-                    borderRadius: const BorderRadius.all(Radius.circular(11)),
-                  ),
-                  child: Icon(icon, size: 23, color: theme.colorScheme.primary),
-                ),
-              ),
-              const SizedBox(width: 12),
+              // Preview linkrow: plain title/subtitle, no icon tile.
               Expanded(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -746,7 +741,7 @@ class LinkRow extends StatelessWidget {
                   children: [
                     Text(title, style: theme.textTheme.titleMedium),
                     if (subtitle != null) ...[
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 2),
                       Text(subtitle!, style: summaryStyle),
                     ],
                     if (details != null) ...[
@@ -775,7 +770,7 @@ class LinkRow extends StatelessWidget {
                   external
                       ? LucideIcons.externalLink
                       : LucideIcons.chevronRightDir,
-                  size: 20,
+                  size: 18,
                   color: muted,
                 ),
               ),
@@ -917,7 +912,7 @@ class InlineStatus extends StatelessWidget {
 class Panel extends StatefulWidget {
   const Panel({
     required this.child,
-    this.padding = const EdgeInsets.all(24),
+    this.padding = const EdgeInsets.all(18),
     this.color,
     this.onTap,
     this.accent,
@@ -992,7 +987,7 @@ class _PanelState extends State<Panel> {
           ? const LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [Color(0xE61E1E22), Color(0xCC101013)],
+              colors: [Color(0xFF17171B), Color(0xFF0C0C0E)],
             )
           : null,
       boxShadow: [
@@ -1330,7 +1325,7 @@ class WarningBanner extends StatelessWidget {
 ///
 /// Keeps banner appearance from snapping the page layout.
 class BannerSlot extends StatelessWidget {
-  const BannerSlot({required this.child, this.spacing = 16, super.key});
+  const BannerSlot({required this.child, this.spacing = 14, super.key});
 
   final Widget? child;
   final double spacing;

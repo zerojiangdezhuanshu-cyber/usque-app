@@ -26,7 +26,7 @@ class AboutScreen extends StatelessWidget {
       subtitle: strings.get('app_version'),
       backLabel: strings.get('back'),
       child: PanelStack(
-        spacing: 24,
+        spacing: 14,
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),

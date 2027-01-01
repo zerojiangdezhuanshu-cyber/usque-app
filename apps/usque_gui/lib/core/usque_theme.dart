@@ -443,31 +443,31 @@ class UsqueTheme {
     headlineMedium: TextStyle(
       fontFamily: UsqueFonts.display,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 27,
-      fontWeight: FontWeight.w600,
-      letterSpacing: -0.5,
+      fontSize: 26,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 1,
       height: 1.18,
     ),
     headlineSmall: TextStyle(
       fontFamily: UsqueFonts.display,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 22,
-      fontWeight: FontWeight.w600,
-      letterSpacing: -0.3,
+      fontSize: 19,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0,
       height: 1.2,
     ),
     titleLarge: TextStyle(
       fontFamily: UsqueFonts.display,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 20,
-      fontWeight: FontWeight.w600,
-      letterSpacing: -0.2,
+      fontSize: 21,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 5,
       height: 1.25,
     ),
     titleMedium: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 16.5,
+      fontSize: 15,
       fontWeight: FontWeight.w700,
       letterSpacing: -0.05,
       height: 1.3,
@@ -483,28 +483,28 @@ class UsqueTheme {
     bodyLarge: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 16.5,
+      fontSize: 15,
       fontWeight: FontWeight.w400,
-      height: 1.5,
+      height: 1.6,
     ),
     bodyMedium: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 15,
+      fontSize: 13.5,
       fontWeight: FontWeight.w400,
-      height: 1.45,
+      height: 1.65,
     ),
     bodySmall: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 15.5,
+      fontSize: 12.5,
       fontWeight: FontWeight.w400,
-      height: 1.4,
+      height: 1.65,
     ),
     labelLarge: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 15.5,
+      fontSize: 14,
       fontWeight: FontWeight.w600,
       letterSpacing: 0.1,
       height: 1.2,
@@ -512,7 +512,7 @@ class UsqueTheme {
     labelMedium: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 15.5,
+      fontSize: 12.5,
       fontWeight: FontWeight.w600,
       letterSpacing: 0.2,
       height: 1.2,
@@ -520,9 +520,9 @@ class UsqueTheme {
     labelSmall: TextStyle(
       fontFamily: UsqueFonts.body,
       fontFamilyFallback: UsqueFonts.fallback,
-      fontSize: 12,
+      fontSize: 13,
       fontWeight: FontWeight.w700,
-      letterSpacing: 0.9,
+      letterSpacing: 2,
       height: 1.2,
     ),
   );
@@ -580,25 +580,50 @@ class UsqueTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(56, 56),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          textStyle: text.labelLarge,
+          minimumSize: const Size(56, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          textStyle: text.labelLarge?.copyWith(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+          ),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(UsqueRadii.control),
+            borderRadius: BorderRadius.circular(UsqueRadii.pill),
           ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(56, 56),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          textStyle: text.labelLarge,
+          minimumSize: const Size(56, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          textStyle: text.labelLarge?.copyWith(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+          ),
           foregroundColor: scheme.onSurface,
-          side: BorderSide(color: tokens.hairlineStrong),
+          backgroundColor: scheme.surfaceContainerHigh,
+          side: BorderSide(color: tokens.hairline),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(UsqueRadii.control),
+            borderRadius: BorderRadius.circular(UsqueRadii.pill),
           ),
         ),
+      ),
+      // Preview chips: pill, hairline border, selected inverts to white.
+      chipTheme: ChipThemeData(
+        backgroundColor: scheme.surfaceContainerHigh,
+        selectedColor: scheme.primary,
+        disabledColor: scheme.surfaceContainer,
+        checkmarkColor: scheme.onPrimary,
+        labelStyle: text.labelMedium?.copyWith(color: scheme.onSurface),
+        secondaryLabelStyle: text.labelMedium?.copyWith(
+          color: scheme.onPrimary,
+          fontWeight: FontWeight.w700,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        side: BorderSide(color: tokens.hairline),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(UsqueRadii.pill),
+        ),
+        showCheckmark: false,
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
@@ -621,12 +646,12 @@ class UsqueTheme {
         style: SegmentedButton.styleFrom(
           textStyle: text.labelLarge,
           side: BorderSide(color: tokens.hairlineStrong),
-          selectedBackgroundColor: scheme.primary.withValues(
-            alpha: tokens.tint,
-          ),
-          selectedForegroundColor: scheme.primary,
+          backgroundColor: scheme.surfaceContainerHigh,
+          selectedBackgroundColor: scheme.primary,
+          selectedForegroundColor: scheme.onPrimary,
+          foregroundColor: scheme.onSurfaceVariant,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(UsqueRadii.control),
+            borderRadius: BorderRadius.circular(UsqueRadii.pill),
           ),
         ),
       ),
@@ -680,7 +705,13 @@ class UsqueTheme {
         ),
       ),
       switchTheme: SwitchThemeData(
-        thumbColor: const WidgetStatePropertyAll<Color>(Color(0xFFFFFFFF)),
+        // Preview switch: on = white track, near-black thumb;
+        // off = dark track, grey thumb.
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? scheme.onPrimary
+              : const Color(0xFF8E8E96),
+        ),
         trackColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)
               ? scheme.primary
@@ -698,7 +729,7 @@ class UsqueTheme {
       ),
       listTileTheme: ListTileThemeData(
         iconColor: scheme.onSurfaceVariant,
-        titleTextStyle: text.bodyLarge,
+        titleTextStyle: text.titleSmall,
         subtitleTextStyle: text.bodySmall?.copyWith(
           color: scheme.onSurfaceVariant,
         ),

@@ -846,7 +846,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.runAsync(() async {
           final context = tester.element(find.byType(ShellScreen));
-          await Future.wait([
+          await Future.wait(<Future<void>>[]);
         });
         await tester.pumpAndSettle();
         expect(
@@ -923,7 +923,8 @@ void main() {
       await tester.runAsync(() async {
         final context = tester.element(find.byType(VpnGateChainEditor));
         await Future.wait([
-          precacheImage(const AssetImage('assets/flags/w80/jp.png'), context),
+          precacheImage(const AssetImage('assets/flags/w80/jp.png'), context)
+      ]);
       });
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -991,7 +992,8 @@ void main() {
         final context = tester.element(find.byType(VpnGateChainEditor));
         await Future.wait([
           precacheImage(const AssetImage('assets/flags/w80/jp.png'), context),
-          precacheImage(const AssetImage('assets/flags/w80/kr.png'), context),
+          precacheImage(const AssetImage('assets/flags/w80/kr.png'), context)
+      ]);
       });
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);

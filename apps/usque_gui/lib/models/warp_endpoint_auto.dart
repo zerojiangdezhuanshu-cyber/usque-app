@@ -887,6 +887,121 @@ List<WarpEndpointProbe> warpQualified(
       .toList();
 }
 
+/// 探测完成后的展示排列（v2.6）：纯展示层派生排序，只重排调用方
+/// 已分好的单个区（达标区 / 某国组 / 其他机房）内部顺序，不改探测
+/// 列表本身，不喂给自动选择与故障转移名单。
+enum WarpDisplaySort {
+  latency,
+  median,
+  jitter,
+  loss,
+  throughput,
+  countryColo,
+  h3First,
+  h2First,
+  qualifiedFirst,
+}
+
+const List<(WarpDisplaySort, String)> warpDisplaySortOptions =
+    <(WarpDisplaySort, String)>[
+      (WarpDisplaySort.latency, '延迟最低'),
+      (WarpDisplaySort.median, '中位延迟'),
+      (WarpDisplaySort.jitter, '抖动最低'),
+      (WarpDisplaySort.loss, '丢包最低'),
+      (WarpDisplaySort.throughput, '吞吐最高'),
+      (WarpDisplaySort.countryColo, '国家机房'),
+      (WarpDisplaySort.h3First, 'H3优先'),
+      (WarpDisplaySort.h2First, 'H2优先'),
+      (WarpDisplaySort.qualifiedFirst, '达标优先'),
+    ];
+
+String warpDisplaySortLabel(WarpDisplaySort sort) =>
+    warpDisplaySortOptions.firstWhere((e) => e.$1 == sort).$2;
+
+/// 未知/损坏的持久化存值回退默认延迟序。
+WarpDisplaySort warpDisplaySortFromName(String? name) =>
+    WarpDisplaySort.values.firstWhere(
+      (e) => e.name == name,
+      orElse: () => WarpDisplaySort.latency,
+    );
+
+/// 对单个展示区按 [sort] 排列，返回新列表不改输入。所有排序尾部
+/// 统一走延迟综合分 + [compareWarpProbes] 确定性 tie-break，输入序
+/// 无关。未测/过期吞吐排在已测之后且不估算；单样本抖动 0 是假象，
+/// 抖动序里垫底；达标档必须四国 colo + 真达标，其他机房快节点
+/// 不冒充。分区结构（达标置顶/四国分组/其他折叠）由调用方保持。
+List<WarpEndpointProbe> sortWarpDisplay(
+  Iterable<WarpEndpointProbe> probes, {
+  required WarpDisplaySort sort,
+  required Map<String, String> coloByKey,
+  Map<String, WarpSpeedResult> speedByKey = const {},
+  int targetMs = 50,
+  required int nowMs,
+}) {
+  int countryRank(WarpEndpointProbe p) {
+    final country = warpCountryOfColo(coloByKey[p.candidate.key]);
+    final index = country == null ? -1 : warpTargetCountries.indexOf(country);
+    return index < 0 ? warpTargetCountries.length : index;
+  }
+
+  // Decorate once: median/jitter/score re-derive from samples per call.
+  final decorated = <(WarpEndpointProbe, double, List<Object>)>[
+    for (final p in probes)
+      (
+        p,
+        warpLatencyScore(p),
+        switch (sort) {
+          WarpDisplaySort.latency => <Object>[
+            p.minMs?.toDouble() ?? double.infinity,
+          ],
+          WarpDisplaySort.median => <Object>[
+            p.medianMs?.toDouble() ?? double.infinity,
+          ],
+          WarpDisplaySort.jitter => <Object>[
+            p.samplesMs.length >= 2 ? 0 : 1,
+            p.jitterMs,
+          ],
+          WarpDisplaySort.loss => <Object>[p.lossPercent],
+          WarpDisplaySort.throughput => () {
+            final speed = speedByKey[p.candidate.key];
+            final fresh = speed != null && warpSpeedFresh(speed, nowMs);
+            return <Object>[
+              fresh ? 0 : 1,
+              fresh ? -speed.totalMbps : 0.0,
+              fresh ? -speed.downMbps : 0.0,
+            ];
+          }(),
+          WarpDisplaySort.countryColo => <Object>[
+            countryRank(p),
+            (coloByKey[p.candidate.key] ?? '').toUpperCase().isEmpty
+                ? '\u{10FFFF}'
+                : (coloByKey[p.candidate.key] ?? '').toUpperCase(),
+          ],
+          WarpDisplaySort.h3First => <Object>[p.quicOk ? 0 : 1],
+          WarpDisplaySort.h2First => <Object>[p.quicOk ? 1 : 0],
+          WarpDisplaySort.qualifiedFirst => <Object>[
+            warpIsTargetColo(coloByKey[p.candidate.key]) &&
+                    warpIsQualified(p, targetMs)
+                ? 0
+                : 1,
+          ],
+        },
+      ),
+  ];
+  decorated.sort((a, b) {
+    for (var i = 0; i < a.$3.length; i++) {
+      final x = a.$3[i];
+      final y = b.$3[i];
+      final cmp = x is num && y is num
+          ? x.compareTo(y)
+          : x.toString().compareTo(y.toString());
+      if (cmp != 0) return cmp;
+    }
+    return compareWarpProbes(a.$1, b.$1, a.$2, b.$2);
+  });
+  return [for (final entry in decorated) entry.$1];
+}
+
 /// 隧道内实测吞吐（speed.cloudflare.com 上下行，测速时走当前隧道出口）。
 /// 没测过就没有数据，绝不估算冒充。
 class WarpSpeedResult {

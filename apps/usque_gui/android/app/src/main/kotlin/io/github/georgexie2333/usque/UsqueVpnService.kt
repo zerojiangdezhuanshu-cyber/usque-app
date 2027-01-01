@@ -1409,13 +1409,25 @@ class UsqueVpnService : VpnService() {
                     )
                     mainHandler.post { replyWithSnapshot(request) }
                     return false
+                } catch (error: TunEstablishException) {
+                    fail(
+                        generation,
+                        error.code,
+                        "Android refused the VPN configuration (${error.stage.name.lowercase()}).",
+                    )
+                    mainHandler.post { replyWithSnapshot(request) }
+                    return false
                 } catch (error: Exception) {
                     fail(generation, "Android refused the VPN configuration: ${safeMessage(error)}")
                     mainHandler.post { replyWithSnapshot(request) }
                     return false
                 }
             if (descriptor == null) {
-                fail(generation, "Android refused to create the VPN interface.")
+                fail(
+                    generation,
+                    TunEstablishPolicy.ESTABLISH_REFUSED_CODE,
+                    "Android refused to create the VPN interface.",
+                )
                 mainHandler.post { replyWithSnapshot(request) }
                 return false
             }
@@ -1704,6 +1716,13 @@ class UsqueVpnService : VpnService() {
                         "No selected apps are still installed for per-app proxy.",
                     )
                     return
+                } catch (error: TunEstablishException) {
+                    fail(
+                        generation,
+                        error.code,
+                        "Android refused the VPN configuration (${error.stage.name.lowercase()}).",
+                    )
+                    return
                 } catch (error: Exception) {
                     fail(generation, "Android refused the VPN configuration: ${safeMessage(error)}")
                     return
@@ -1728,7 +1747,11 @@ class UsqueVpnService : VpnService() {
                     }
 
                     ProxyChainVpnLifecycle.Startup.TunUnavailable -> {
-                        fail(generation, "Android refused to create the VPN interface.")
+                        fail(
+                            generation,
+                            TunEstablishPolicy.ESTABLISH_REFUSED_CODE,
+                            "Android refused to create the VPN interface.",
+                        )
                         return
                     }
                 }
@@ -1795,6 +1818,10 @@ class UsqueVpnService : VpnService() {
                     try {
                         ensureTunOnOwner(generation, profile, assignment, routePlan, profileJson, false, finalNetwork)
                             ?: error("Android refused the final VPN interface")
+                    } catch (error: TunEstablishException) {
+                        stopNativeRuntime(beginNativeStop())
+                        fail(generation, error.code, "Could not apply the VPN Gate network configuration.")
+                        return
                     } catch (_: Exception) {
                         stopNativeRuntime(beginNativeStop())
                         fail(generation, "ANDROID_TUN_FAILED", "Could not apply the VPN Gate network configuration.")
@@ -2021,102 +2048,156 @@ class UsqueVpnService : VpnService() {
         routePlan: RoutePlan,
         finalNetwork: VpnGateNetwork? = null,
     ): ParcelFileDescriptor? {
+        // One retry without excluded routes on a route conflict (split-DNS
+        // exact route inside an excluded LAN range); see TunEstablishPolicy.
+        var retried = false
+        while (true) {
+            try {
+                return buildAndEstablish(
+                    profile,
+                    assignment,
+                    routePlan,
+                    finalNetwork,
+                    includeExclusions = !retried,
+                )
+            } catch (error: TunEstablishException) {
+                if (
+                    TunEstablishPolicy.shouldRetryWithoutExclusions(
+                        error.stage,
+                        alreadyRetried = retried,
+                        hasExclusions = routePlan.excluded.isNotEmpty(),
+                    )
+                ) {
+                    retried = true
+                    continue
+                }
+                throw error
+            }
+        }
+    }
+
+    private fun buildAndEstablish(
+        profile: AndroidVpnProfile,
+        assignment: WarpAddressAssignment,
+        routePlan: RoutePlan,
+        finalNetwork: VpnGateNetwork?,
+        includeExclusions: Boolean,
+    ): ParcelFileDescriptor? {
+        fun <T> stage(stage: TunStage, block: () -> T): T =
+            try {
+                block()
+            } catch (error: PerAppProxyEmptyException) {
+                throw error
+            } catch (error: Exception) {
+                throw TunEstablishException(stage, error)
+            }
         val builder =
-            Builder()
-                .setSession(profile.name)
-                // Never let a pushed chain MTU (often 1500) exceed the
-                // profile MTU: the native TUN read slot is profile.mtu, so
-                // larger device packets would be truncated on read, and
-                // full-size inner packets fragment/blackhole inside the
-                // WARP encapsulation. Oversized downloads are dropped by
-                // the native writer instead of killing the session.
-                .setMtu(minOf(profile.mtu, finalNetwork?.mtu ?: profile.mtu))
-                .setBlocking(false)
-        networkMonitor.underlyingNetwork()?.let { network ->
-            builder.setUnderlyingNetworks(arrayOf(network))
-        }
-        if (finalNetwork != null) {
-            finalNetwork.ipv4?.let { builder.addAddress(it, 32) }
-            finalNetwork.ipv6?.let { builder.addAddress(it, 128) }
-        } else {
-            builder.addAddress(assignment.ipv4, 32)
-            builder.addAddress(assignment.ipv6, 128)
-        }
-        val advertisedDns =
-            if (profile.splitDnsEnabled) {
-                listOf(
-                    InetAddress.getByName(SPLIT_DNS_IPV4),
-                    InetAddress.getByName(SPLIT_DNS_IPV6),
-                ).filter {
-                    finalNetwork == null ||
-                        if (it is java.net.Inet4Address) finalNetwork.ipv4 != null else finalNetwork.ipv6 != null
-                }
+            stage(TunStage.BUILDER) {
+                Builder()
+                    .setSession(profile.name)
+                    // Never let a pushed chain MTU (often 1500) exceed the
+                    // profile MTU: the native TUN read slot is profile.mtu.
+                    .setMtu(minOf(profile.mtu, finalNetwork?.mtu ?: profile.mtu))
+                    .setBlocking(false)
+                    .also { b ->
+                        networkMonitor.underlyingNetwork()?.let { network ->
+                            b.setUnderlyingNetworks(arrayOf(network))
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            b.setMetered(false)
+                        }
+                    }
+            }
+        stage(TunStage.ADDRESS) {
+            if (finalNetwork != null) {
+                finalNetwork.ipv4?.let { builder.addAddress(it, 32) }
+                finalNetwork.ipv6?.let { builder.addAddress(it, 128) }
             } else {
-                if (profile.dnsMode == "tunnel") finalNetwork?.dns ?: profile.dnsServers else profile.dnsServers
-            }
-        advertisedDns.forEach(builder::addDnsServer)
-        routePlan.included.forEach { route ->
-            builder.addRoute(route.address, route.prefixLength)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            routePlan.excluded.forEach { route ->
-                builder.excludeRoute(IpPrefix(route.address, route.prefixLength))
+                builder.addAddress(assignment.ipv4, 32)
+                builder.addAddress(assignment.ipv6, 128)
             }
         }
-        if (profile.splitDnsEnabled) {
-            // Exact routes keep the in-process DNS listener inside the TUN even
-            // when fd00::/8 is otherwise excluded by Allow LAN.
-            builder.addRoute(InetAddress.getByName(SPLIT_DNS_IPV4), 32)
-            builder.addRoute(InetAddress.getByName(SPLIT_DNS_IPV6), 128)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setMetered(false)
-        }
-        when (val plan = currentPerAppPlan()) {
-            PerAppPlan.None -> {
-                // ゼロ 自身不进 TUN：WARP 引擎 socket 已 protect，
-                // 自身流量进 TUN 会成环。
-                try {
-                    builder.addDisallowedApplication(packageName)
-                } catch (_: PackageManager.NameNotFoundException) {
-                }
-            }
-
-            PerAppPlan.Empty -> {
-                throw PerAppProxyEmptyException()
-            }
-
-            is PerAppPlan.Allow -> {
-                var added = 0
-                for (allowed in plan.packages) {
-                    try {
-                        builder.addAllowedApplication(allowed)
-                        added += 1
-                    } catch (_: PackageManager.NameNotFoundException) {
-                        // Uninstalled between planning and establish; skip.
+        stage(TunStage.DNS) {
+            val advertisedDns =
+                if (profile.splitDnsEnabled) {
+                    listOf(
+                        InetAddress.getByName(SPLIT_DNS_IPV4),
+                        InetAddress.getByName(SPLIT_DNS_IPV6),
+                    ).filter {
+                        finalNetwork == null ||
+                            if (it is java.net.Inet4Address) {
+                                finalNetwork.ipv4 != null
+                            } else {
+                                finalNetwork.ipv6 != null
+                            }
+                    }
+                } else {
+                    if (profile.dnsMode == "tunnel") {
+                        finalNetwork?.dns ?: profile.dnsServers
+                    } else {
+                        profile.dnsServers
                     }
                 }
-                if (added == 0) {
+            advertisedDns.forEach(builder::addDnsServer)
+        }
+        stage(TunStage.ROUTES) {
+            routePlan.included.forEach { route ->
+                builder.addRoute(route.address, route.prefixLength)
+            }
+            if (includeExclusions && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                routePlan.excluded.forEach { route ->
+                    builder.excludeRoute(IpPrefix(route.address, route.prefixLength))
+                }
+            }
+            if (profile.splitDnsEnabled) {
+                // Exact routes keep the in-process DNS listener inside the
+                // TUN even when fd00::/8 is otherwise excluded by Allow LAN.
+                builder.addRoute(InetAddress.getByName(SPLIT_DNS_IPV4), 32)
+                builder.addRoute(InetAddress.getByName(SPLIT_DNS_IPV6), 128)
+            }
+        }
+        stage(TunStage.PER_APP) {
+            when (val plan = currentPerAppPlan()) {
+                PerAppPlan.None -> {
+                    try {
+                        builder.addDisallowedApplication(packageName)
+                    } catch (_: PackageManager.NameNotFoundException) {
+                    }
+                }
+
+                PerAppPlan.Empty -> {
                     throw PerAppProxyEmptyException()
                 }
-            }
 
-            is PerAppPlan.Disallow -> {
-                try {
-                    builder.addDisallowedApplication(packageName)
-                } catch (_: PackageManager.NameNotFoundException) {
+                is PerAppPlan.Allow -> {
+                    var added = 0
+                    for (allowed in plan.packages) {
+                        try {
+                            builder.addAllowedApplication(allowed)
+                            added += 1
+                        } catch (_: PackageManager.NameNotFoundException) {
+                        }
+                    }
+                    if (added == 0) {
+                        throw PerAppProxyEmptyException()
+                    }
                 }
-                for (excluded in plan.packages) {
+
+                is PerAppPlan.Disallow -> {
                     try {
-                        builder.addDisallowedApplication(excluded)
+                        builder.addDisallowedApplication(packageName)
                     } catch (_: PackageManager.NameNotFoundException) {
-                        // Uninstalled between planning and establish; it has
-                        // no traffic left to exclude, so the tunnel stays whole.
+                    }
+                    for (excluded in plan.packages) {
+                        try {
+                            builder.addDisallowedApplication(excluded)
+                        } catch (_: PackageManager.NameNotFoundException) {
+                        }
                     }
                 }
             }
         }
-        return builder.establish()
+        return stage(TunStage.ESTABLISH) { builder.establish() }
     }
 
     private fun tunIdentity(profile: AndroidVpnProfile): TunIdentity =

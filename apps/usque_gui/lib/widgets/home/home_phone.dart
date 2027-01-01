@@ -15,7 +15,6 @@ import '../../models/app_models.dart';
 import '../../models/openvpn_buff.dart';
 import '../../state/app_controller.dart';
 import '../chain_exit_summary.dart';
-import '../chain_source_icon.dart';
 import '../common.dart';
 import '../controller_selector.dart';
 import '../live_duration.dart';
@@ -42,7 +41,7 @@ class HomePhoneHeader extends StatelessWidget {
           child: Text(
             'ZERO',
             style: theme.textTheme.titleLarge?.copyWith(
-              letterSpacing: 4,
+              letterSpacing: 5,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -98,14 +97,16 @@ class _AccountChip extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 40),
               child: Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(10, 6, 14, 6),
+                padding: const EdgeInsetsDirectional.fromSTEB(14, 8, 14, 8),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      LucideIcons.circleUserRound,
-                      size: 18,
-                      color: theme.colorScheme.onSurfaceVariant,
+                    Text(
+                      '◯',
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                     const SizedBox(width: UsqueSpace.xs - 2),
                     Flexible(
@@ -181,7 +182,7 @@ class HomeChainSummary extends StatelessWidget {
           );
         },
         builder: (context, view) {
-          if (!view.show) return const SizedBox.shrink();
+          // Preview: chain card always present.
           final theme = Theme.of(context);
           final muted = theme.colorScheme.onSurfaceVariant;
           final warpKey = ChainHomeStatus.warpLabelKey(
@@ -194,18 +195,17 @@ class HomeChainSummary extends StatelessWidget {
             controller: controller,
             section: AppSection.home,
             builder: (context, chain) => Padding(
-              padding: const EdgeInsets.only(bottom: UsqueSpace.l),
+              padding: const EdgeInsets.only(bottom: 14),
               child: Semantics(
                 container: true,
                 liveRegion: true,
                 child: Panel(
                   key: const ValueKey('home-vpn-gate-settings'),
                   onTap: onOpen,
-                  padding: const EdgeInsetsDirectional.fromSTEB(20, 18, 16, 18),
+                  padding: const EdgeInsetsDirectional.fromSTEB(18, 16, 18, 16),
                   child: Row(
                     children: [
-                      ChainSourceIcon(source: chain.source, size: 20),
-                      const SizedBox(width: UsqueSpace.s),
+                      // Pure text layout: no chain symbol on this card.
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -382,7 +382,7 @@ class HomeStatusCard extends StatelessWidget {
     ];
     return Panel(
       key: const ValueKey('home-status'),
-      padding: EdgeInsetsDirectional.fromSTEB(20, view.scenes ? 8 : 18, 20, 4),
+      padding: EdgeInsetsDirectional.fromSTEB(18, view.scenes ? 8 : 18, 18, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -470,36 +470,19 @@ class HomeCurrentNodeCard extends StatelessWidget {
           final theme = Theme.of(context);
           final muted = theme.colorScheme.onSurfaceVariant;
           return Padding(
-            padding: const EdgeInsets.only(bottom: UsqueSpace.m),
+            padding: const EdgeInsets.only(bottom: 14),
             child: Panel(
               key: const ValueKey('home-current-node'),
               onTap: onOpen,
-              padding: const EdgeInsetsDirectional.fromSTEB(22, 18, 18, 18),
+              padding: const EdgeInsetsDirectional.fromSTEB(18, 16, 18, 16),
               child: Row(
                 children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primary.withValues(
-                        alpha: UsqueTokens.of(context).tint,
-                      ),
-                      borderRadius: const BorderRadius.all(Radius.circular(13)),
-                    ),
-                    child: Icon(
-                      LucideIcons.globe,
-                      size: 19,
-                      color: theme.colorScheme.primary,
-                    ),
-                  ),
-                  const SizedBox(width: UsqueSpace.s),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          strings.get('home_exit_region'),
+                          '当前节点',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: muted,
                           ),
@@ -713,15 +696,16 @@ class _HomeConnectionConfigCardState extends State<HomeConnectionConfigCard> {
         .where((e) => e.$1 == buff.preset)
         .map((e) => e.$2)
         .firstOrNull;
+    // Preview row order first, real extras after.
     final rows = <(String, String)>[
-      if (s.isConnected && s.exit.location.isNotEmpty)
-        ('出口地区', s.exit.location),
-      if (s.isConnected && (s.exit.ipv4?.isNotEmpty ?? false))
-        ('出口 IP', s.exit.ipv4!),
-      if (chain != null) ('当前节点', '${chain.name} · ${chain.host}:${chain.port}'),
-      if (chain == null && gate != null)
-        ('当前节点', '${gate.countryName ?? gate.hostname} · ${gate.ip}'),
-      if (transport.isNotEmpty) ('传输方式', transport),
+      (
+        '当前节点',
+        chain != null
+            ? '${chain.name} · ${chain.host}:${chain.port}'
+            : gate != null
+            ? '${gate.countryName ?? gate.hostname} · ${gate.ip}'
+            : '—',
+      ),
       (
         'WARP 端点',
         s.chainExit.activeEndpoint ??
@@ -729,23 +713,24 @@ class _HomeConnectionConfigCardState extends State<HomeConnectionConfigCard> {
                 ? '${p.endpointIpv4}:${p.endpointPort}'
                 : '自动分配'),
       ),
-      (
-        'DNS',
-        chain != null && chain.dns.isNotEmpty
-            ? chain.dns.join(' · ')
-            : p.dnsIpv4,
-      ),
-      ('MTU', chain?.mtu != null ? '${chain!.mtu}' : 'WARP ${p.mtu} · OpenVPN ${buff.mtu}'),
+      ('传输方式', transport.isEmpty ? 'H3/H2 自动竞速' : transport),
       if (presetLabel != null)
         ('OpenVPN 预设', '$presetLabel · ${buff.mode == 'warp' ? 'WARP→OpenVPN' : '直连'}'),
+      ('出口 IP', s.isConnected && (s.exit.ipv4?.isNotEmpty ?? false) ? s.exit.ipv4! : '—'),
       (
-        'Kill Switch',
-        strings.get(killSwitchStatusKey(profile: p, snapshot: s)),
+        '出口地区',
+        s.isConnected && s.exit.location.isNotEmpty ? s.exit.location : '等待连接',
       ),
+      (
+        'DNS',
+        chain != null && chain.dns.isNotEmpty ? chain.dns.join(' · ') : p.dnsIpv4,
+      ),
+      ('MTU', chain?.mtu != null ? '${chain!.mtu}' : 'WARP ${p.mtu} · OpenVPN ${buff.mtu}'),
+      ('Kill Switch', strings.get(killSwitchStatusKey(profile: p, snapshot: s))),
     ];
     return Panel(
       key: const ValueKey('home-connection-config'),
-      padding: const EdgeInsetsDirectional.fromSTEB(24, 20, 24, 10),
+      padding: const EdgeInsetsDirectional.fromSTEB(18, 18, 18, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

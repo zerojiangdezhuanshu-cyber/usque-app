@@ -112,7 +112,7 @@ const kScenarioZhCn = <String, String>{
   'scenario_limit': "场景库超过限制，请删除不再使用的场景。",
   'profiles': '配置',
   'nav_profiles': '配置',
-  'profiles_subtitle': '保存场景与管理账号。',
+  'profiles_subtitle': '保存场景与管理账号。WARP 节点只认日韩台港机房（trace 实测 colo），按国家分组、延迟升序，手动选择；达标 = 最低 / 平均 / 丢包三项过，猎不到如实显示，不假标。',
   'profiles_manage_accounts': '账号管理',
   'scenario_scenes': '场景',
   'scenario_accounts': '账号',

@@ -15,6 +15,8 @@ import '../widgets/common.dart';
 import '../widgets/local_proxy_outputs.dart';
 import '../widgets/save_changes_bar.dart';
 import '../widgets/tv_text_input.dart';
+import '../widgets/zero/zero_design.dart';
+import 'openvpn_buff_screen.dart';
 import 'chain_proxy_screen.dart';
 
 ({String key, bool username})? proxyAuthError(
@@ -55,6 +57,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
   final _focus = List.generate(6, (_) => FocusNode());
   final _listeners = List.generate(2, (_) => TextEditingController());
   bool _customSocks = false, _customHttp = false;
+  bool _sourcesExpanded = false;
   late List<Object> _baseline;
   late String _editingAccountId;
   bool _saving = false;
@@ -387,7 +390,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
                   // The same groups, row insets and separators as Settings,
                   // so icons, text and switches keep one column across pages.
                   PanelStack(
-                    spacing: 24,
+                    spacing: 14,
                     children: [
                       ContentGroup(
                         title: strings.get('proxy_exit_group'),
@@ -403,6 +406,81 @@ class _ProxyScreenState extends State<ProxyScreen> {
                                     ),
                                   ),
                                 ),
+                          ),
+                        ],
+                      ),
+                      // Preview 代理 page: chain exit sources as an
+                      // expandable group; every row opens the real
+                      // page for that source.
+                      ContentGroup(
+                        title: '链式出口来源',
+                        children: [
+                          ContentSection(
+                            padding: RowInsets.row,
+                            child: ZeroGroupTile(
+                              key: const ValueKey('proxy-chain-sources'),
+                              title: 'VPN Gate / Proton / 导入 .ovpn',
+                              subtitle: '点按展开，选择出口来源',
+                              expanded: _sourcesExpanded,
+                              onToggle: () => setState(
+                                () => _sourcesExpanded = !_sourcesExpanded,
+                              ),
+                              children: [
+                                LinkRow(
+                                  icon: LucideIcons.globe,
+                                  title: 'VPN Gate 节点',
+                                  subtitle: '拉取公开节点 · 按国家 / 地区筛选 · 一键四国',
+                                  onTap: () => Navigator.of(context).push<void>(
+                                    MaterialPageRoute(
+                                      builder: (_) => ChainProxyScreen(
+                                        controller: widget.controller,
+                                        initialSource: ChainSource.vpnGate,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                LinkRow(
+                                  icon: LucideIcons.shield,
+                                  title: 'Proton VPN 出口',
+                                  subtitle: '链式出口来源 · 非官方托管',
+                                  onTap: () => Navigator.of(context).push<void>(
+                                    MaterialPageRoute(
+                                      builder: (_) => ChainProxyScreen(
+                                        controller: widget.controller,
+                                        initialSource: ChainSource.protonVpn,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                LinkRow(
+                                  icon: LucideIcons.fileUp,
+                                  title: '导入 .ovpn 文件',
+                                  subtitle: '批量导入 · 凭据在链式页填写 · 按国家自动分组',
+                                  onTap: () => Navigator.of(context).push<void>(
+                                    MaterialPageRoute(
+                                      builder: (_) => ChainProxyScreen(
+                                        controller: widget.controller,
+                                        initialSource:
+                                            ChainSource.openvpnCustom,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                LinkRow(
+                                  icon: LucideIcons.copy,
+                                  title: '复制优化配置',
+                                  subtitle: '按当前 Buff 生成，不写假指令',
+                                  onTap: () => Navigator.of(context).push<void>(
+                                    MaterialPageRoute(
+                                      builder: (_) => OpenVpnBuffScreen(
+                                        controller: widget.controller,
+                                        initialTab: 1,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ),

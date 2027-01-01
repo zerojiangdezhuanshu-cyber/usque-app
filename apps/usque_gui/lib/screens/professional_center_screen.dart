@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -172,7 +173,7 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
             final snapshot = controller.snapshot;
             final profile = controller.activeProfile;
             return ListView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 26),
               children: [
                 _header(),
                 const SizedBox(height: 18),
@@ -184,11 +185,11 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
                 const SizedBox(height: 14),
                 _openVpnCard(snapshot, profile),
                 const SizedBox(height: 14),
-                _healthCard(snapshot, profile),
+                _reputationCard(),
                 const SizedBox(height: 14),
                 _failoverCard(),
                 const SizedBox(height: 14),
-                _reputationCard(),
+                _healthCard(snapshot, profile),
                 const SizedBox(height: 14),
                 _routingCard(profile),
                 const SizedBox(height: 14),
@@ -226,7 +227,7 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
               ),
             ),
             Text(
-              'PROFESSIONAL CENTER · v2.5.0 · 实测值优先，未测不估算',
+              'PROFESSIONAL CENTER · v5.2.0 · 实测值优先，未测不估算',
               style: TextStyle(color: Colors.white54, fontSize: 11),
             ),
           ],
@@ -250,25 +251,70 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Text(
-                quality.grade.label,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 40,
-                  fontWeight: FontWeight.w800,
-                  height: 1,
+              // Preview score dial: 104px ring, score/100 inside.
+              // No samples = no score, ring stays empty (not estimated).
+              SizedBox(
+                width: 104,
+                height: 104,
+                child: CustomPaint(
+                  painter: _ScoreDialPainter(quality.score),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          quality.score?.toString() ?? '—',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 30,
+                            fontWeight: FontWeight.w800,
+                            height: 1,
+                          ),
+                        ),
+                        const Text(
+                          '/ 100',
+                          style: TextStyle(color: Colors.white54, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(width: 12),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text(
-                  quality.score == null
-                      ? '连接质量评级 · 无样本不打分'
-                      : '连接质量 ${quality.score}/100',
-                  style: const TextStyle(color: Colors.white60, fontSize: 13),
+              const SizedBox(width: 18),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '健康仪表盘',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      quality.score == null
+                          ? '连接质量评级 · 无样本不打分'
+                          : '连接质量 ${quality.score}/100 · ${quality.grade.label}',
+                      style: const TextStyle(
+                        color: Colors.white60,
+                        fontSize: 12.5,
+                        height: 1.65,
+                      ),
+                    ),
+                    Text(
+                      '连接质量评级 · 引擎网络质量样本 · 不是估算',
+                      style: const TextStyle(
+                        color: Colors.white54,
+                        fontSize: 12.5,
+                        height: 1.65,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -783,10 +829,10 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
             SizedBox(
               width: width,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF101012),
-                  borderRadius: BorderRadius.circular(14),
+                  color: const Color(0xFF101013),
+                  borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: Colors.white12),
                 ),
                 child: Column(
@@ -794,7 +840,7 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
                   children: [
                     Text(
                       label,
-                      style: const TextStyle(color: Colors.white54, fontSize: 11),
+                      style: const TextStyle(color: Colors.white54, fontSize: 11.5),
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -803,8 +849,8 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ],
@@ -847,13 +893,12 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
     VoidCallback onTap,
   ) => InkWell(
     onTap: onTap,
-    borderRadius: BorderRadius.circular(14),
+    borderRadius: BorderRadius.circular(16),
     child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+      // Preview linkrow: 14px vertical, plain text, chevron end.
+      padding: const EdgeInsets.symmetric(vertical: 14),
       child: Row(
         children: [
-          Icon(icon, color: Colors.white, size: 22),
-          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -866,14 +911,19 @@ class _ProfessionalCenterScreenState extends State<ProfessionalCenterScreen> {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+                const SizedBox(height: 2),
                 Text(
                   subtitle,
-                  style: const TextStyle(color: Colors.white54, fontSize: 12),
+                  style: const TextStyle(
+                    color: Colors.white54,
+                    fontSize: 12.5,
+                    height: 1.55,
+                  ),
                 ),
               ],
             ),
           ),
-          const Icon(LucideIcons.chevronRight, color: Colors.white38, size: 20),
+          const Icon(LucideIcons.chevronRight, color: Colors.white38, size: 18),
         ],
       ),
     ),
@@ -925,8 +975,12 @@ class _Card extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(18),
     decoration: BoxDecoration(
-      color: const Color(0xFF0A0A0C),
-      borderRadius: BorderRadius.circular(24),
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF17171B), Color(0xFF0C0C0E)],
+      ),
+      borderRadius: BorderRadius.circular(28),
       border: Border.all(color: Colors.white12),
       boxShadow: [
         BoxShadow(
@@ -940,34 +994,65 @@ class _Card extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (title != null) ...[
-          Row(
-            children: [
-              if (icon != null) ...[
-                Icon(icon, color: Colors.white, size: 20),
-                const SizedBox(width: 10),
-              ],
-              Text(
-                title!,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.6,
-                ),
-              ),
-            ],
+          Text(
+            title!,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
           ),
           if (subtitle != null) ...[
             const SizedBox(height: 4),
             Text(
               subtitle!,
-              style: const TextStyle(color: Colors.white54, fontSize: 12),
+              style: const TextStyle(
+                color: Colors.white54,
+                fontSize: 12.5,
+                height: 1.65,
+              ),
             ),
           ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
         ],
         child,
       ],
     ),
   );
+}
+
+/// Preview score dial ring: white arc over a dark track, proportion =
+/// real score/100; null score draws the empty track only.
+class _ScoreDialPainter extends CustomPainter {
+  const _ScoreDialPainter(this.score);
+
+  final int? score;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.shortestSide / 2 - 5;
+    final track = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 9
+      ..color = const Color(0xFF2A2A2E);
+    canvas.drawCircle(center, radius, track);
+    final value = score;
+    if (value == null) return;
+    final arc = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 9
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xFFF5F5F7);
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      math.pi * 2 * (value.clamp(0, 100) / 100),
+      false,
+      arc,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ScoreDialPainter old) => old.score != score;
 }

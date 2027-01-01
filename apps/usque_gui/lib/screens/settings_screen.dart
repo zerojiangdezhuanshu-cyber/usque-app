@@ -12,6 +12,7 @@ import '../widgets/external_link.dart';
 import '../widgets/linux_service_section.dart';
 import '../widgets/macos_service_section.dart';
 import '../widgets/usque_dialog.dart';
+import '../widgets/zero/zero_design.dart';
 import '../widgets/zero_tools_section.dart';
 import 'about_screen.dart';
 import 'advanced_settings_screen.dart';
@@ -34,6 +35,14 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _savingKillSwitch = false;
+  // Preview settings groups expand in place; default collapsed.
+  final Set<String> _expandedGroups = <String>{};
+
+  void _toggleGroup(String key) {
+    setState(() {
+      if (!_expandedGroups.remove(key)) _expandedGroups.add(key);
+    });
+  }
   AppController get controller => widget.controller;
 
   Future<void> _setKillSwitch(bool value) async {
@@ -86,8 +95,116 @@ class _SettingsScreenState extends State<SettingsScreen> {
           BannerSlot(child: _networkSettingsProblem(controller)),
           RowTileTheme(
             child: PanelStack(
-              spacing: 24,
+              spacing: 14,
               children: <Widget>[
+                // Preview settings head: debug categories + Buff presets
+                // as expandable groups whose rows open the real Buff
+                // page on the matching tab.
+                // Preview settings head card: 专业中心 / Buff first.
+                ContentGroup(
+                  title: '专业与优化',
+                  children: [
+                    LinkRow(
+                      icon: LucideIcons.sparkles,
+                      title: '专业中心',
+                      subtitle: '实测传输 / WARP / OpenVPN 值 · 健康 · 故障转移 · 路由测试 · DNS',
+                      onTap: () => _open(
+                        context,
+                        ProfessionalCenterScreen(controller: controller),
+                      ),
+                    ),
+                  ],
+                ),
+                ContentGroup(
+                  title: '调试分类',
+                  children: [
+                    ContentSection(
+                      padding: RowInsets.row,
+                      child: ZeroGroupTile(
+                        key: const ValueKey('settings-debug-group'),
+                        title: 'WARP调试 / Open调试',
+                        subtitle: '点按展开，选择要打开的调试页',
+                        expanded: _expandedGroups.contains('debug'),
+                        onToggle: () => _toggleGroup('debug'),
+                        children: [
+                          LinkRow(
+                            icon: LucideIcons.waypoints,
+                            title: 'WARP调试',
+                            subtitle: '四国节点探测 / 排列 / 手动选择 / 50ms 狩猎',
+                            onTap: () => _open(
+                              context,
+                              OpenVpnBuffScreen(
+                                controller: controller,
+                                initialTab: 0,
+                              ),
+                            ),
+                          ),
+                          LinkRow(
+                            icon: LucideIcons.activity,
+                            title: 'Open调试',
+                            subtitle: 'OpenVPN TCP/UDP 真优化 / 预设 / 冲突提醒',
+                            onTap: () => _open(
+                              context,
+                              OpenVpnBuffScreen(
+                                controller: controller,
+                                initialTab: 1,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                ContentGroup(
+                  title: 'Buff 预设',
+                  children: [
+                    ContentSection(
+                      padding: RowInsets.row,
+                      child: ZeroGroupTile(
+                        key: const ValueKey('settings-preset-group'),
+                        title: '速度 / 延迟 / 抗封锁 / 稳定 / 综合',
+                        subtitle: '五档通用预设，点按展开后进 Buff 页套用',
+                        expanded: _expandedGroups.contains('preset'),
+                        onToggle: () => _toggleGroup('preset'),
+                        children: [
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final label in const [
+                                '速度',
+                                '延迟',
+                                '抗封锁',
+                                '稳定',
+                                '综合',
+                              ])
+                                ActionChip(
+                                  label: Text(label),
+                                  onPressed: () => _open(
+                                    context,
+                                    OpenVpnBuffScreen(controller: controller),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '综合：全方面综合，一键套用速度 / 延迟 / 抗封锁 / 稳定的均衡组合；'
+                            '冲突项由你选择，生成配置时不兼容项自动跳过，不写假指令。',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
                 ContentGroup(
                   title: strings.get('connection_protection_group'),
                   children: [
@@ -195,15 +312,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ContentGroup(
                   title: strings.get('tools_group'),
                   children: [
-                    LinkRow(
-                      icon: LucideIcons.sparkles,
-                      title: '专业中心',
-                      subtitle: '实测传输/WARP/OpenVPN 值 · 健康 · 故障转移 · 路由测试 · DNS',
-                      onTap: () => _open(
-                        context,
-                        ProfessionalCenterScreen(controller: controller),
-                      ),
-                    ),
                     if (controller.engineCapabilities?.networkQuality ?? false)
                       LinkRow(
                         icon: LucideIcons.gauge,
@@ -402,209 +510,101 @@ class _ProducerCredits extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final UsqueTokens tokens = UsqueTokens.of(context);
-    final Color muted = theme.colorScheme.onSurfaceVariant;
+    final theme = Theme.of(context);
+    final faint = theme.colorScheme.outline;
+    // Preview credits: numbered rows, then capsules （ゼロ inverted).
     return Semantics(
       label: '制作人：${_names.join('、')}，${_capsules.join('、')}',
       excludeSemantics: true,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(UsqueRadii.card - 6),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: <Color>[
-              tokens.brandSoft.withValues(alpha: 0.55),
-              tokens.brandSoft.withValues(alpha: 0.08),
-            ],
-          ),
-          border: Border.all(color: tokens.hairline),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: tokens.glow.withValues(alpha: 0.10),
-              blurRadius: 24,
-              spreadRadius: -6,
-            ),
-          ],
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Text(
-                    'CREDITS',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: muted,
-                      letterSpacing: 3.2,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(child: Divider(height: 1, color: tokens.hairline)),
-                  const SizedBox(width: 14),
-                  Text(
-                    'ZERO',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: muted,
-                      letterSpacing: 3.2,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  Widget nameCell(int index, {required bool divided}) {
-                    return DecoratedBox(
-                      decoration: BoxDecoration(
-                        border: divided
-                            ? Border(
-                                left: BorderSide(color: tokens.hairline),
-                              )
-                            : null,
-                      ),
-                      child: Padding(
-                        padding: EdgeInsetsDirectional.only(
-                          start: divided ? 18 : 0,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              '0${index + 1}',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: muted,
-                                letterSpacing: 1.6,
-                                fontFeatures: UsqueTheme.tabularFigures,
-                              ),
-                            ),
-                            const SizedBox(height: 7),
-                            Text(
-                              _names[index],
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleLarge?.copyWith(
-                                fontSize: 21,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 2.5,
-                                height: 1.15,
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Container(
-                              width: 18,
-                              height: 2,
-                              decoration: BoxDecoration(
-                                color: tokens.brand,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }
-
-                  if (constraints.maxWidth < 330 ||
-                      MediaQuery.textScalerOf(context).scale(21) > 30) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        for (int i = 0; i < _names.length; i++) ...<Widget>[
-                          if (i != 0) const SizedBox(height: 18),
-                          nameCell(i, divided: false),
-                        ],
-                      ],
-                    );
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      for (int i = 0; i < _names.length; i++)
-                        Expanded(child: nameCell(i, divided: i != 0)),
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(height: 22),
-              Divider(height: 1, color: tokens.hairline),
-              const SizedBox(height: 18),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: <Widget>[
-                  for (int i = 0; i < _capsules.length; i++)
-                    _ProducerCapsule(label: _capsules[i], filled: i == 0),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ProducerCapsule extends StatelessWidget {
-  const _ProducerCapsule({required this.label, required this.filled});
-
-  final String label;
-  final bool filled;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final UsqueTokens tokens = UsqueTokens.of(context);
-    final Color foreground = filled
-        ? theme.colorScheme.onPrimary
-        : theme.colorScheme.onSurface;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: filled
-            ? tokens.brand
-            : tokens.brandSoft.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(UsqueRadii.pill),
-        border: Border.all(
-          color: filled ? tokens.brand : tokens.hairlineStrong,
-        ),
-        boxShadow: filled
-            ? <BoxShadow>[
-                BoxShadow(
-                  color: tokens.glow.withValues(alpha: 0.22),
-                  blurRadius: 16,
-                  spreadRadius: -4,
-                ),
-              ]
-            : null,
-      ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 9),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Container(
-              width: 5,
-              height: 5,
-              decoration: BoxDecoration(
-                color: foreground.withValues(alpha: filled ? 0.9 : 0.55),
-                shape: BoxShape.circle,
+            for (int i = 0; i < _names.length; i++)
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 2),
+                decoration: BoxDecoration(
+                  border: i == _names.length - 1
+                      ? null
+                      : Border(
+                          bottom: BorderSide(
+                            color: UsqueTokens.of(context).hairline,
+                          ),
+                        ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: <Widget>[
+                    Text(
+                      '0${i + 1}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: faint,
+                        letterSpacing: 1,
+                        fontFeatures: UsqueTheme.tabularFigures,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Text(
+                      _names[i],
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 3,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 9),
-            Text(
-              label,
-              style: theme.textTheme.titleSmall?.copyWith(
-                color: foreground,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 1.8,
-                height: 1.1,
-              ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 9,
+              runSpacing: 9,
+              children: <Widget>[
+                for (int i = 0; i < _capsules.length; i++)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: i == 0
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: UsqueTokens.of(context).hairline,
+                      ),
+                      boxShadow: i == 0
+                          ? <BoxShadow>[
+                              BoxShadow(
+                                color: UsqueTokens.of(
+                                  context,
+                                ).glow.withValues(alpha: 0.4),
+                                blurRadius: 18,
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 8,
+                      ),
+                      child: Text(
+                        _capsules[i],
+                        style: TextStyle(
+                          fontSize: 15,
+                          letterSpacing: 2,
+                          fontWeight: i == 0
+                              ? FontWeight.w700
+                              : FontWeight.w400,
+                          color: i == 0
+                              ? theme.colorScheme.onPrimary
+                              : theme.colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ],
         ),

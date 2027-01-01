@@ -20,9 +20,12 @@ import '../widgets/endpoint_subscriptions_view.dart';
 import '../widgets/profiles_status.dart';
 import '../widgets/proton_vpn_panel.dart' show loadCachedProtonServers;
 import '../widgets/usque_dialog.dart';
+import '../widgets/zero/zero_design.dart';
 import '../widgets/zero_trust_endpoint_warning.dart';
 import 'profiles_screen.dart'
     show AccountsPage, AccountsScreen, AddAccountButton;
+import 'chain_proxy_screen.dart';
+import 'openvpn_buff_screen.dart';
 import 'scenario_editor_screen.dart';
 
 class ProfilesScreen extends StatefulWidget {
@@ -44,6 +47,22 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
   Map<String, String> _exitNames = {};
   String? _labelsKey;
   int _labelGeneration = 0;
+  final Set<String> _expandedGroups = <String>{};
+
+  void _toggleGroup(String key) {
+    setState(() {
+      if (!_expandedGroups.remove(key)) _expandedGroups.add(key);
+    });
+  }
+
+  void _openChain(ChainSource source) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            ChainProxyScreen(controller: app, initialSource: source),
+      ),
+    );
+  }
 
   void _refreshExitNames() {
     final scenes =
@@ -1026,30 +1045,143 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
         title: strings.get('profiles'),
         subtitle: strings.get('profiles_subtitle'),
         contentWidth: 880,
-        actions: [
-          if (available || subsSupported)
-            TextButton.icon(
-              key: const ValueKey('profiles-manage-accounts'),
-              onPressed: _openAccounts,
-              icon: const Icon(LucideIcons.users, size: 18),
-              label: Text(strings.get('profiles_manage_accounts')),
-            ),
-          if (subsTab) ...[
-            if (subsCatalog == null || subsCatalog.subscriptions.isNotEmpty)
-              FilledButton.icon(
-                key: const ValueKey('subscription-add'),
-                onPressed: subs.busy ? null : _addSubscription,
-                icon: const Icon(LucideIcons.plus),
-                label: Text(strings.get('sub_add')),
-              ),
-          ] else if (available) ...[
-            // An empty library carries its only create action in the list.
-            if (state == null || state.scenarios.isNotEmpty) _createButton(),
-          ],
-        ],
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // 预览顺序：场景 chips → 出口来源分组 → 自动尝试 →
+            // 国家筛选/排列/达标四国分组 → 端点卡（后三段由内嵌
+            // Buff 状态机渲染节点列表本体，见下方 embeddedConfig）。
+            Wrap(
+              key: const ValueKey('profiles-scene-chips'),
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final scene
+                    in state?.scenarios ?? const <ConnectionScenario>[])
+                  ChoiceChip(
+                    key: ValueKey('profiles-scene-chip-${scene.id}'),
+                    label: Text('场景 · ${scene.name}'),
+                    selected: state?.selectedId == scene.id,
+                    onSelected: state?.selectedId == scene.id
+                        ? (_) {}
+                        : scenes.busy
+                        ? null
+                        : (_) => unawaited(_use(scene)),
+                  ),
+                if (available)
+                  ActionChip(
+                    key: const ValueKey('profiles-scene-create-chip'),
+                    label: const Text('＋ 新建场景'),
+                    onPressed: scenes.busy ||
+                            state?.currentSettings == null
+                        ? null
+                        : () => unawaited(_edit()),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            // Exit-source groups on the 配置 page: expandable, every
+            // row opens the real chain editor for that source. The
+            // proxy page keeps its own chain entry unchanged.
+            ContentGroup(
+              title: '出口来源分组',
+              children: [
+                ContentSection(
+                  padding: RowInsets.row,
+                  child: ZeroGroupTile(
+                    key: const ValueKey('profiles-vpngate-group'),
+                    title: 'VPN Gate',
+                    subtitle: '公开节点 · 四国一键 · 国家/地区筛选 · 实测排行',
+                    expanded: _expandedGroups.contains('vpngate'),
+                    onToggle: () => _toggleGroup('vpngate'),
+                    children: [
+                      LinkRow(
+                        icon: LucideIcons.globe,
+                        title: '拉取 VPN Gate 节点',
+                        subtitle: '大陆可拉镜像竞速 · 缓存与离线快照兜底，列表不空白',
+                        onTap: () => _openChain(ChainSource.vpnGate),
+                      ),
+                      LinkRow(
+                        icon: LucideIcons.zap,
+                        title: '一键四国最优链式',
+                        subtitle: '日韩台港实测排行后自动分配，失败自动换备选',
+                        onTap: () => _openChain(ChainSource.vpnGate),
+                      ),
+                      LinkRow(
+                        icon: LucideIcons.listFilter,
+                        title: '筛选与排行',
+                        subtitle: '按国家分组 · 实测延迟排行 · 只认已发布 TCP/UDP',
+                        onTap: () => _openChain(ChainSource.vpnGate),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                ContentSection(
+                  padding: RowInsets.row,
+                  child: ZeroGroupTile(
+                    key: const ValueKey('profiles-proton-group'),
+                    title: 'Proton VPN',
+                    subtitle: '链式出口来源 · 非官方托管 · 选择服务器',
+                    expanded: _expandedGroups.contains('proton'),
+                    onToggle: () => _toggleGroup('proton'),
+                    children: [
+                      LinkRow(
+                        icon: LucideIcons.shield,
+                        title: '选择 Proton 服务器',
+                        subtitle: '非官方托管标注 · 选择后作为 WARP 链式出口',
+                        onTap: () => _openChain(ChainSource.protonVpn),
+                      ),
+                      LinkRow(
+                        icon: LucideIcons.fileUp,
+                        title: '导入 .ovpn / 自定义出口',
+                        subtitle: '批量导入 · 按国家自动分组 · 凭据在链式页填写',
+                        onTap: () => _openChain(ChainSource.openvpnCustom),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            // 节点列表本体就在配置页：自动尝试卡、国家筛选、9 种
+            // 排列、达标/四国分组、端点卡，复用 Buff 状态机探测与
+            // 选择逻辑，不再只是跳 Buff 页的入口行。
+            OpenVpnBuffScreen(controller: app, embeddedConfig: true),
+            const SizedBox(height: 14),
+            // 场景/账号/订阅管理保留在预览段之后，功能不删。
+            ContentGroup(
+              title: '场景与账号管理',
+              children: [
+                LinkRow(
+                  key: const ValueKey('profiles-manage-accounts'),
+                  icon: LucideIcons.users,
+                  title: strings.get('profiles_manage_accounts'),
+                  subtitle: 'WARP 账号与当前账号',
+                  onTap: _openAccounts,
+                ),
+                if (subsTab &&
+                    (subsCatalog == null ||
+                        subsCatalog.subscriptions.isNotEmpty))
+                  LinkRow(
+                    key: const ValueKey('subscription-add'),
+                    icon: LucideIcons.plus,
+                    title: strings.get('sub_add'),
+                    onTap: subs.busy ? null : () => unawaited(_addSubscription()),
+                  ),
+                if (available &&
+                    (state == null || state.scenarios.isNotEmpty))
+                  LinkRow(
+                    key: const ValueKey('scenario-create'),
+                    icon: LucideIcons.plus,
+                    title: strings.get('scenario_create'),
+                    onTap: scenes.busy || state?.currentSettings == null
+                        ? null
+                        : () => unawaited(_edit()),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
             if (subsSupported) ...[
               LayoutBuilder(
                 builder: (context, constraints) => Semantics(

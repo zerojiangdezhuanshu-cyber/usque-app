@@ -38,6 +38,7 @@ class ChainProxyScreen extends StatefulWidget {
     this.onDraftSelected,
     this.preparedGateDraft,
     this.onDraftGateLease,
+    this.initialSource,
     super.key,
   }) : assert((draftProfile == null) == (onDraftSelected == null));
   final AppController controller;
@@ -89,7 +90,7 @@ bool _sameGateLease(ScenarioGateLease? first, ScenarioGateLease? second) =>
 
 class _ChainProxyScreenState extends State<ChainProxyScreen> {
   final _guard = GlobalKey<UnsavedChangesGuardState>();
-  late ChainSource _source = _profile.chainSource;
+  late ChainSource _source = widget.initialSource ?? _profile.chainSource;
 
   /// Unapplied drafts, kept while the user compares sources.
   ///
@@ -311,7 +312,7 @@ class _ChainProxyScreenState extends State<ChainProxyScreen> {
         child: Padding(
           padding: const EdgeInsets.only(bottom: 20),
           child: PanelStack(
-            spacing: 20,
+            spacing: 14,
             children: [
               RowTileTheme(
                 child: SwitchListTile.adaptive(
@@ -1041,7 +1042,7 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
         ? '已显示 $visible / $total 个'
         : '共 $total 个配置';
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.only(bottom: 14),
       child: Panel(
         padding: EdgeInsets.zero,
         accent: hasSelected || hasCurrent ? tokens.brand : null,
@@ -1058,74 +1059,41 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
                 key: ValueKey('chain-group-${group.key}'),
                 onTap: () => _toggleGroup(group, expanded),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 18, 16, 18),
+                  // Preview linkrow group header: plain title/desc,
+                  // count in the desc, chevron rotates on expand.
+                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
                   child: Row(
                     children: [
-                      Container(
-                        width: 46,
-                        height: 46,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: tokens.brandSoft,
-                          border: Border.all(color: tokens.hairlineStrong),
-                          boxShadow: [
-                            BoxShadow(
-                              color: tokens.glow.withValues(alpha: 0.16),
-                              blurRadius: 18,
-                            ),
-                          ],
-                        ),
-                        child: Icon(
-                          LucideIcons.globe,
-                          size: 22,
-                          color: tokens.brand,
-                        ),
-                      ),
-                      const SizedBox(width: 14),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               group.label,
-                              style: theme.textTheme.titleLarge?.copyWith(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w700,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 2),
                             Text(
-                              subtitle,
-                              style: theme.textTheme.bodyMedium?.copyWith(
+                              '共 $total 个配置 · $subtitle',
+                              style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),
                             ),
                           ],
                         ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: tokens.brandSoft,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: tokens.hairline),
-                        ),
-                        child: Text(
-                          '$total',
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
                       AnimatedRotation(
-                        turns: expanded ? 0.5 : 0,
+                        turns: expanded ? 0.25 : 0,
                         duration: UsqueMotion.of(context, UsqueMotion.base),
                         curve: UsqueMotion.standard,
-                        child: const Icon(LucideIcons.chevronDown, size: 26),
+                        child: Icon(
+                          LucideIcons.chevronRightDir,
+                          size: 18,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ),

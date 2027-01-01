@@ -15,13 +15,28 @@ import '../models/openvpn_buff.dart';
 import '../models/warp_endpoint_auto.dart';
 import '../state/app_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/warp_node_list_section.dart';
 
 /// OpenVPN 优化 · ゼロ：Buff 只给 OpenVPN 出口叠，不再有机场前置代理。
 /// 两种走法：WARP→OpenVPN 链式出口 / 直连 OpenVPN。
 /// 只用 .ovpn 已公开的 remote/端口/协议，没公开的绝不猜。
 class OpenVpnBuffScreen extends StatefulWidget {
-  const OpenVpnBuffScreen({required this.controller, super.key});
+  const OpenVpnBuffScreen({
+    required this.controller,
+    this.initialTab = 0,
+    this.embeddedConfig = false,
+    super.key,
+  });
   final AppController controller;
+
+  /// 配置页内嵌模式：只渲染预览顺序的自动尝试卡 + WARP 节点列表本体
+  /// （筛选/9 种排列/达标四国分组）+ 端点卡，复用本状态机的探测、
+  /// 自动尝试、手动选择与持久化，不在配置页另写一份。内嵌时不启动
+  /// 后台持续猎取，避免与 Buff 页实例双跑；手动探测照常。
+  final bool embeddedConfig;
+
+  /// 0 = WARP调试，1 = Open调试 (settings/profiles entries deep-link here).
+  final int initialTab;
   @override
   State<OpenVpnBuffScreen> createState() => _OpenVpnBuffScreenState();
 }
@@ -42,11 +57,12 @@ const String _kWarpBestJapan = 'zero_warp_best_japan';
 const String _kWarpV19 = 'zero_warp_v19_migrated';
 const String _kWarpV20 = 'zero_warp_v20_migrated';
 const String _kAutoTryWinners = 'zero_auto_try_winners_v250';
+const String _kWarpDisplaySort = 'zero_warp_display_sort';
 
 class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   final TextEditingController _ovpn = TextEditingController();
   OvpnBuffSettings _buff = const OvpnBuffSettings();
-  int _tab = 0; // 0=WARP调试 1=Open调试
+  late int _tab = widget.initialTab == 1 ? 1 : 0;
   bool _loaded = false;
   bool _busy = false;
   bool _probing = false;
@@ -68,6 +84,10 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   WarpBuffSettings _warpBuff = const WarpBuffSettings();
   Map<String, String> _warpCountry = <String, String>{}; // key->trace colo
   bool _warpShowOthers = false;
+  // v2.6 探测后排列：纯展示排序，持久化独立 key，不触发 Buff 副作用。
+  WarpDisplaySort _warpSort = WarpDisplaySort.latency;
+  // 分组展开态：默认只展开达标区，不拥挤；点标题展开/收起。
+  final Set<String> _warpExpandedGroups = <String>{'qualified'};
   /// Probe rows shown per country group; "显示更多" adds one page to
   /// every group instead of building hundreds of ListTiles in one
   /// Column in a single frame.
@@ -121,7 +141,22 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
 
   /// 用户在别处断开（非自动尝试自己断的）→ 立即取消序列，
   /// 绝不把用户断开当失败再自动重连。
+  String? _embeddedSignature;
+
   void _onControllerChanged() {
+    // 内嵌配置页：端点/传输/连接态变化时刷新 ●当前 与端点卡，
+    // 流量 tick 不触发（签名只含这几项）。
+    if (widget.embeddedConfig && mounted) {
+      final profile = widget.controller.activeProfile;
+      final signature =
+          '${profile.endpointSelection}/${profile.endpointIpv4}/'
+          '${profile.endpointIpv6}/${profile.endpointPort}/'
+          '${profile.transport}/${widget.controller.snapshot.phase}';
+      if (signature != _embeddedSignature) {
+        _embeddedSignature = signature;
+        setState(() {});
+      }
+    }
     if (!_autoTry.running || _autoTrySelfDisconnect) return;
     if (widget.controller.snapshot.phase ==
         ConnectionPhase.disconnecting) {
@@ -164,6 +199,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
       }
     }
     _ovpn.text = prefs.getString(_kOvpn) ?? '';
+    _warpSort = warpDisplaySortFromName(prefs.getString(_kWarpDisplaySort));
     _autoTryWinners =
         AutoTryWinnerStore.decode(prefs.getString(_kAutoTryWinners));
     unawaited(_refreshNetworkFingerprint());
@@ -1169,7 +1205,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
   /// 猎到且优于当前自动切换（连接中重连生效），猎不到诚实保持最优日本。
   void _startContinuousHunt() {
     _huntTimer?.cancel();
-    if (!_warpBuff.continuousHunt) return;
+    if (widget.embeddedConfig || !_warpBuff.continuousHunt) return;
     _huntTimer = Timer.periodic(
         Duration(minutes: _warpBuff.retestMinutes.clamp(1, 30)),
         (_) => unawaited(_huntTick()));
@@ -2397,6 +2433,22 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     );
   }
 
+  void _setWarpSort(WarpDisplaySort sort) {
+    if (sort == _warpSort) return;
+    setState(() => _warpSort = sort);
+    unawaited(
+      SharedPreferences.getInstance().then(
+        (prefs) => prefs.setString(_kWarpDisplaySort, sort.name),
+      ),
+    );
+  }
+
+  void _toggleWarpGroup(String key) {
+    setState(() {
+      if (!_warpExpandedGroups.remove(key)) _warpExpandedGroups.add(key);
+    });
+  }
+
   Widget _group(String title, List<Widget> children) {
     return ExpansionTile(
       // Sections are lazy slivers now: PageStorage keeps a group's
@@ -2409,34 +2461,210 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
     );
   }
 
+
+  /// 节点列表本体：配置页内嵌与 Buff WARP调试共用同一组件。
+  Widget _warpNodeList({required bool showWhenEmpty}) {
+    final profile = widget.controller.activeProfile;
+    return WarpNodeListSection(
+      probes: _warpProbes,
+      coloByKey: _warpCountry,
+      speedByKey: _warpSpeed,
+      settings: _warpBuff,
+      sort: _warpSort,
+      currentEndpointKey: warpEndpointKeyForProfile(
+        ipv4: profile.endpointIpv4,
+        ipv6: profile.endpointIpv6,
+        port: profile.endpointPort,
+      ),
+      expandedGroups: _warpExpandedGroups,
+      visiblePerGroup: _warpVisiblePerGroup,
+      showOthers: _warpShowOthers,
+      showWhenEmpty: showWhenEmpty,
+      onSort: _setWarpSort,
+      onCountryFilter: (v) =>
+          _applyWarpBuff(_warpBuff.copyWith(sameCountry: v)),
+      onToggleGroup: _toggleWarpGroup,
+      onSelect: (probe) => unawaited(_applyWarpCandidate(probe)),
+      onShowMore: () => setState(() => _warpVisiblePerGroup += 24),
+      onShowLess: () => setState(() => _warpVisiblePerGroup = 12),
+      onToggleOthers: () =>
+          setState(() => _warpShowOthers = !_warpShowOthers),
+    );
+  }
+
+  Future<void> _clearWarpProbeCache() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kWarpProbeCache);
+    await prefs.remove(_kWarpSpeedCache);
+    if (!mounted) return;
+    setState(() {
+      _warpProbes = const <WarpEndpointProbe>[];
+      _warpCountry = <String, String>{};
+      _warpSpeed = <String, WarpSpeedResult>{};
+    });
+    _setNotice('探测缓存已清除，下次探测强制重猎四国节点。');
+  }
+
+  /// 配置页内嵌段（预览顺序）：自动尝试 → 国家筛选/排列/达标四国
+  /// 分组（节点列表本体）→ 端点卡。按钮真跑本状态机的自动尝试与
+  /// 极速探测，状态行显示真实进度/通知，不用示意值。
+  Widget _embeddedConfigSection(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    if (!_loaded) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 32),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    final profile = widget.controller.activeProfile;
+    final transportLabel = switch (profile.transport) {
+      TransportPolicy.automatic => '自动（H3/H2 竞速）',
+      TransportPolicy.http3 => 'H3/QUIC',
+      TransportPolicy.http2 => 'H2/TCP',
+    };
+    void openBuff() => Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => OpenVpnBuffScreen(controller: widget.controller),
+          ),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Panel(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                '自动尝试',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              ValueListenableBuilder<String?>(
+                valueListenable: _notice,
+                builder: (context, notice, _) => Text(
+                  _autoTry.phase != AutoTryPhase.idle
+                      ? _autoTry.statusLine
+                      : notice ??
+                          '并行竞速尝试方法 / 传输 / 端点，≤50ms 优先，'
+                              '最快成功者胜出并记住赢家，不用手动来回切换。',
+                  style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                ),
+              ),
+              const SizedBox(height: 12),
+              FilledButton(
+                key: const ValueKey('profiles-auto-try'),
+                onPressed: (_standaloneBusy || _warpProbing)
+                    ? null
+                    : _connectStandalone,
+                child: Text(
+                  _standaloneBusy
+                      ? '自动尝试连接中…'
+                      : '⚡ 一键四国节点直连（自动尝试 · ≤50ms 优先）',
+                ),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton(
+                key: const ValueKey('profiles-warp-probe'),
+                onPressed: _warpProbing
+                    ? (_warpHuntSilent || _warpHuntCancel
+                        ? null
+                        : _cancelWarpHunt)
+                    : () => unawaited(_probeWarp()),
+                child: Text(
+                  _warpProbing
+                      ? (_warpHuntCancel ? '取消中…' : '取消探测')
+                      : '极速探测（四国）',
+                ),
+              ),
+              if (_autoTry.running) ...<Widget>[
+                const SizedBox(height: 10),
+                OutlinedButton(
+                  onPressed: _cancelAutoTry,
+                  child: const Text('取消自动尝试'),
+                ),
+              ],
+              if (_huntProgress != null) ...<Widget>[
+                const SizedBox(height: 10),
+                LinearProgressIndicator(
+                  value: _warpProbing
+                      ? _huntProgress!.fraction
+                      : (_huntProgress!.stage == WarpHuntStage.done
+                          ? 1
+                          : _huntProgress!.fraction),
+                  minHeight: 4,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _huntProgress!.summaryZh(
+                    scope: _warpBuff.sameCountry.isEmpty
+                        ? '四国'
+                        : _warpBuff.sameCountry,
+                    targetMs: _warpBuff.targetMs,
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Text(
+                '探测为实测：最低 / 中位 / 平均 / p95 / 抖动 / 丢包 + QUIC 可达 + IPv6。'
+                '达标 ≤50ms 置顶，未达标如实分开，其他机房折叠。',
+                style: theme.textTheme.bodySmall?.copyWith(color: muted),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        _warpNodeList(showWhenEmpty: true),
+        const SizedBox(height: 14),
+        ContentGroup(
+          title: '端点',
+          children: <Widget>[
+            LinkRow(
+              icon: LucideIcons.waypoints,
+              title: '端点选择',
+              subtitle: '自动选择 / 自定义 / 手动',
+              value: profile.endpointSelection ==
+                      EndpointSelection.automatic
+                  ? '自动选择'
+                  : '${profile.endpointIpv4}:${profile.endpointPort}',
+              onTap: openBuff,
+            ),
+            LinkRow(
+              icon: LucideIcons.waypoints,
+              title: '传输协议',
+              value: transportLabel,
+              onTap: openBuff,
+            ),
+            LinkRow(
+              icon: LucideIcons.waypoints,
+              title: '端点 IP 偏好',
+              value: _warpBuff.ipv6Prefer ? 'IPv6 优先' : '自动',
+              onTap: openBuff,
+            ),
+            LinkRow(
+              key: const ValueKey('profiles-clear-probe-cache'),
+              icon: LucideIcons.trash2,
+              title: '清除探测缓存',
+              subtitle: '强制重新猎取四国节点',
+              onTap: () => unawaited(_clearWarpProbeCache()),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (widget.embeddedConfig) return _embeddedConfigSection(context);
     final theme = Theme.of(context);
     final analysis = _analysis;
     final conflicts = ovpnBuffConflicts(_buff, analysis);
-    // Ranked/grouped once per build: warpQualified and
-    // warpTargetCountryGroups each re-sort the probe list, and the
-    // section below used to call both (plus repeated where() scans)
-    // inline on every rebuild, including probe-progress rebuilds.
-    final warpQualifiedNow = _tab == 0 && _warpProbes.isNotEmpty
-        ? warpQualified(_warpProbes, _warpCountry,
-                targetMs: _warpBuff.targetMs)
-            .where((p) =>
-                _warpBuff.sameCountry.isEmpty ||
-                warpCountryOfColo(_warpCountry[p.candidate.key]) ==
-                    _warpBuff.sameCountry)
-            .toList()
-        : const <WarpEndpointProbe>[];
-    final warpGroupsNow = _tab == 0 && _warpProbes.isNotEmpty
-        ? warpTargetCountryGroups(_warpProbes, _warpCountry)
-        : const <String, List<WarpEndpointProbe>>{};
-    final warpOthersNow = _tab == 0 && _warpProbes.isNotEmpty
-        ? _warpProbes
-            .where((p) =>
-                p.endpointSelectable &&
-                !warpIsTargetColo(_warpCountry[p.candidate.key]))
-            .toList()
-        : const <WarpEndpointProbe>[];
     // Sections feed a lazy SliverList below: this page is very long, so
     // off-screen groups must not build/layout/paint on every rebuild
     // (a shrink-wrapped PanelStack inside the page column built them all).
@@ -2701,88 +2929,11 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                           ' · ${current.verificationBadge}',
                           style: theme.textTheme.bodySmall,
                         ),
-                      Text(
-                        '点节点手动选择。只认日韩台港机房（trace 实测 colo），按国家分组、延迟升序；'
-                        '达标 ≤50ms 置顶，未达标如实分开，其他机房折叠。'
-                        '$warpProbeUnverifiedNote'
-                        '${_warpProbes.any((p) => p.probedViaTunnel) ? '含隧道内探测结果（已逐行标注，不算达标）。' : ''}',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                      // 国家分组（日韩台港）+ 延迟升序，达标 ≤50ms 单独置顶区
-                      for (final (title, group) in <(String, List<WarpEndpointProbe>)>[
-                        ('⚡ 达标 ≤${_warpBuff.targetMs}ms（日韩台港）',
-                            warpQualifiedNow),
-                        for (final e in warpGroupsNow.entries)
-                          if (_warpBuff.sameCountry.isEmpty || _warpBuff.sameCountry == e.key)
-                            ('${warpCountryFlag[e.key]} ${e.key}机房 · 延迟排行（未达标在下）',
-                                e.value.where((p) => !warpIsQualified(p, _warpBuff.targetMs)).toList()),
-                        if (_warpShowOthers)
-                          ('其他机房/未确认（诚实折叠）', warpOthersNow),
-                      ]) ...<Widget>[
-                        if (group.isNotEmpty) ...<Widget>[
-                          Padding(
-                            padding: const EdgeInsets.only(top: 10, bottom: 4),
-                            child: Text('$title · ${group.length} 个',
-                                style: theme.textTheme.titleSmall),
-                          ),
-                          for (final probe in group.take(_warpVisiblePerGroup))
-                            ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              leading: Icon(
-                                warpIsQualified(probe, _warpBuff.targetMs)
-                                    ? LucideIcons.zap
-                                    : LucideIcons.circle,
-                                size: 16,
-                              ),
-                              title: Text(
-                                '${probe.quicOk ? 'H3' : 'H2'} · ${warpColoLabel(_warpCountry[probe.candidate.key])} · ${probe.label}'
-                                '${probe.candidate.key == warpEndpointKeyForProfile(ipv4: widget.controller.activeProfile.endpointIpv4, ipv6: widget.controller.activeProfile.endpointIpv6, port: widget.controller.activeProfile.endpointPort) ? ' ●当前' : ''}'
-                                '${warpIsQualified(probe, _warpBuff.targetMs) ? ' ⚡达标' : ''}',
-                              ),
-                              subtitle: Text(
-                                  '实测延迟 最低 ${probe.minMs ?? '-'}ms · 中位 ${probe.medianMs ?? '-'}ms · '
-                                  '平均 ${probe.avgMs ?? '-'}ms · p95 ${probe.p95Ms ?? '-'}ms · '
-                                  '抖动 ${probe.jitterMs}ms · 丢包 ${probe.lossPercent}%'
-                                  '（${probe.samplesMs.length}/${probe.attempts} 样本）'
-                                  ' · ${probe.quicOk ? 'H3/QUIC实测通' : 'H2/TCP'}'
-                                  ' · ${probe.verificationBadge}'
-                                  ' · 吞吐 ${_warpSpeed[probe.candidate.key] != null && warpSpeedFresh(_warpSpeed[probe.candidate.key]!, DateTime.now().millisecondsSinceEpoch) ? '实测 ${_warpSpeed[probe.candidate.key]!.label}' : '未测速（不估算）'}'
-                                  '\n为什么排这里：${warpRankExplanation(probe, colo: _warpCountry[probe.candidate.key], settings: _warpBuff)}'),
-                              trailing: const Icon(LucideIcons.chevronRight, size: 16),
-                              onTap: () => _applyWarpCandidate(probe),
-                            ),
-                        ],
-                      ],
-                      if (_warpProbes.length > 24)
-                        Wrap(
-                          spacing: 8,
-                          children: <Widget>[
-                            TextButton(
-                              onPressed: () => setState(
-                                () => _warpVisiblePerGroup += 24,
-                              ),
-                              child: Text(
-                                '显示更多节点（每组已显示 $_warpVisiblePerGroup 个，共 ${_warpProbes.length} 个）',
-                              ),
-                            ),
-                            if (_warpVisiblePerGroup > 12)
-                              TextButton(
-                                onPressed: () => setState(
-                                  () => _warpVisiblePerGroup = 12,
-                                ),
-                                child: const Text('收起'),
-                              ),
-                          ],
-                        ),
+                      const SizedBox(height: 10),
+                      // 节点列表本体与配置页共用同一组件
+                      // （筛选/9 种排列/达标四国分组/手动选择）。
+                      _warpNodeList(showWhenEmpty: false),
                     ],
-                    TextButton(
-                      onPressed: () => setState(
-                          () => _warpShowOthers = !_warpShowOthers),
-                      child: Text(_warpShowOthers
-                          ? '隐藏其他机房/未确认节点'
-                          : '显示其他机房/未确认节点（${warpOthersNow.length} 个）'),
-                    ),
                     if (_warpMemory.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 8),
                       Text(
@@ -3537,7 +3688,7 @@ class _OpenVpnBuffScreenState extends State<OpenVpnBuffScreen> {
                 // missing notice leaves no stray space at the top.
                 itemCount: sections.length * 2 - 1,
                 itemBuilder: (context, index) => index.isOdd
-                    ? SizedBox(height: index == 1 ? 0 : 16)
+                    ? SizedBox(height: index == 1 ? 0 : 14)
                     : sections[index ~/ 2],
               ),
             ],

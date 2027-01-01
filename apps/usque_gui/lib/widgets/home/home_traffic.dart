@@ -153,7 +153,7 @@ class HomeTrafficCard extends StatelessWidget {
       label: strings.get(download ? 'download' : 'upload'),
       bytesPerSecond: download ? view.downloadRate : view.uploadRate,
       color: download ? tokens.inbound : tokens.outbound,
-      size: compact ? 20 : 22,
+      size: compact ? 19 : 22,
     );
 
     final muted = theme.colorScheme.onSurfaceVariant;

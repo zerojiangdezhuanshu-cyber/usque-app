@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/usque_theme.dart';
 import '../../models/app_models.dart';
@@ -101,36 +100,38 @@ class _HomeExitGeoCardState extends State<HomeExitGeoCard> {
         builder: (context, view) {
           _maybeFetch(view.connected, view.ip);
           final geo = view.connected ? _geo : null;
-          if (geo == null || geo.isEmpty) return const SizedBox.shrink();
           final theme = Theme.of(context);
           final muted = theme.colorScheme.onSurfaceVariant;
+          // Preview geo card is always present: disconnected shows the
+          // honest waiting state, connected shows the ipinfo result.
+          // No invented region while the lookup is in flight.
           return Padding(
-            padding: const EdgeInsets.only(top: UsqueSpace.m),
+            padding: const EdgeInsets.only(top: 16),
             child: Panel(
               key: const ValueKey('home-exit-geo'),
-              padding: const EdgeInsetsDirectional.fromSTEB(22, 18, 18, 18),
-              child: Row(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(LucideIcons.mapPin, size: 19, color: muted),
-                  const SizedBox(width: UsqueSpace.s),
-                  CountryFlag(countryCode: geo.countryCode),
-                  const SizedBox(width: UsqueSpace.s),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '当前出口地区',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: muted,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          geo.label,
+                  Text(
+                    '当前出口地区 · ipinfo.io',
+                    style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      if (geo != null && !geo.isEmpty) ...[
+                        CountryFlag(countryCode: geo.countryCode),
+                        const SizedBox(width: UsqueSpace.s),
+                      ],
+                      Expanded(
+                        child: Text(
+                          geo == null || geo.isEmpty ? '—' : geo.label,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall?.copyWith(
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontSize: 21,
+                            letterSpacing: 0,
                             shadows: [
                               Shadow(
                                 color: UsqueTokens.of(
@@ -141,23 +142,18 @@ class _HomeExitGeoCardState extends State<HomeExitGeoCard> {
                             ],
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                  if (geo.ip != null) ...[
-                    const SizedBox(width: UsqueSpace.s),
-                    Flexible(
-                      child: Text(
-                        geo.ip!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.end,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: muted,
-                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    !view.connected
+                        ? '连接后显示出口国家 / 地区（中文）'
+                        : geo == null || geo.isEmpty
+                        ? '正在查询出口地区…'
+                        : geo.ip ?? '出口地区已确认',
+                    style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                  ),
                 ],
               ),
             ),
