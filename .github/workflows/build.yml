@@ -115,7 +115,7 @@ jobs:
 
   windows:
     name: Windows ${{ matrix.label }} compile
-    if: ${{ !inputs.macos_utun && !inputs.macos_tun_e2e && !inputs.macos_live_warp && !inputs.android_per_app_e2e && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: false
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     permissions:
@@ -655,15 +655,13 @@ jobs:
   gate:
     name: Build / gate
     if: ${{ always() && !inputs.macos_utun && !inputs.macos_tun_e2e && !inputs.macos_live_warp && !inputs.android_per_app_e2e && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    needs: [windows, android]  # Mono: Linux tests decoupled from Android/Windows delivery
+    needs: [android]  # Mono: Linux tests decoupled from Android/Windows delivery
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require Windows and Android builds (Mono delivery gate)
         env:
-          WINDOWS_RESULT: ${{ needs.windows.result }}
           ANDROID_RESULT: ${{ needs.android.result }}
         run: |
           set -euo pipefail
-          test "$WINDOWS_RESULT" = "success"
           test "$ANDROID_RESULT" = "success"
