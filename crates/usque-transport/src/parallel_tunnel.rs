@@ -1229,14 +1229,14 @@ fn poll_pending(
 /// signals and per-packet rejections do not: the member may accept the
 /// next batch, and the pool must not shrink permanently under load.
 fn lane_failure_is_terminal(error: &TransportError) -> bool {
-    match error {
+    !matches!(
+        error,
         TransportError::SendTimeout
-        | TransportError::SendQueueFull
-        | TransportError::MalformedIpPacket
-        | TransportError::Http3DatagramTooLarge { .. }
-        | TransportError::InvalidVarint => false,
-        _ => true,
-    }
+            | TransportError::SendQueueFull
+            | TransportError::MalformedIpPacket
+            | TransportError::Http3DatagramTooLarge { .. }
+            | TransportError::InvalidVarint
+    )
 }
 
 /// `TransportError` is not `Clone`; the all-lanes-failed result and the
