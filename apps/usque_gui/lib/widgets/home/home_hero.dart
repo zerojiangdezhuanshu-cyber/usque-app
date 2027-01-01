@@ -10,15 +10,12 @@ import '../../models/app_models.dart';
 import '../../state/app_controller.dart';
 import '../common.dart';
 import '../controller_selector.dart';
-import '../country_flag.dart';
 import '../live_duration.dart';
 import '../profile_identity_dialog.dart';
 import '../setup_handoff.dart';
 import '../zero/zero_emotion.dart';
-import 'home_details.dart';
-import 'home_endpoint_subscription.dart';
 import 'home_exit_geo.dart';
-import 'home_scenario.dart';
+import 'home_exit_location.dart';
 
 typedef _HeroView = ({
   ConnectionPhase phase,
@@ -33,6 +30,8 @@ typedef _HeroView = ({
   bool chainEnabled,
   String chainStage,
   String gateStage,
+  String? warpStage,
+  String? failureSource,
   bool chainProfile,
   bool gateServer,
 });
@@ -45,49 +44,35 @@ _HeroView _heroView(AppController controller) => (
   errorCode: controller.snapshot.errorCode,
   canDisconnectProtectedError: controller.canDisconnectProtectedError,
   needsDisconnectCleanup: controller.needsDisconnectCleanup,
-  profileName: controller.strings.accountName(controller.activeProfile),
+  profileName: controller.homeAccountName,
   identityReady: controller
       .identityState(controller.activeProfileId)
       .canConnect,
   chainEnabled: controller.activeProfile.chainEnabled,
   chainStage: controller.snapshot.chainExit.stage,
   gateStage: controller.snapshot.vpnGate.stage,
+  warpStage:
+      controller.snapshot.chainExit.warpStage ??
+      controller.snapshot.vpnGate.warpStage,
+  failureSource: controller.snapshot.chainExit.failureSource,
   chainProfile: controller.snapshot.chainExit.currentProfile != null,
   gateServer: controller.snapshot.vpnGate.server != null,
 );
 
-/// The connection control and the one overall status beside or under it.
-///
-/// Desktop puts the ring beside the session readouts when [ringSize] is
-/// given and stacks them otherwise; [fill] lets a stretched card centre the
-/// pair above the details row. Phones centre everything under the ring.
+/// The Android connection control and the one overall status beside it.
 class HomeConnectionHero extends StatelessWidget {
   const HomeConnectionHero({
     required this.controller,
     required this.strings,
-    this.compact = false,
-    this.ringSize,
-    this.fill = false,
     this.banner,
-    this.footer,
     super.key,
   });
 
   final AppController controller;
   final AppStrings strings;
-  final bool compact;
 
-  /// Desktop ring diameter beside the readouts; null stacks them.
-  final double? ringSize;
-
-  /// The hero has a bounded height to distribute (a stretched card).
-  final bool fill;
-
-  /// Phone error slot, kept next to the status it explains.
+  /// Error slot, kept next to the status it explains.
   final Widget? banner;
-
-  /// Desktop details row along the bottom of the card.
-  final Widget? footer;
 
   @override
   Widget build(BuildContext context) => ControllerSelector<_HeroView>(
@@ -105,6 +90,8 @@ class HomeConnectionHero extends StatelessWidget {
       chainEnabled: view.chainEnabled,
       chainStage: view.chainStage,
       gateStage: view.gateStage,
+      warpStage: view.warpStage,
+      failureSource: view.failureSource,
       hasCurrentProfile: view.chainProfile,
       hasGateServer: view.gateServer,
     );
@@ -116,9 +103,7 @@ class HomeConnectionHero extends StatelessWidget {
         : strings.get(connection.labelKey);
     final pendingStart = view.pendingConnectionStart;
     final error = view.phase == ConnectionPhase.error && !pendingStart;
-    final recoveryBlocked =
-        error && view.errorCode == 'WINDOWS_RECOVERY_BLOCKED';
-    final primaryRetry = error && !recoveryBlocked && view.identityReady;
+    final primaryRetry = error && view.identityReady;
     final retryCleanup = error && view.needsDisconnectCleanup;
     final action = strings.get(
       pendingStart
@@ -127,7 +112,7 @@ class HomeConnectionHero extends StatelessWidget {
           ? 'retry_disconnect'
           : primaryRetry
           ? 'retry'
-          : error && !recoveryBlocked && !view.identityReady
+          : error && !view.identityReady
           ? 'configure_identity'
           : connection.actionKey,
     );
@@ -155,7 +140,7 @@ class HomeConnectionHero extends StatelessWidget {
             : () => _connectOrRepairIdentity(context),
       ),
     );
-    final emotion = ZeroEmotionArea(phase: view.phase, compact: compact);
+    final emotion = ZeroEmotionArea(phase: view.phase, compact: true);
     final headline = _StatusHeadline(
       status: status,
       statusKey: ValueKey(
@@ -165,10 +150,8 @@ class HomeConnectionHero extends StatelessWidget {
         UsqueTokens.of(context),
         theme.colorScheme,
       ),
-      centered: compact,
-      style: compact
-          ? theme.textTheme.headlineSmall
-          : theme.textTheme.headlineMedium,
+      centered: true,
+      style: theme.textTheme.headlineSmall,
     );
     final canDisconnectProtectedError =
         view.canDisconnectProtectedError && !pendingStart && !retryCleanup;
@@ -187,8 +170,7 @@ class HomeConnectionHero extends StatelessWidget {
           )
         : null;
 
-    if (compact) {
-      return LayoutBuilder(
+    return LayoutBuilder(
         key: const ValueKey('mobile-connection-section'),
         builder: (context, constraints) {
           // Large-screen scale-up, left button — but never so wide that
@@ -241,75 +223,6 @@ class HomeConnectionHero extends StatelessWidget {
             ],
           );
         },
-      );
-    }
-
-    final session = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: emotion,
-        ),
-        const SizedBox(height: UsqueSpace.s),
-        _AccountEyebrow(
-          name: view.profileName,
-          strings: strings,
-          onOpen: controller.openAccounts,
-        ),
-        const SizedBox(height: UsqueSpace.xs),
-        headline,
-        const SizedBox(height: UsqueSpace.s),
-        _DesktopSessionReadout(controller: controller),
-        HomeExitGeoCard(controller: controller),
-        if (retry != null) ...[
-          const SizedBox(height: UsqueSpace.m),
-          Align(alignment: AlignmentDirectional.centerStart, child: retry),
-        ],
-      ],
-    );
-    final Widget body;
-    if (ringSize case final size?) {
-      body = Row(
-        children: [
-          ring(size),
-          const SizedBox(width: UsqueSpace.xl),
-          Expanded(child: session),
-        ],
-      );
-    } else {
-      body = LayoutBuilder(
-        builder: (context, constraints) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(child: ring(constraints.maxWidth.clamp(150.0, 210.0))),
-            const SizedBox(height: UsqueSpace.l),
-            session,
-          ],
-        ),
-      );
-    }
-    return Column(
-      key: const ValueKey('home-desktop-connection'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: fill ? MainAxisSize.max : MainAxisSize.min,
-      children: [
-        if (fill)
-          Expanded(
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: body,
-            ),
-          )
-        else
-          body,
-        if (footer case final footer?) ...[
-          const SizedBox(height: UsqueSpace.m),
-          Divider(height: 1, color: UsqueTokens.of(context).hairline),
-          footer,
-        ],
-      ],
     );
   }
 
@@ -400,67 +313,12 @@ class _StatusHeadline extends StatelessWidget {
   }
 }
 
-/// The active account above the status, named for assistive technology.
-class _AccountEyebrow extends StatelessWidget {
-  const _AccountEyebrow({
-    required this.name,
-    required this.strings,
-    required this.onOpen,
-  });
-
-  final VoidCallback onOpen;
-
-  final String name;
-  final AppStrings strings;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.colorScheme.onSurfaceVariant;
-    return Tooltip(
-      message: '${strings.get('active_profile')}: $name',
-      child: Semantics(
-        label: '${strings.get('active_profile')}: $name',
-        button: true,
-        onTap: onOpen,
-        excludeSemantics: true,
-        child: InkWell(
-          onTap: onOpen,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Row(
-            key: const ValueKey('home-active-account'),
-            children: [
-              Icon(LucideIcons.circleUserRound, size: 16, color: muted),
-              const SizedBox(width: UsqueSpace.xs - 2),
-              Flexible(
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: muted,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 typedef _SessionView = ({
   String catalogId,
   String? transport,
   String? family,
   DateTime? since,
   bool connected,
-  String location,
-  String? countryCode,
   String killKey,
   bool alwaysOn,
   bool lockdown,
@@ -477,100 +335,12 @@ _SessionView _sessionView(AppController app) {
     family: snapshot.addressFamily,
     since: snapshot.connectedAt,
     connected: snapshot.isConnected,
-    location: snapshot.exit.country?.trim().isNotEmpty == true
-        ? snapshot.exit.country!.trim()
-        : strings.get('home_exit_unknown'),
-    countryCode: snapshot.exit.countryCode,
     killKey: killSwitchStatusKey(
       profile: app.activeProfile,
       snapshot: snapshot,
     ),
     alwaysOn: snapshot.alwaysOn,
     lockdown: snapshot.platformLockdown,
-  );
-}
-
-/// Exit location, session metrics and protection under the desktop status.
-class _DesktopSessionReadout extends StatelessWidget {
-  const _DesktopSessionReadout({required this.controller});
-  final AppController controller;
-
-  @override
-  Widget build(BuildContext context) => ControllerSelector<_SessionView>(
-    controller: controller,
-    active: (app) => app.section == AppSection.home,
-    selector: _sessionView,
-    builder: (context, view) {
-      final strings = controller.strings;
-      final theme = Theme.of(context);
-      final muted = theme.colorScheme.onSurfaceVariant;
-      Widget metric(String label, Widget value) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: theme.textTheme.bodySmall?.copyWith(color: muted)),
-          const SizedBox(height: UsqueSpace.xxs),
-          value,
-        ],
-      );
-      Widget reading(String? value) => value == null
-          ? const EmptyValue(label: '—')
-          : Text(value, style: UsqueTheme.readout(context, size: 15));
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            key: const ValueKey('home-exit-location'),
-            children: [
-              Icon(LucideIcons.mapPin, size: 16, color: muted),
-              const SizedBox(width: UsqueSpace.xs),
-              if (view.connected) ...[
-                CountryFlag(countryCode: view.countryCode),
-                const SizedBox(width: UsqueSpace.xs),
-              ],
-              Expanded(
-                child: Text(
-                  view.connected
-                      ? view.location
-                      : strings.get('location_disconnected'),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: view.connected
-                      ? theme.textTheme.titleSmall
-                      : theme.textTheme.bodyMedium?.copyWith(color: muted),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: UsqueSpace.l - 4),
-          Wrap(
-            spacing: UsqueSpace.l,
-            runSpacing: UsqueSpace.s,
-            children: [
-              metric(strings.get('protocol'), reading(view.transport)),
-              metric(strings.get('address_family'), reading(view.family)),
-              metric(
-                strings.get('duration'),
-                LiveDuration(
-                  since: view.since,
-                  style: UsqueTheme.readout(context, size: 15),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: UsqueSpace.l - 4),
-          ScenarioHomeLink(controller: controller),
-          EndpointSubscriptionHomeLink(controller: controller),
-          HomeProtectionLine(
-            killKey: view.killKey,
-            alwaysOn: view.alwaysOn,
-            lockdown: view.lockdown,
-            strings: strings,
-          ),
-        ],
-      );
-    },
   );
 }
 
@@ -660,8 +430,7 @@ class HomeProtectionLine extends StatelessWidget {
   }
 }
 
-/// The exit and session clock under the phone status, or a quiet waiting
-/// line that holds the same place while disconnected.
+/// The exit and session clock under the phone status.
 class _CompactSessionLine extends StatelessWidget {
   const _CompactSessionLine({required this.controller});
   final AppController controller;
@@ -675,57 +444,35 @@ class _CompactSessionLine extends StatelessWidget {
       final strings = controller.strings;
       final theme = Theme.of(context);
       final muted = theme.colorScheme.onSurfaceVariant;
-      if (!view.connected) {
-        return Text(
-          strings.get('location_disconnected'),
-          key: const ValueKey('home-exit-location'),
-          textAlign: TextAlign.start,
-          style: theme.textTheme.bodyMedium?.copyWith(color: muted),
-        );
-      }
-      return Wrap(
-        key: const ValueKey('home-exit-location'),
-        alignment: WrapAlignment.start,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: UsqueSpace.xs,
-        runSpacing: UsqueSpace.xxs,
-        children: [
-          Tooltip(
-            message: '${strings.get('home_exit_region')}: ${view.location}',
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CountryFlag(countryCode: view.countryCode),
-                const SizedBox(width: UsqueSpace.xs),
-                Flexible(
-                  child: Text(
-                    view.location,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall,
+      return HomeExitLocation(
+        controller: controller,
+        // A session without a reported start shows no clock rather than a
+        // dangling dash.
+        trailing: view.connected && view.since != null
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ExcludeSemantics(
+                    child: Text(
+                      '·',
+                      style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          // A session without a reported start shows no clock rather
-          // than a dangling dash.
-          if (view.since != null) ...[
-            ExcludeSemantics(
-              child: Text(
-                '·',
-                style: theme.textTheme.bodyMedium?.copyWith(color: muted),
-              ),
-            ),
-            Semantics(
-              label: strings.get('duration'),
-              child: LiveDuration(
-                since: view.since,
-                style: UsqueTheme.readout(context, size: 14, color: muted),
-              ),
-            ),
-          ],
-        ],
+                  const SizedBox(width: UsqueSpace.xs),
+                  Semantics(
+                    label: strings.get('duration'),
+                    child: LiveDuration(
+                      since: view.since,
+                      style: UsqueTheme.readout(
+                        context,
+                        size: 14,
+                        color: muted,
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            : null,
       );
     },
   );

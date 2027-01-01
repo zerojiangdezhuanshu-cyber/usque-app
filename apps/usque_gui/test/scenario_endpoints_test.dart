@@ -321,7 +321,7 @@ void main() {
   for (final locale in [
     LocalePreference.english,
     LocalePreference.simplifiedChinese,
-    LocalePreference.persian,
+    LocalePreference.japanese,
   ]) {
     testWidgets(
       'scene endpoint fields fit 200 percent and keyboard focus in ${locale.name}',

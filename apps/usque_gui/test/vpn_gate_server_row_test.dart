@@ -209,10 +209,7 @@ void main() {
         for (final width in [343.0, 880.0]) {
           for (final scale in [1.0, 2.0]) {
             final strings = AppStrings(locale);
-            final rtl = [
-              LocalePreference.arabic,
-              LocalePreference.persian,
-            ].contains(locale);
+            const rtl = false;
             var selections = 0, favorites = 0, updates = 0;
             final node = observationServer(
               expired: true,

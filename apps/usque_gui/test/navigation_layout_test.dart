@@ -226,10 +226,7 @@ void main() {
                   '${cellWidth.toStringAsFixed(1)}dp navigation cell',
             );
           }
-          if (preference == LocalePreference.arabic ||
-              preference == LocalePreference.persian) {
-            expect(Directionality.of(context), TextDirection.rtl);
-          }
+          expect(Directionality.of(context), TextDirection.ltr);
         }
       }
 

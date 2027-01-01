@@ -46,14 +46,8 @@ String? profilesRunningLabel(AppController app) {
   return '${account == null ? strings.get('not_available') : strings.accountName(account)} · $scene';
 }
 
-/// The account a live session is confirmed to use, or null. Without a
-/// connection or a runtime-confirmed catalogue nothing is claimed.
-String? profilesConnectedAccountId(AppController app) {
-  if (!app.snapshot.isConnected || !app.scenarios.runtimeConfirmed) {
-    return null;
-  }
-  return app.scenarios.catalog?.appliedAccountId;
-}
+/// Account labels do not require a confirmed scene selection.
+String? profilesConnectedAccountId(AppController app) => app.runningAccountId;
 
 /// Engine and switch problems, above the content they concern. Pages without
 /// their own refresh control set [refreshable], so an uncertain or failed
@@ -62,18 +56,6 @@ Widget? profilesOperationBanner(AppController app, {bool refreshable = false}) {
   final strings = app.strings, scenes = app.scenarios, state = scenes.catalog;
   final failed = scenes.runtimeConfirmed && state?.applyStatus == 'failed';
   final banners = [
-    if (app.keychainAccessPending)
-      WarningBanner(
-        key: const ValueKey('macos-keychain-access'),
-        title: strings.get('macos_keychain_unlock_title'),
-        message: strings.get('macos_keychain_unlock_body'),
-        action: TextButton.icon(
-          key: const ValueKey('macos-keychain-allow'),
-          onPressed: app.busy ? null : app.allowKeychainAccess,
-          icon: const Icon(LucideIcons.keyRound, size: 18),
-          label: Text(strings.get('macos_keychain_unlock')),
-        ),
-      ),
     if (app.lastError != null)
       WarningBanner(
         title: strings.get('error_generic'),

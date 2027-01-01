@@ -23,7 +23,7 @@ internal object AndroidShortcutController {
                 AndroidLocaleController.getString(context, R.string.shortcut_profiles),
             )
         if (labels == lastLabels) return
-        // ShortcutManager is absent on some TV/embedded builds; a
+        // ShortcutManager is absent on some embedded builds; a
         // missing launcher shortcut must never crash onCreate.
         val manager = context.getSystemService(ShortcutManager::class.java) ?: return
         val icon = Icon.createWithResource(context, R.drawable.ic_stat_usque)

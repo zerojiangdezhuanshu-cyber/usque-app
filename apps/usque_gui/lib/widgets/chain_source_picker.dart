@@ -27,11 +27,27 @@ class ChainSourcePicker extends StatelessWidget {
     required this.controller,
     required this.source,
     required this.onChanged,
+    this.regionHelper = false,
     super.key,
   });
   final AppController controller;
   final ChainSource source;
   final ValueChanged<ChainSource> onChanged;
+  final bool regionHelper;
+
+  List<(String, List<ChainSource>)> get _groups => regionHelper
+      ? const [
+          (
+            'custom',
+            [
+              ChainSource.openvpnCustom,
+              ChainSource.wireguardCustom,
+              ChainSource.socks5Proxy,
+            ],
+          ),
+          ('service', [ChainSource.protonVpn, ChainSource.vpnGate]),
+        ]
+      : groups;
 
   /// Below this width the current choice opens a sheet with all sources.
   static const double compactBelowWidth = 600;
@@ -106,7 +122,7 @@ class ChainSourcePicker extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final (group, options) in groups) ...[
+                    for (final (group, options) in _groups) ...[
                       Padding(
                         padding: const EdgeInsets.only(top: 8, bottom: 4),
                         child: _groupLabel(context, group),
@@ -250,7 +266,7 @@ class ChainSourcePicker extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 8,
                 children: [
-                  for (final (group, options) in groups) ...[
+                  for (final (group, options) in _groups) ...[
                     _groupLabel(context, group),
                     for (final option in options) chip(option),
                   ],
@@ -266,7 +282,7 @@ class ChainSourcePicker extends StatelessWidget {
               },
               defaultVerticalAlignment: TableCellVerticalAlignment.middle,
               children: [
-                for (final (index, (group, options)) in groups.indexed)
+                for (final (index, (group, options)) in _groups.indexed)
                   TableRow(
                     children: [
                       Padding(

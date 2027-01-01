@@ -6,7 +6,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../models/endpoint_subscriptions.dart';
 import '../state/app_controller.dart';
 import 'common.dart';
-import 'tv_text_input.dart';
 import 'usque_dialog.dart';
 
 /// Opens the Add or Edit Subscription modal dialog and saves through Engine/Android.
@@ -160,7 +159,7 @@ class _EndpointSubscriptionDialogState
               WarningBanner(title: null, message: error, danger: true),
               const SizedBox(height: 12),
             ],
-            tvTextFormField(
+            TextFormField(
               key: const ValueKey('subscription-dialog-name'),
               controller: _name,
               enabled: !_saving,
@@ -170,7 +169,7 @@ class _EndpointSubscriptionDialogState
               validator: _validateName,
             ),
             const SizedBox(height: 14),
-            tvTextFormField(
+            TextFormField(
               key: const ValueKey('subscription-dialog-url'),
               controller: _url,
               enabled: !_saving,

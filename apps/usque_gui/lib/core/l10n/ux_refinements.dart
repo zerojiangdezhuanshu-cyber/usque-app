@@ -2,6 +2,55 @@
 /// Bypass, Network quality and onboarding.
 const kUxRefinementCatalogs = <String, Map<String, String>>{
   'en': {
+    'app_session_unsupported':
+        'This version of Windows or the ZERO Agent does not support app routing. You can still save lists and use the VPN.',
+    'app_session_policy_check':
+        'Run these read-only commands in Windows Terminal. ZERO can read results in English, Simplified Chinese and Traditional Chinese.',
+    'app_session_picker': 'Choose an application (.exe)',
+    'app_session_add': 'Add app',
+    'app_session_title': 'This connection',
+    'app_session_active': 'Apps allowed direct access · {count}',
+    'app_session_interrupted':
+        'App routing was interrupted. Stop it before trying again.',
+    'app_session_unknown': 'Could not confirm the current app routing status.',
+    'app_session_connect': 'Connect to a VPN tunnel to use a saved list.',
+    'app_session_requires':
+        'Use a dual-stack CONNECT-IP tunnel with Kill Switch and tunnel DNS. Turn off local and system proxies, LAN access, chain proxy, ad blocking, domain rules and other direct routes.',
+    'app_session_save':
+        'Save your selection before using it for this connection.',
+    'app_session_empty':
+        'Add apps under Direct and save. Apps on both lists stay in the tunnel in this mode.',
+    'app_session_limit':
+        'Use up to {count} apps per list and 48 KiB of paths in total for this connection.',
+    'app_session_paths':
+        'Use a different ASCII path for each app, without ~. Paths that differ only in letter case count as duplicates.',
+    'app_session_review': 'Apps selected for direct access · {count}',
+    'app_session_lifetime':
+        'Applies to new connections only. Reopen the apps. A disconnect or network change ends app routing.',
+    'app_session_stop': 'Stop app routing',
+    'app_session_start': 'Use for this connection',
+    'app_session_confirm': 'Allow direct connections?',
+    'app_session_warning':
+        'The apps under Direct can connect outside the VPN while Kill Switch is on. Sites can see your regular IP address. Other apps stay in the tunnel.',
+    'app_session_include':
+        'In this mode, Through ZERO takes priority over Direct. Only the remaining apps on the Direct list can bypass the tunnel.',
+    'app_session_policies':
+        'ZERO could not confirm that Windows route policies are enabled for both IPv4 and IPv6. Ask an administrator to check them. ZERO leaves these settings unchanged.',
+    'app_session_image':
+        'Could not verify every app. Choose installed programs in Program Files. Shared runtimes and user-writable locations are unsupported.',
+    'app_session_stop_failed':
+        'Could not confirm that app routing stopped. Disconnect the VPN before trying again.',
+    'app_session_failed':
+        'Could not confirm the change. Refresh and check the current connection and lists.',
+    'desktop_per_app_limit':
+        'Use up to 512 apps per list and 256 KiB for both lists and settings combined.',
+    'desktop_per_app_selection':
+        'Saving this VPN selection leaves current traffic unchanged.',
+    'desktop_per_app_saved': 'Selection saved. Traffic is unchanged.',
+    'desktop_per_app_unconfirmed':
+        'Could not confirm the saved selection. Reload it before saving.',
+    'desktop_per_app_invalid':
+        'Check the application paths and the size of both lists.',
     'vpn_permission_request_failed':
         'Android could not open or verify the VPN permission request. Try again.',
     'vpn_permission_request_busy':
@@ -32,6 +81,42 @@ const kUxRefinementCatalogs = <String, Map<String, String>>{
     'nq_attention_hint': 'Run diagnostics to find the cause.',
   },
   'zh_CN': {
+    'app_session_unsupported':
+        '当前 Windows 或 ZERO Agent 版本不支持分应用代理。仍可保存名单并使用 VPN。',
+    'app_session_policy_check':
+        '在 Windows 终端中运行以下只读命令。ZERO 可识别英文、简体中文和繁体中文的查询结果。',
+    'app_session_picker': '选择应用程序 (.exe)',
+    'app_session_add': '添加应用',
+    'app_session_title': '本次连接',
+    'app_session_active': '已允许 {count} 个应用直连',
+    'app_session_interrupted': '分应用代理已中断。请先停用，再重新启用。',
+    'app_session_unknown': '无法确认当前分应用代理状态。',
+    'app_session_connect': '连接 VPN 隧道后即可使用已保存的名单。',
+    'app_session_requires':
+        '需要双栈 CONNECT-IP 隧道、Kill Switch 和隧道 DNS。请关闭本地和系统代理、局域网访问、链式代理、广告拦截、域名规则及其他直连规则。',
+    'app_session_save': '请先保存名单，再为本次连接启用。',
+    'app_session_empty': '请在“直连”中添加应用并保存。此模式下，两份名单中都有的应用走隧道。',
+    'app_session_limit': '本次连接每份名单最多 {count} 个应用，路径合计不超过 48 KiB。',
+    'app_session_paths': '每个程序的路径都必须不同，只能使用 ASCII 字符，且不能包含 ~。仅大小写不同的路径视为重复。',
+    'app_session_review': '将允许 {count} 个应用直连',
+    'app_session_lifetime': '仅对新建连接生效。请重新打开相关应用。断开 VPN 或切换网络后，分应用代理将停用。',
+    'app_session_stop': '停用分应用代理',
+    'app_session_start': '为本次连接启用',
+    'app_session_confirm': '允许这些应用直连？',
+    'app_session_warning':
+        '即使开启 Kill Switch，“直连”中的应用也能在 VPN 隧道外联网。网站能看到你的原始 IP 地址。其他应用仍走隧道。',
+    'app_session_include': '此模式下，“代理”优先于“直连”。只有“直连”名单中未列入“代理”的应用会绕过隧道。',
+    'app_session_policies':
+        '无法确认 Windows 是否已为 IPv4 和 IPv6 同时启用路由策略。请联系管理员核对。ZERO 不会更改这两项设置。',
+    'app_session_image':
+        '部分应用未通过验证。请选择安装在 Program Files 下的程序。不支持共享运行环境或当前用户可改写的程序。',
+    'app_session_stop_failed': '无法确认分应用代理已停用。请先断开 VPN，再重试。',
+    'app_session_failed': '无法确认更改。请刷新并核对当前连接和名单。',
+    'desktop_per_app_limit': '每份名单最多 512 个应用，两份名单和设置合计不能超过 256 KiB。',
+    'desktop_per_app_selection': '保存 VPN 应用选择不会改变当前流量的走向。',
+    'desktop_per_app_saved': '已保存应用选择，当前流量走向未改变。',
+    'desktop_per_app_unconfirmed': '无法确认已保存的选择。请先重新读取再保存。',
+    'desktop_per_app_invalid': '请检查应用路径和两份名单的大小。',
     'vpn_permission_request_failed': 'Android 无法打开或确认 VPN 权限请求。请再试一次。',
     'vpn_permission_request_busy': '已有 VPN 权限请求待处理。请先完成该请求，再重试。',
     'retry_disconnect': '重试断开连接',
@@ -56,6 +141,42 @@ const kUxRefinementCatalogs = <String, Map<String, String>>{
     'nq_attention_hint': '运行诊断以定位原因。',
   },
   'zh_TW': {
+    'app_session_unsupported':
+        '目前的 Windows 或 ZERO Agent 版本不支援個別應用程式代理。你仍可儲存清單並使用 VPN。',
+    'app_session_policy_check':
+        '在 Windows 終端機執行以下唯讀命令。ZERO 可辨識英文、簡體中文及繁體中文的查詢結果。',
+    'app_session_picker': '選擇應用程式 (.exe)',
+    'app_session_add': '新增應用程式',
+    'app_session_title': '這次連線',
+    'app_session_active': '已允許 {count} 個應用程式直接連線',
+    'app_session_interrupted': '個別應用程式代理已中斷。請先停用，再重新啟用。',
+    'app_session_unknown': '無法確認目前的個別應用程式代理狀態。',
+    'app_session_connect': '連上 VPN 通道後即可使用已儲存的清單。',
+    'app_session_requires':
+        '需要雙棧 CONNECT-IP 通道、Kill Switch 及通道 DNS。請關閉本機和系統代理、區域網路存取、鏈式代理、廣告封鎖、網域規則及其他直連規則。',
+    'app_session_save': '請先儲存清單，再為這次連線啟用。',
+    'app_session_empty': '請在「直連」中新增應用程式並儲存。此模式下，兩份清單都有的應用程式會走通道。',
+    'app_session_limit': '這次連線每份清單最多 {count} 個應用程式，路徑合計不得超過 48 KiB。',
+    'app_session_paths': '每個應用程式的路徑都必須不同，且只能使用 ASCII 字元，不可包含 ~。只有大小寫不同的路徑視為重複。',
+    'app_session_review': '將允許 {count} 個應用程式直接連線',
+    'app_session_lifetime': '僅適用於新連線。請重新開啟相關應用程式。中斷 VPN 或切換網路後會停用個別應用程式代理。',
+    'app_session_stop': '停用個別應用程式代理',
+    'app_session_start': '為這次連線啟用',
+    'app_session_confirm': '允許這些應用程式直連嗎？',
+    'app_session_warning':
+        '即使已開啟 Kill Switch，「直連」中的應用程式仍可在 VPN 通道外連線。網站可以看到你的原始 IP 位址。其他應用程式仍走通道。',
+    'app_session_include': '此模式下，「代理」優先於「直連」。只有「直連」清單中未列入「代理」的應用程式會略過通道。',
+    'app_session_policies':
+        '無法確認 Windows 是否已為 IPv4 和 IPv6 同時啟用路由原則。請洽系統管理員確認。ZERO 不會變更這兩項設定。',
+    'app_session_image':
+        '無法驗證所有應用程式。請選擇安裝在 Program Files 下的程式。不支援共用執行環境或目前使用者可改寫的程式。',
+    'app_session_stop_failed': '無法確認個別應用程式代理已停用。請先中斷 VPN 再重試。',
+    'app_session_failed': '無法確認變更。請重新整理並核對目前的連線和清單。',
+    'desktop_per_app_limit': '每份清單最多 512 個應用程式，兩份清單及設定合計不得超過 256 KiB。',
+    'desktop_per_app_selection': '儲存 VPN 應用程式選項不會變更目前的流量路徑。',
+    'desktop_per_app_saved': '已儲存選項，目前的流量路徑未變更。',
+    'desktop_per_app_unconfirmed': '無法確認已儲存的選項。請先重新載入再儲存。',
+    'desktop_per_app_invalid': '請檢查應用程式路徑及兩份清單的大小。',
     'vpn_permission_request_failed': 'Android 無法開啟或確認 VPN 權限要求。請再試一次。',
     'vpn_permission_request_busy': '已有 VPN 權限要求待處理。請先完成該要求，再試一次。',
     'retry_disconnect': '重試中斷連線',
@@ -80,6 +201,42 @@ const kUxRefinementCatalogs = <String, Map<String, String>>{
     'nq_attention_hint': '執行診斷以找出原因。',
   },
   'zh_HK': {
+    'app_session_unsupported':
+        '目前的 Windows 或 ZERO Agent 版本不支援按應用程式代理。你仍可儲存清單並使用 VPN。',
+    'app_session_policy_check':
+        '在 Windows 終端機執行以下唯讀指令。ZERO 可識別英文、簡體中文及繁體中文的查詢結果。',
+    'app_session_picker': '選擇應用程式 (.exe)',
+    'app_session_add': '加入應用程式',
+    'app_session_title': '今次連線',
+    'app_session_active': '已允許 {count} 個應用程式直連',
+    'app_session_interrupted': '按應用程式代理已中斷。請先停用，再重新啟用。',
+    'app_session_unknown': '無法確認目前按應用程式代理的狀態。',
+    'app_session_connect': '連接 VPN 隧道後即可使用已儲存的清單。',
+    'app_session_requires':
+        '需要雙棧 CONNECT-IP 隧道、Kill Switch 和隧道 DNS。請關閉本機和系統代理、區域網絡存取、鏈式代理、廣告封鎖、網域規則及其他直連規則。',
+    'app_session_save': '請先儲存清單，再為今次連線啟用。',
+    'app_session_empty': '請在「直連」加入應用程式並儲存。此模式下，兩份清單均有的應用程式會經隧道連線。',
+    'app_session_limit': '今次連線每份清單最多可有 {count} 個應用程式，路徑合計不得超過 48 KiB。',
+    'app_session_paths': '每個應用程式的路徑必須不同，只可使用 ASCII 字元，且不可包含 ~。只有大小寫不同的路徑會視為重複。',
+    'app_session_review': '將允許 {count} 個應用程式直連',
+    'app_session_lifetime': '只適用於新連線。請重新開啟相關應用程式。中斷 VPN 或切換網絡後，按應用程式代理會停用。',
+    'app_session_stop': '停用按應用程式代理',
+    'app_session_start': '為今次連線啟用',
+    'app_session_confirm': '允許這些應用程式直連？',
+    'app_session_warning':
+        '即使已開啟 Kill Switch，「直連」內的應用程式仍可在 VPN 隧道外連線。網站可以看見你的原有 IP 地址。其他應用程式仍經隧道連線。',
+    'app_session_include': '此模式下，「代理」優先於「直連」。只有「直連」清單中沒有列入「代理」的應用程式會繞過隧道。',
+    'app_session_policies':
+        '未能確認 Windows 是否已為 IPv4 和 IPv6 同時啟用路由原則。請聯絡管理員核對。ZERO 不會更改這兩項設定。',
+    'app_session_image':
+        '未能驗證所有應用程式。請選擇安裝在 Program Files 內的程式。不支援共用執行環境或目前用戶可改寫的程式。',
+    'app_session_stop_failed': '未能確認按應用程式代理已停用。請先中斷 VPN 再重試。',
+    'app_session_failed': '未能確認更改。請重新整理並核對目前連線和清單。',
+    'desktop_per_app_limit': '每份清單最多 512 個應用程式，兩份清單連同設定合計不可超過 256 KiB。',
+    'desktop_per_app_selection': '儲存 VPN 應用程式選項不會更改目前的流量路徑。',
+    'desktop_per_app_saved': '已儲存選項，目前的流量路徑未有更改。',
+    'desktop_per_app_unconfirmed': '無法確認已儲存的選項。請先重新載入再儲存。',
+    'desktop_per_app_invalid': '請檢查應用程式路徑及兩份清單的大小。',
     'vpn_permission_request_failed': 'Android 未能開啟或確認 VPN 權限要求。請再試一次。',
     'vpn_permission_request_busy': '已有 VPN 權限要求待處理。請先完成該要求，再試一次。',
     'retry_disconnect': '重試中斷連線',
@@ -104,6 +261,47 @@ const kUxRefinementCatalogs = <String, Map<String, String>>{
     'nq_attention_hint': '執行診斷以找出原因。',
   },
   'ja': {
+    'app_session_unsupported':
+        'この Windows または ZERO Agent のバージョンではアプリごとのプロキシを利用できません。リストの保存と VPN の利用は引き続き可能です。',
+    'app_session_policy_check':
+        'Windows ターミナルで次の読み取り専用コマンドを実行してください。ZERO は英語、簡体字中国語、繁体字中国語の結果を読み取れます。',
+    'app_session_picker': 'アプリを選択 (.exe)',
+    'app_session_add': 'アプリを追加',
+    'app_session_title': '今回の接続',
+    'app_session_active': '直接接続を許可したアプリ · {count} 個',
+    'app_session_interrupted': 'アプリごとのプロキシが中断されました。一度停止してから再度お試しください。',
+    'app_session_unknown': 'アプリごとのプロキシの状態を確認できませんでした。',
+    'app_session_connect': '保存したリストを使うには VPN トンネルに接続してください。',
+    'app_session_requires':
+        'デュアルスタックの CONNECT-IP トンネル、Kill Switch、トンネル DNS が必要です。ローカルとシステムのプロキシ、LAN アクセス、チェーンプロキシ、広告ブロック、ドメインルール、その他の直接接続ルールをオフにしてください。',
+    'app_session_save': '今回の接続に適用するには、先に選択を保存してください。',
+    'app_session_empty':
+        '「直接接続」にアプリを追加して保存してください。このモードでは両方のリストにあるアプリはトンネルを通ります。',
+    'app_session_limit': '今回は各リスト最大 {count} 個、パスの合計は 48 KiB までです。',
+    'app_session_paths':
+        'アプリごとに異なるパスを指定してください。使えるのは ~ を除く ASCII 文字のみです。大文字と小文字だけが異なるパスは重複と見なされます。',
+    'app_session_review': '直接接続を許可するアプリ · {count} 個',
+    'app_session_lifetime':
+        '新しい接続にのみ適用されます。アプリを開き直してください。VPN を切断するかネットワークを変更すると終了します。',
+    'app_session_stop': 'アプリごとのプロキシを停止',
+    'app_session_start': '今回の接続に適用',
+    'app_session_confirm': '直接接続を許可しますか？',
+    'app_session_warning':
+        '「直接接続」のアプリは Kill Switch がオンでも VPN の外で通信でき、接続先に通常の IP アドレスが見えます。他のアプリはトンネルを通ります。',
+    'app_session_include':
+        'このモードでは「ZERO 経由」が「直接接続」より優先されます。「直接接続」のみにあるアプリがトンネルを迂回します。',
+    'app_session_policies':
+        'Windows の IPv4 と IPv6 の両方でルーティングポリシーが有効かどうかを確認できませんでした。管理者に確認を依頼してください。ZERO がこれらの設定を変更することはありません。',
+    'app_session_image':
+        'すべてのアプリを確認できませんでした。Program Files にインストールされたプログラムを選んでください。共有ランタイムとユーザーが書き込める場所は対象外です。',
+    'app_session_stop_failed': '停止を確認できませんでした。VPN を切断してから再度お試しください。',
+    'app_session_failed': '変更を確認できませんでした。更新して現在の接続とリストを確認してください。',
+    'desktop_per_app_limit':
+        '各リストは 512 アプリまでです。両方のリストと設定の合計を 256 KiB 以内にしてください。',
+    'desktop_per_app_selection': 'VPN のアプリ選択を保存しても現在の通信経路は変わりません。',
+    'desktop_per_app_saved': '選択を保存しました。通信経路は変わりません。',
+    'desktop_per_app_unconfirmed': '保存済みの選択を確認できません。再読み込みしてから保存してください。',
+    'desktop_per_app_invalid': 'アプリのパスと両方のリストのサイズを確認してください。',
     'vpn_permission_request_failed':
         'Android で VPN 権限の要求を開くか確認することができませんでした。もう一度お試しください。',
     'vpn_permission_request_busy': 'VPN 権限の要求が開いています。操作を完了してから再試行してください。',
@@ -129,6 +327,47 @@ const kUxRefinementCatalogs = <String, Map<String, String>>{
     'nq_attention_hint': '診断を実行して原因を調べます。',
   },
   'ko': {
+    'app_session_unsupported':
+        '현재 Windows 또는 ZERO Agent 버전은 앱별 프록시를 지원하지 않습니다. 목록 저장과 VPN 사용은 가능합니다.',
+    'app_session_policy_check':
+        'Windows 터미널에서 다음 읽기 전용 명령을 실행하세요. Usque는 영어, 중국어 간체 및 번체로 표시된 결과를 인식합니다.',
+    'app_session_picker': '앱 선택(.exe)',
+    'app_session_add': '앱 추가',
+    'app_session_title': '이번 연결',
+    'app_session_active': '직접 연결이 허용된 앱 {count}개',
+    'app_session_interrupted': '앱별 프록시가 중단되었습니다. 사용을 종료한 후 다시 시도하세요.',
+    'app_session_unknown': '현재 앱별 프록시 상태를 확인할 수 없습니다.',
+    'app_session_connect': '저장한 목록을 사용하려면 VPN 터널에 연결하세요.',
+    'app_session_requires':
+        '듀얼 스택 CONNECT-IP 터널, Kill Switch, 터널 DNS가 필요합니다. 로컬 및 시스템 프록시, LAN 액세스, 체인 프록시, 광고 차단, 도메인 규칙과 다른 직접 연결 규칙을 끄세요.',
+    'app_session_save': '먼저 선택한 앱을 저장한 후 이번 연결에 적용하세요.',
+    'app_session_empty':
+        '직접 연결에 앱을 추가하고 저장하세요. 이 모드에서는 두 목록에 모두 있는 앱이 터널을 사용합니다.',
+    'app_session_limit': '이번 연결에서는 목록당 앱 {count}개까지, 전체 경로는 48 KiB까지 허용됩니다.',
+    'app_session_paths':
+        '앱마다 다른 경로를 지정하세요. ~를 제외한 ASCII 문자만 사용할 수 있습니다. 대소문자만 다른 경로는 중복으로 처리됩니다.',
+    'app_session_review': '직접 연결을 허용할 앱 {count}개',
+    'app_session_lifetime':
+        '새 연결에만 적용됩니다. 앱을 다시 여세요. VPN 연결을 끊거나 네트워크를 변경하면 앱별 프록시가 종료됩니다.',
+    'app_session_stop': '앱별 프록시 종료',
+    'app_session_start': '이번 연결에 적용',
+    'app_session_confirm': '직접 연결을 허용할까요?',
+    'app_session_warning':
+        '직접 연결 목록의 앱은 Kill Switch가 켜져 있어도 VPN 외부에서 통신할 수 있습니다. 사이트에 원래 IP 주소가 표시됩니다. 다른 앱은 터널을 사용합니다.',
+    'app_session_include':
+        '이 모드에서는 ZERO 경유가 직접 연결보다 우선합니다. 직접 연결 목록에만 있는 앱이 터널을 우회합니다.',
+    'app_session_policies':
+        'Windows에서 IPv4와 IPv6 라우팅 정책이 모두 켜져 있는지 확인할 수 없습니다. 관리자에게 확인을 요청하세요. Usque는 이 설정을 변경하지 않습니다.',
+    'app_session_image':
+        '일부 앱을 확인하지 못했습니다. Program Files에 설치한 프로그램을 선택하세요. 공유 런타임과 사용자가 쓸 수 있는 위치는 지원하지 않습니다.',
+    'app_session_stop_failed': '종료 여부를 확인할 수 없습니다. VPN 연결을 끊고 다시 시도하세요.',
+    'app_session_failed': '변경을 확인할 수 없습니다. 새로고침한 후 현재 연결과 목록을 확인하세요.',
+    'desktop_per_app_limit':
+        '목록당 최대 512개 앱을 선택할 수 있습니다. 두 목록과 설정의 합계는 256 KiB 이하여야 합니다.',
+    'desktop_per_app_selection': 'VPN 앱 선택을 저장해도 현재 트래픽 경로는 바뀌지 않습니다.',
+    'desktop_per_app_saved': '선택을 저장했습니다. 트래픽 경로는 그대로입니다.',
+    'desktop_per_app_unconfirmed': '저장된 선택을 확인할 수 없습니다. 다시 불러온 후 저장하세요.',
+    'desktop_per_app_invalid': '앱 경로와 두 목록의 크기를 확인하세요.',
     'vpn_permission_request_failed':
         'Android에서 VPN 권한 요청을 열거나 확인할 수 없습니다. 다시 시도하세요.',
     'vpn_permission_request_busy': '이미 열린 VPN 권한 요청을 완료한 후 다시 시도하세요.',
@@ -152,457 +391,5 @@ const kUxRefinementCatalogs = <String, Map<String, String>>{
     'diag_conclusion_issues': '조치 필요 {count}개',
     'diag_conclusion_clear': '문제가 발견되지 않았습니다',
     'nq_attention_hint': '진단을 실행해 원인을 찾으세요.',
-  },
-  'es': {
-    'vpn_permission_request_failed':
-        'Android no pudo abrir o verificar la solicitud de permiso de VPN. Vuelve a intentarlo.',
-    'vpn_permission_request_busy':
-        'Ya hay una solicitud de permiso de VPN abierta. Complétala antes de volver a intentarlo.',
-    'retry_disconnect': 'Reintentar la desconexión',
-    'disconnect_cleanup_failed':
-        'No se pudo confirmar que se hayan restaurado los ajustes de red. Vuelve a intentar la desconexión.',
-    'hide_from_recents': "Ocultar de las aplicaciones recientes",
-    'hide_from_recents_help':
-        "Oculta ZERO de la lista de aplicaciones recientes. Puedes volver a abrirlo con el icono de la aplicación.",
-    'hide_recents_failed':
-        "No se pudo confirmar el ajuste de aplicaciones recientes. Reinténtalo antes de confiar en esta función.",
-    'hide_recents_loading': "Comprobando el ajuste de aplicaciones recientes…",
-    'ks_standby': 'Se activa al conectar',
-    'home_exit_unknown': 'Aún no detectada',
-    'proxy_device_outputs': 'Tráfico del dispositivo',
-    'proxy_exit_group': 'Salida',
-    'proxy_listeners_group': 'Proxies locales',
-    'routing_action_direct': 'Directo',
-    'routing_action_reject': 'Bloquear',
-    'routing_action_proxy': 'A través de ZERO',
-    'nq_advanced_metrics': 'Métricas avanzadas',
-    'nq_attention_count': '{count} requieren atención',
-    'welcome_body':
-        'A continuación, revisa los permisos del sistema y los términos de Cloudflare, y configura tu cuenta WARP.',
-    'diag_conclusion_issues': '{count} requieren acción',
-    'diag_conclusion_clear': 'No se encontraron problemas',
-    'nq_attention_hint': 'Ejecuta el diagnóstico para encontrar la causa.',
-  },
-  'pt': {
-    'vpn_permission_request_failed':
-        'O Android não conseguiu abrir ou verificar a solicitação de permissão de VPN. Tente novamente.',
-    'vpn_permission_request_busy':
-        'Já há uma solicitação de permissão de VPN aberta. Conclua a solicitação antes de tentar novamente.',
-    'retry_disconnect': 'Tentar desconectar novamente',
-    'disconnect_cleanup_failed':
-        'Não foi possível confirmar a restauração das configurações de rede. Tente desconectar novamente.',
-    'hide_from_recents': "Ocultar dos apps recentes",
-    'hide_from_recents_help':
-        "Oculta o ZERO da lista de apps recentes. Abra-o novamente pelo ícone do app.",
-    'hide_recents_failed':
-        "Não foi possível confirmar a configuração de apps recentes. Tente novamente antes de confiar neste recurso.",
-    'hide_recents_loading': "Verificando a configuração de apps recentes…",
-    'ks_standby': 'Ativa ao conectar',
-    'home_exit_unknown': 'Ainda não detectada',
-    'proxy_device_outputs': 'Tráfego do dispositivo',
-    'proxy_exit_group': 'Saída',
-    'proxy_listeners_group': 'Proxies locais',
-    'routing_action_direct': 'Direto',
-    'routing_action_reject': 'Bloquear',
-    'routing_action_proxy': 'Via ZERO',
-    'nq_advanced_metrics': 'Métricas avançadas',
-    'nq_attention_count': '{count} precisam de atenção',
-    'welcome_body':
-        'Em seguida, revise as permissões do sistema e os termos da Cloudflare e configure sua conta WARP.',
-    'diag_conclusion_issues': '{count} precisam de ação',
-    'diag_conclusion_clear': 'Nenhum problema encontrado',
-    'nq_attention_hint': 'Execute o diagnóstico para encontrar a causa.',
-  },
-  'fr': {
-    'vpn_permission_request_failed':
-        'Android n’a pas pu ouvrir ou vérifier la demande d’autorisation VPN. Réessayez.',
-    'vpn_permission_request_busy':
-        'Une demande d’autorisation VPN est déjà ouverte. Terminez-la avant de réessayer.',
-    'retry_disconnect': 'Réessayer la déconnexion',
-    'disconnect_cleanup_failed':
-        'La restauration des paramètres réseau n’a pas pu être confirmée. Réessayez de vous déconnecter.',
-    'hide_from_recents': "Masquer des applications récentes",
-    'hide_from_recents_help':
-        "Masque ZERO dans la liste des applications récentes. Rouvrez-le avec son icône.",
-    'hide_recents_failed':
-        "Impossible de confirmer ce réglage. Réessayez avant de vous fier à cette fonction.",
-    'hide_recents_loading':
-        "Vérification du réglage des applications récentes…",
-    'ks_standby': "S’active à la connexion",
-    'home_exit_unknown': 'Pas encore détectée',
-    'proxy_device_outputs': "Trafic de l’appareil",
-    'proxy_exit_group': 'Sortie',
-    'proxy_listeners_group': 'Proxys locaux',
-    'routing_action_direct': 'Connexion directe',
-    'routing_action_reject': 'Bloquer',
-    'routing_action_proxy': 'Via ZERO',
-    'nq_advanced_metrics': 'Métriques avancées',
-    'nq_attention_count': '{count} à surveiller',
-    'welcome_body':
-        'Vérifiez ensuite les autorisations système et les conditions de Cloudflare, puis configurez votre compte WARP.',
-    'diag_conclusion_issues': '{count} à traiter',
-    'diag_conclusion_clear': 'Aucun problème détecté',
-    'nq_attention_hint': 'Lancez le diagnostic pour en trouver la cause.',
-  },
-  'de': {
-    'vpn_permission_request_failed':
-        'Android konnte die VPN-Berechtigungsanfrage nicht öffnen oder prüfen. Versuche es erneut.',
-    'vpn_permission_request_busy':
-        'Eine VPN-Berechtigungsanfrage ist bereits offen. Schließe sie ab und versuche es erneut.',
-    'retry_disconnect': 'Trennen erneut versuchen',
-    'disconnect_cleanup_failed':
-        'Die Wiederherstellung der Netzwerkeinstellungen konnte nicht bestätigt werden. Versuche erneut, die Verbindung zu trennen.',
-    'hide_from_recents': "Aus zuletzt verwendeten Apps ausblenden",
-    'hide_from_recents_help':
-        "Blendet ZERO aus der Liste zuletzt verwendeter Apps aus. Über das App-Symbol kannst du es wieder öffnen.",
-    'hide_recents_failed':
-        "Die Einstellung konnte nicht bestätigt werden. Versuche es erneut, bevor du dich darauf verlässt.",
-    'hide_recents_loading':
-        "Einstellung für zuletzt verwendete Apps wird geprüft…",
-    'ks_standby': 'Aktiv nach Verbindung',
-    'home_exit_unknown': 'Noch nicht ermittelt',
-    'proxy_device_outputs': 'Geräteverkehr',
-    'proxy_exit_group': 'Ausgang',
-    'proxy_listeners_group': 'Lokale Proxys',
-    'routing_action_direct': 'Direkt',
-    'routing_action_reject': 'Blockieren',
-    'routing_action_proxy': 'Über ZERO',
-    'nq_advanced_metrics': 'Erweiterte Messwerte',
-    'nq_attention_count': '{count} mit Auffälligkeiten',
-    'welcome_body':
-        'Prüfe als Nächstes die Systemberechtigungen und die Cloudflare-Bedingungen und richte dann dein WARP-Konto ein.',
-    'diag_conclusion_issues': '{count} erfordern Handeln',
-    'diag_conclusion_clear': 'Keine Probleme gefunden',
-    'nq_attention_hint': 'Starte die Diagnose, um die Ursache zu finden.',
-  },
-  'nl': {
-    'vpn_permission_request_failed':
-        'Android kon het verzoek om VPN-toestemming niet openen of controleren. Probeer het opnieuw.',
-    'vpn_permission_request_busy':
-        'Er staat al een verzoek om VPN-toestemming open. Rond het af en probeer het opnieuw.',
-    'retry_disconnect': 'Verbinding opnieuw verbreken',
-    'disconnect_cleanup_failed':
-        'Het herstel van de netwerkinstellingen kon niet worden bevestigd. Probeer de verbinding opnieuw te verbreken.',
-    'hide_from_recents': "Verbergen in recente apps",
-    'hide_from_recents_help':
-        "Verberg ZERO in de lijst met recente apps. Open de app opnieuw via het app-pictogram.",
-    'hide_recents_failed':
-        "De instelling voor recente apps kon niet worden bevestigd. Probeer het opnieuw voordat je erop vertrouwt.",
-    'hide_recents_loading': "Instelling voor recente apps controleren…",
-    'ks_standby': 'Actief na verbinden',
-    'home_exit_unknown': 'Nog niet vastgesteld',
-    'proxy_device_outputs': 'Apparaatverkeer',
-    'proxy_exit_group': 'Uitgang',
-    'proxy_listeners_group': "Lokale proxy’s",
-    'routing_action_direct': 'Rechtstreeks',
-    'routing_action_reject': 'Blokkeren',
-    'routing_action_proxy': 'Via ZERO',
-    'nq_advanced_metrics': 'Geavanceerde meetwaarden',
-    'nq_attention_count': '{count} vragen aandacht',
-    'welcome_body':
-        'Controleer vervolgens de systeemrechten en de voorwaarden van Cloudflare en stel daarna je WARP-account in.',
-    'diag_conclusion_issues': '{count} vragen actie',
-    'diag_conclusion_clear': 'Geen problemen gevonden',
-    'nq_attention_hint': 'Voer de diagnose uit om de oorzaak te vinden.',
-  },
-  'it': {
-    'vpn_permission_request_failed':
-        'Android non ha potuto aprire o verificare la richiesta di autorizzazione VPN. Riprova.',
-    'vpn_permission_request_busy':
-        'Una richiesta di autorizzazione VPN è già aperta. Completala prima di riprovare.',
-    'retry_disconnect': 'Riprova a disconnetterti',
-    'disconnect_cleanup_failed':
-        'Impossibile confermare il ripristino delle impostazioni di rete. Riprova a disconnetterti.',
-    'hide_from_recents': "Nascondi dalle app recenti",
-    'hide_from_recents_help':
-        "Nasconde ZERO dall’elenco delle app recenti. Puoi riaprirlo tramite l’icona dell’app.",
-    'hide_recents_failed':
-        "Impossibile confermare l’impostazione delle app recenti. Riprova prima di affidarti a questa funzione.",
-    'hide_recents_loading': "Verifica dell’impostazione delle app recenti…",
-    'ks_standby': 'Si attiva alla connessione',
-    'home_exit_unknown': 'Non ancora rilevata',
-    'proxy_device_outputs': 'Traffico del dispositivo',
-    'proxy_exit_group': 'Uscita',
-    'proxy_listeners_group': 'Proxy locali',
-    'routing_action_direct': 'Diretto',
-    'routing_action_reject': 'Blocca',
-    'routing_action_proxy': 'Tramite ZERO',
-    'nq_advanced_metrics': 'Metriche avanzate',
-    'nq_attention_count': '{count} da controllare',
-    'welcome_body':
-        'Ora controlla i permessi di sistema e i termini di Cloudflare, poi configura il tuo account WARP.',
-    'diag_conclusion_issues': '{count} da risolvere',
-    'diag_conclusion_clear': 'Nessun problema rilevato',
-    'nq_attention_hint': 'Esegui la diagnostica per trovare la causa.',
-  },
-  'ru': {
-    'vpn_permission_request_failed':
-        'Android не удалось открыть или проверить запрос разрешения на VPN. Попробуйте ещё раз.',
-    'vpn_permission_request_busy':
-        'Запрос разрешения на VPN уже открыт. Завершите его и повторите попытку.',
-    'retry_disconnect': 'Повторить отключение',
-    'disconnect_cleanup_failed':
-        'Не удалось подтвердить восстановление настроек сети. Повторите отключение.',
-    'hide_from_recents': "Скрывать из недавних приложений",
-    'hide_from_recents_help':
-        "Скрывает ZERO из списка недавних приложений. Открыть его снова можно через значок приложения.",
-    'hide_recents_failed':
-        "Не удалось подтвердить настройку недавних приложений. Повторите попытку, прежде чем полагаться на эту функцию.",
-    'hide_recents_loading': "Проверка настройки недавних приложений…",
-    'ks_standby': 'Включится при подключении',
-    'home_exit_unknown': 'Ещё не определён',
-    'proxy_device_outputs': 'Трафик устройства',
-    'proxy_exit_group': 'Выход',
-    'proxy_listeners_group': 'Локальные прокси',
-    'routing_action_direct': 'Напрямую',
-    'routing_action_reject': 'Блокировать',
-    'routing_action_proxy': 'Через ZERO',
-    'nq_advanced_metrics': 'Расширенные показатели',
-    'nq_attention_count': 'Требуют внимания: {count}',
-    'welcome_body':
-        'Далее проверьте системные разрешения и условия Cloudflare, затем настройте аккаунт WARP.',
-    'diag_conclusion_issues': 'Требуют действий: {count}',
-    'diag_conclusion_clear': 'Проблем не найдено',
-    'nq_attention_hint': 'Запустите диагностику, чтобы найти причину.',
-  },
-  'uk': {
-    'vpn_permission_request_failed':
-        'Android не вдалося відкрити або перевірити запит дозволу на VPN. Спробуйте ще раз.',
-    'vpn_permission_request_busy':
-        'Запит дозволу на VPN вже відкрито. Завершіть його та спробуйте ще раз.',
-    'retry_disconnect': 'Повторити відключення',
-    'disconnect_cleanup_failed':
-        'Не вдалося підтвердити відновлення мережевих налаштувань. Повторіть відключення.',
-    'hide_from_recents': "Приховувати з нещодавніх програм",
-    'hide_from_recents_help':
-        "Приховує ZERO зі списку нещодавніх програм. Відкрити його знову можна через значок програми.",
-    'hide_recents_failed':
-        "Не вдалося підтвердити налаштування нещодавніх програм. Спробуйте ще раз, перш ніж покладатися на цю функцію.",
-    'hide_recents_loading': "Перевірка налаштування нещодавніх програм…",
-    'ks_standby': 'Увімкнеться під час підключення',
-    'home_exit_unknown': 'Ще не визначено',
-    'proxy_device_outputs': 'Трафік пристрою',
-    'proxy_exit_group': 'Вихід',
-    'proxy_listeners_group': 'Локальні проксі',
-    'routing_action_direct': 'Напряму',
-    'routing_action_reject': 'Блокувати',
-    'routing_action_proxy': 'Через ZERO',
-    'nq_advanced_metrics': 'Розширені показники',
-    'nq_attention_count': 'Потребують уваги: {count}',
-    'welcome_body':
-        'Далі перевірте системні дозволи та умови Cloudflare, а потім налаштуйте обліковий запис WARP.',
-    'diag_conclusion_issues': 'Потребують дій: {count}',
-    'diag_conclusion_clear': 'Проблем не знайдено',
-    'nq_attention_hint': 'Запустіть діагностику, щоб знайти причину.',
-  },
-  'pl': {
-    'vpn_permission_request_failed':
-        'Android nie mógł otworzyć ani sprawdzić prośby o zgodę na VPN. Spróbuj ponownie.',
-    'vpn_permission_request_busy':
-        'Prośba o zgodę na VPN jest już otwarta. Zakończ ją i spróbuj ponownie.',
-    'retry_disconnect': 'Ponów rozłączanie',
-    'disconnect_cleanup_failed':
-        'Nie udało się potwierdzić przywrócenia ustawień sieciowych. Spróbuj ponownie się rozłączyć.',
-    'hide_from_recents': "Ukryj w ostatnich aplikacjach",
-    'hide_from_recents_help':
-        "Ukrywa ZERO na liście ostatnich aplikacji. Otwórz ponownie za pomocą ikony aplikacji.",
-    'hide_recents_failed':
-        "Nie udało się potwierdzić ustawienia ostatnich aplikacji. Spróbuj ponownie, zanim polegasz na tej funkcji.",
-    'hide_recents_loading': "Sprawdzanie ustawienia ostatnich aplikacji…",
-    'ks_standby': 'Włączy się po połączeniu',
-    'home_exit_unknown': 'Jeszcze nie ustalono',
-    'proxy_device_outputs': 'Ruch urządzenia',
-    'proxy_exit_group': 'Wyjście',
-    'proxy_listeners_group': 'Lokalne proxy',
-    'routing_action_direct': 'Bezpośrednio',
-    'routing_action_reject': 'Blokuj',
-    'routing_action_proxy': 'Przez ZERO',
-    'nq_advanced_metrics': 'Zaawansowane wskaźniki',
-    'nq_attention_count': 'Wymaga uwagi: {count}',
-    'welcome_body':
-        'Następnie sprawdź uprawnienia systemowe i warunki Cloudflare, a potem skonfiguruj konto WARP.',
-    'diag_conclusion_issues': 'Wymaga działania: {count}',
-    'diag_conclusion_clear': 'Nie znaleziono problemów',
-    'nq_attention_hint': 'Uruchom diagnostykę, aby znaleźć przyczynę.',
-  },
-  'fa': {
-    'vpn_permission_request_failed':
-        'اندروید نتوانست درخواست مجوز VPN را باز یا بررسی کند. دوباره تلاش کنید.',
-    'vpn_permission_request_busy':
-        'یک درخواست مجوز VPN باز است. ابتدا آن را تکمیل کنید و سپس دوباره تلاش کنید.',
-    'retry_disconnect': 'تلاش دوباره برای قطع اتصال',
-    'disconnect_cleanup_failed':
-        'بازیابی تنظیمات شبکه تأیید نشد. دوباره برای قطع اتصال تلاش کنید.',
-    'hide_from_recents': "پنهان کردن از برنامه‌های اخیر",
-    'hide_from_recents_help':
-        "ZERO را از فهرست برنامه‌های اخیر پنهان می‌کند. با نماد برنامه دوباره آن را باز کنید.",
-    'hide_recents_failed':
-        "تنظیم برنامه‌های اخیر تأیید نشد. پیش از اتکا به این قابلیت دوباره تلاش کنید.",
-    'hide_recents_loading': "در حال بررسی تنظیم برنامه‌های اخیر…",
-    'ks_standby': 'پس از اتصال فعال می‌شود',
-    'home_exit_unknown': 'هنوز شناسایی نشده',
-    'proxy_device_outputs': 'ترافیک دستگاه',
-    'proxy_exit_group': 'خروجی',
-    'proxy_listeners_group': 'پروکسی‌های محلی',
-    'routing_action_direct': 'مستقیم',
-    'routing_action_reject': 'مسدود کردن',
-    'routing_action_proxy': 'از طریق ZERO',
-    'nq_advanced_metrics': 'شاخص‌های پیشرفته',
-    'nq_attention_count': '{count} مورد نیاز به توجه دارد',
-    'welcome_body':
-        'در ادامه مجوزهای سیستم و شرایط Cloudflare را بررسی کنید و سپس حساب WARP خود را راه‌اندازی کنید.',
-    'diag_conclusion_issues': '{count} مورد نیاز به رسیدگی دارد',
-    'diag_conclusion_clear': 'مشکلی پیدا نشد',
-    'nq_attention_hint': 'برای یافتن علت، عیب‌یابی را اجرا کنید.',
-  },
-  'ar': {
-    'vpn_permission_request_failed':
-        'تعذّر على Android فتح طلب إذن VPN أو التحقق منه. حاول مجددًا.',
-    'vpn_permission_request_busy':
-        'يوجد طلب إذن VPN مفتوح بالفعل. أكمله قبل المحاولة مجددًا.',
-    'retry_disconnect': 'إعادة محاولة قطع الاتصال',
-    'disconnect_cleanup_failed':
-        'تعذّر تأكيد استعادة إعدادات الشبكة. حاول قطع الاتصال مرة أخرى.',
-    'hide_from_recents': "الإخفاء من التطبيقات الأخيرة",
-    'hide_from_recents_help':
-        "يخفي ZERO من قائمة التطبيقات الأخيرة. يمكنك فتحه مجددًا باستخدام أيقونة التطبيق.",
-    'hide_recents_failed':
-        "تعذّر تأكيد إعداد التطبيقات الأخيرة. أعد المحاولة قبل الاعتماد على هذه الميزة.",
-    'hide_recents_loading': "جارٍ التحقق من إعداد التطبيقات الأخيرة…",
-    'ks_standby': 'يُفعَّل عند الاتصال',
-    'home_exit_unknown': 'لم يُحدَّد بعد',
-    'proxy_device_outputs': 'حركة بيانات الجهاز',
-    'proxy_exit_group': 'المخرج',
-    'proxy_listeners_group': 'الوكلاء المحليون',
-    'routing_action_direct': 'مباشر',
-    'routing_action_reject': 'حظر',
-    'routing_action_proxy': 'عبر ZERO',
-    'nq_advanced_metrics': 'مقاييس متقدمة',
-    'nq_attention_count': '{count} تحتاج إلى انتباه',
-    'welcome_body':
-        'بعد ذلك، راجع أذونات النظام وشروط Cloudflare، ثم أعدّ حساب WARP.',
-    'diag_conclusion_issues': '{count} تحتاج إلى معالجة',
-    'diag_conclusion_clear': 'لم يُعثر على مشكلات',
-    'nq_attention_hint': 'شغّل التشخيص لمعرفة السبب.',
-  },
-  'id': {
-    'vpn_permission_request_failed':
-        'Android tidak dapat membuka atau memverifikasi permintaan izin VPN. Coba lagi.',
-    'vpn_permission_request_busy':
-        'Permintaan izin VPN sudah terbuka. Selesaikan permintaan itu sebelum mencoba lagi.',
-    'retry_disconnect': 'Coba putuskan lagi',
-    'disconnect_cleanup_failed':
-        'Pemulihan pengaturan jaringan belum dapat dikonfirmasi. Coba putuskan koneksi lagi.',
-    'hide_from_recents': "Sembunyikan dari aplikasi terbaru",
-    'hide_from_recents_help':
-        "Sembunyikan ZERO dari daftar aplikasi terbaru. Buka kembali melalui ikon aplikasi.",
-    'hide_recents_failed':
-        "Pengaturan aplikasi terbaru tidak dapat dikonfirmasi. Coba lagi sebelum mengandalkan fitur ini.",
-    'hide_recents_loading': "Memeriksa pengaturan aplikasi terbaru…",
-    'ks_standby': 'Aktif saat terhubung',
-    'home_exit_unknown': 'Belum terdeteksi',
-    'proxy_device_outputs': 'Lalu lintas perangkat',
-    'proxy_exit_group': 'Pintu keluar',
-    'proxy_listeners_group': 'Proksi lokal',
-    'routing_action_direct': 'Langsung',
-    'routing_action_reject': 'Blokir',
-    'routing_action_proxy': 'Melalui ZERO',
-    'nq_advanced_metrics': 'Metrik lanjutan',
-    'nq_attention_count': '{count} perlu perhatian',
-    'welcome_body':
-        'Selanjutnya, tinjau izin sistem dan ketentuan Cloudflare, lalu siapkan akun WARP Anda.',
-    'diag_conclusion_issues': '{count} perlu ditangani',
-    'diag_conclusion_clear': 'Tidak ada masalah ditemukan',
-    'nq_attention_hint': 'Jalankan diagnostik untuk menemukan penyebabnya.',
-  },
-  'vi': {
-    'vpn_permission_request_failed':
-        'Android không thể mở hoặc xác minh yêu cầu cấp quyền VPN. Hãy thử lại.',
-    'vpn_permission_request_busy':
-        'Đã có một yêu cầu cấp quyền VPN đang mở. Hãy hoàn tất yêu cầu đó trước khi thử lại.',
-    'retry_disconnect': 'Thử ngắt kết nối lại',
-    'disconnect_cleanup_failed':
-        'Không thể xác nhận cài đặt mạng đã được khôi phục. Hãy thử ngắt kết nối lại.',
-    'hide_from_recents': "Ẩn khỏi ứng dụng gần đây",
-    'hide_from_recents_help':
-        "Ẩn ZERO khỏi danh sách ứng dụng gần đây. Mở lại bằng biểu tượng ứng dụng.",
-    'hide_recents_failed':
-        "Không thể xác nhận cài đặt ứng dụng gần đây. Hãy thử lại trước khi dựa vào tính năng này.",
-    'hide_recents_loading': "Đang kiểm tra cài đặt ứng dụng gần đây…",
-    'ks_standby': 'Bật khi kết nối',
-    'home_exit_unknown': 'Chưa xác định',
-    'proxy_device_outputs': 'Lưu lượng thiết bị',
-    'proxy_exit_group': 'Lối ra',
-    'proxy_listeners_group': 'Proxy cục bộ',
-    'routing_action_direct': 'Trực tiếp',
-    'routing_action_reject': 'Chặn',
-    'routing_action_proxy': 'Qua ZERO',
-    'nq_advanced_metrics': 'Chỉ số nâng cao',
-    'nq_attention_count': '{count} mục cần chú ý',
-    'welcome_body':
-        'Tiếp theo, xem lại quyền hệ thống và điều khoản của Cloudflare, sau đó thiết lập tài khoản WARP.',
-    'diag_conclusion_issues': '{count} mục cần xử lý',
-    'diag_conclusion_clear': 'Không phát hiện sự cố',
-    'nq_attention_hint': 'Chạy chẩn đoán để tìm nguyên nhân.',
-  },
-  'tr': {
-    'vpn_permission_request_failed':
-        'Android VPN izin isteğini açamadı veya doğrulayamadı. Yeniden deneyin.',
-    'vpn_permission_request_busy':
-        'Bir VPN izin isteği zaten açık. Yeniden denemeden önce bu isteği tamamlayın.',
-    'retry_disconnect': 'Bağlantıyı kesmeyi yeniden dene',
-    'disconnect_cleanup_failed':
-        'Ağ ayarlarının geri yüklendiği doğrulanamadı. Bağlantıyı kesmeyi yeniden deneyin.',
-    'hide_from_recents': "Son uygulamalardan gizle",
-    'hide_from_recents_help':
-        "ZERO uygulamasını son uygulamalar listesinden gizler. Uygulama simgesinden yeniden açabilirsiniz.",
-    'hide_recents_failed':
-        "Son uygulamalar ayarı doğrulanamadı. Bu özelliğe güvenmeden önce yeniden deneyin.",
-    'hide_recents_loading': "Son uygulamalar ayarı denetleniyor…",
-    'ks_standby': 'Bağlanınca etkinleşir',
-    'home_exit_unknown': 'Henüz belirlenmedi',
-    'proxy_device_outputs': 'Cihaz trafiği',
-    'proxy_exit_group': 'Çıkış',
-    'proxy_listeners_group': "Yerel proxy'ler",
-    'routing_action_direct': 'Doğrudan',
-    'routing_action_reject': 'Engelle',
-    'routing_action_proxy': 'ZERO üzerinden',
-    'nq_advanced_metrics': 'Gelişmiş ölçümler',
-    'nq_attention_count': '{count} öğe dikkat gerektiriyor',
-    'welcome_body':
-        'Ardından sistem izinlerini ve Cloudflare koşullarını gözden geçirip WARP hesabınızı kurun.',
-    'diag_conclusion_issues': '{count} öğe işlem gerektiriyor',
-    'diag_conclusion_clear': 'Sorun bulunamadı',
-    'nq_attention_hint': 'Nedeni bulmak için tanılamayı çalıştırın.',
-  },
-  'th': {
-    'vpn_permission_request_failed':
-        'Android เปิดหรือตรวจสอบคำขอสิทธิ์ VPN ไม่ได้ โปรดลองอีกครั้ง',
-    'vpn_permission_request_busy':
-        'มีคำขอสิทธิ์ VPN เปิดอยู่ โปรดดำเนินการให้เสร็จก่อนลองอีกครั้ง',
-    'retry_disconnect': 'ลองตัดการเชื่อมต่ออีกครั้ง',
-    'disconnect_cleanup_failed':
-        'ยืนยันไม่ได้ว่าคืนค่าการตั้งค่าเครือข่ายแล้ว โปรดลองตัดการเชื่อมต่ออีกครั้ง',
-    'hide_from_recents': "ซ่อนจากแอปล่าสุด",
-    'hide_from_recents_help':
-        "ซ่อน ZERO จากรายการแอปล่าสุด เปิดอีกครั้งได้จากไอคอนแอป",
-    'hide_recents_failed':
-        "ยืนยันการตั้งค่าแอปล่าสุดไม่ได้ โปรดลองอีกครั้งก่อนใช้คุณสมบัตินี้",
-    'hide_recents_loading': "กำลังตรวจสอบการตั้งค่าแอปล่าสุด…",
-    'ks_standby': 'ทำงานเมื่อเชื่อมต่อ',
-    'home_exit_unknown': 'ยังไม่ทราบ',
-    'proxy_device_outputs': 'ทราฟฟิกของอุปกรณ์',
-    'proxy_exit_group': 'ทางออก',
-    'proxy_listeners_group': 'พร็อกซีในเครื่อง',
-    'routing_action_direct': 'เชื่อมต่อตรง',
-    'routing_action_reject': 'บล็อก',
-    'routing_action_proxy': 'ผ่าน ZERO',
-    'nq_advanced_metrics': 'ตัวชี้วัดขั้นสูง',
-    'nq_attention_count': 'ต้องตรวจสอบ {count} รายการ',
-    'welcome_body':
-        'ถัดไป ตรวจสอบสิทธิ์ของระบบและข้อกำหนดของ Cloudflare จากนั้นตั้งค่าบัญชี WARP',
-    'diag_conclusion_issues': 'ต้องแก้ไข {count} รายการ',
-    'diag_conclusion_clear': 'ไม่พบปัญหา',
-    'nq_attention_hint': 'เรียกใช้การวินิจฉัยเพื่อหาสาเหตุ',
   },
 };

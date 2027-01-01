@@ -7,7 +7,9 @@
 //! eight members, all-or-nothing made pool survival the product of
 //! eight independent survivals. Routing adaptively activates
 //! 2..=members of the surviving lanes by offered load (see
-//! `LaneScaler`); inactive members stay connected.
+//! `LaneScaler`); inactive members stay connected. Sends are pipelined
+//! (upstream): up to `PIPELINE` batches pending, only the head of each
+//! member FIFO polled, with the live path re-checked at publish time.
 use std::collections::HashMap;
 use std::future::{Future, poll_fn};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -27,12 +29,15 @@ use crate::endpoint_race::RaceConnection;
 use crate::h2::TransportError;
 use crate::netstack::{RuntimePath, apply_peer_network_state};
 use crate::packet_batch::{PACKET_BATCH_CHANNEL_CAPACITY, PacketBatch, PacketBatchResult};
-use crate::packet_mux::{FragmentKey, PoolPacketKey, pool_packet_key};
+use crate::packet_mux::{FragmentKey, FragmentTable, PoolPacketKey, pool_packet_key};
 use crate::tcp_packet_budget::H3PacketBudget;
 use crate::tunnel::{
     BatchSendFuture, MasqueDriver, MasqueReceiveHalf, MasqueSendHalf, MasqueTunnel,
 };
 
+/// At most 256 packets / 1 MiB across pending batches. The supervisor
+/// applies the same bound. Each member is driven by just one active send.
+pub(crate) const PIPELINE: usize = 4;
 const FRAGMENTS: usize = 1024;
 const FRAGMENT_IDLE: Duration = Duration::from_secs(60);
 /// How long an in-flight batch may still finish after a member dies
@@ -180,16 +185,24 @@ impl LaneScaler {
     }
 }
 
+/// Survivor controls/alive shared with checked batch admissions.
+struct PathState {
+    controls: Vec<Option<watch::Receiver<PeerNetworkState>>>,
+    alive: Vec<bool>,
+}
+
 struct FlowRouter {
     count: usize,
-    fragments: HashMap<FragmentKey, (usize, Instant)>,
+    fragments: FragmentTable<FragmentKey, u64>,
+    oldest: Option<Instant>,
 }
 
 impl FlowRouter {
     fn new(count: usize) -> Self {
         Self {
             count,
-            fragments: HashMap::new(),
+            fragments: FragmentTable::new(),
+            oldest: None,
         }
     }
 
@@ -217,37 +230,50 @@ impl FlowRouter {
             Some(PoolPacketKey::Flow { hash, fragment }) => {
                 let lane = remap((hash % self.count as u64) as usize, hash);
                 if let Some(fragment) = fragment {
-                    // Prune only when admission needs the room; a full-table
-                    // retain per fragmented packet is O(table) on the hot
-                    // path. Lookups already ignore expired entries.
-                    if self.fragments.len() >= FRAGMENTS && !self.fragments.contains_key(&fragment)
+                    self.expire_fragments(now);
+                    if !self.fragments.has_room(&fragment, FRAGMENTS)
+                        || !self.fragments.same_owner(&fragment, &hash)
                     {
-                        self.fragments.retain(|_, (_, seen)| {
-                            now.saturating_duration_since(*seen) < FRAGMENT_IDLE
-                        });
-                        if self.fragments.len() >= FRAGMENTS {
-                            return None;
-                        }
+                        return None;
                     }
-                    self.fragments.insert(fragment, (lane, now));
+                    self.fragments.start(fragment, hash, packet, now, FRAGMENTS);
+                    self.oldest.get_or_insert(now);
                 }
                 Some(lane)
             }
             Some(PoolPacketKey::Fragment(fragment)) => self
                 .fragments
-                .get(&fragment)
-                .filter(|(_, seen)| now.saturating_duration_since(*seen) < FRAGMENT_IDLE)
-                .map(|(lane, _)| {
-                    if alive.get(*lane).copied().unwrap_or(false) {
-                        *lane
-                    } else {
-                        // Deterministic for every fragment of the datagram.
-                        first
-                    }
-                }),
+                .follow(&fragment, packet, None, |_, seen| {
+                    now.saturating_duration_since(seen) < FRAGMENT_IDLE
+                })
+                .map(|hash| remap((*hash % self.count as u64) as usize, *hash)),
             // Non-flow control traffic stays on the primary survivor.
             None => Some(first),
         }
+    }
+
+    fn expire_fragments(&mut self, now: Instant) {
+        // The earliest first fragment gives a lower bound even after slot
+        // recycling. Avoid scanning the whole table on every new datagram.
+        if self
+            .oldest
+            .is_none_or(|seen| now.saturating_duration_since(seen) < FRAGMENT_IDLE)
+        {
+            return;
+        }
+        let mut oldest = None;
+        self.fragments.maintain(
+            FRAGMENTS,
+            |seen| {
+                if now.saturating_duration_since(seen) >= FRAGMENT_IDLE {
+                    return true;
+                }
+                oldest = Some(oldest.map_or(seen, |old: Instant| old.min(seen)));
+                false
+            },
+            |_| {},
+        );
+        self.oldest = oldest;
     }
 }
 
@@ -490,8 +516,8 @@ impl ParallelTunnel {
         let manager_cancel = cancel.clone();
         let task = tokio::spawn(async move {
             let mut router = FlowRouter::new(sends.len());
-            let mut commands = commands;
-            let mut alive: Vec<bool> = sends.iter().map(Option::is_some).collect();
+            let mut commands: mpsc::Receiver<SendRequest> = commands;
+            let mut waiting: Vec<PendingBatch> = Vec::with_capacity(PIPELINE);
             let mut lane_scaler = LaneScaler::new(Instant::now());
             let mut first_failure: Option<TransportError> = None;
             let mut published_path: Option<RuntimePath> = None;
@@ -505,10 +531,28 @@ impl ParallelTunnel {
             let mut dialing = false;
             let mut dial_abort: Option<AbortHandle> = None;
             let (dial_tx, mut dial_rx) = mpsc::channel::<Result<MasqueTunnel, TransportError>>(1);
+            // Controls/alive are shared so a checked batch admission can
+            // recompute the survivor path at publish time (upstream),
+            // after its channel reservation wait, not at prepare time.
+            // The manager only ever holds this lock synchronously.
+            let path_state = Arc::new(std::sync::Mutex::new(PathState {
+                controls,
+                alive: sends.iter().map(Option::is_some).collect::<Vec<bool>>(),
+            }));
+            let live_path = {
+                let path_state = Arc::clone(&path_state);
+                let (family, addresses) = (self.family, self.addresses);
+                move || {
+                    let state = path_state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    survivor_path(&state.controls, &state.alive, transport, family, addresses)
+                }
+            };
             let result = loop {
                 // Control and budget are conservative over survivors only;
                 // a dead member must not restrict the rest forever.
-                let path = survivor_path(&controls, &alive, transport, self.family, self.addresses);
+                let path = live_path();
                 // control_for allocates route vectors; only rebuild when
                 // the conservative path actually changed.
                 if published_path != Some(path) {
@@ -518,11 +562,17 @@ impl ParallelTunnel {
                         self.control.send_replace(next);
                     }
                 }
+                let alive_snapshot = {
+                    let state = path_state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    state.alive.clone()
+                };
                 self.budget.send_if_modified(|state| {
                     let next = minimum_budget(
                         budgets
                             .iter()
-                            .zip(&alive)
+                            .zip(&alive_snapshot)
                             .filter(|(_, alive)| **alive)
                             .filter_map(|(budget, _)| budget.as_ref()),
                     );
@@ -536,7 +586,7 @@ impl ParallelTunnel {
                 if replenisher.is_some()
                     && !dialing
                     && replenish_at.is_none()
-                    && alive.iter().filter(|alive| **alive).count() < target_members
+                    && alive_snapshot.iter().filter(|alive| **alive).count() < target_members
                 {
                     let delay = if replenish_failures == 0 {
                         REPLENISH_FIRST_DELAY
@@ -545,6 +595,10 @@ impl ParallelTunnel {
                     };
                     replenish_at = Some(tokio::time::Instant::now() + delay);
                 }
+                let grace_deadline = waiting
+                    .iter()
+                    .filter_map(|batch| batch.grace_deadline)
+                    .min();
                 tokio::select! {
                     biased;
                     _ = manager_cancel.cancelled() => break Ok(()),
@@ -574,10 +628,16 @@ impl ParallelTunnel {
                                     && crate::endpoint_race::RaceConnection::is_alive(&member) =>
                             {
                                 member.activate_network_quality();
-                                let lane = alive
-                                    .iter()
-                                    .position(|alive| !*alive)
-                                    .expect("a dial only starts with a free slot");
+                                let lane = {
+                                    let state = path_state
+                                        .lock()
+                                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                    state
+                                        .alive
+                                        .iter()
+                                        .position(|alive| !*alive)
+                                        .expect("a dial only starts with a free slot")
+                                };
                                 let slot = spawn_member_children(
                                     &mut children,
                                     &mut child_kinds,
@@ -588,20 +648,24 @@ impl ParallelTunnel {
                                     member,
                                 );
                                 sends[lane] = Some(slot.send);
-                                controls[lane] = Some(slot.control);
                                 aborts[lane] = Some(slot.abort);
                                 budgets[lane] = slot.budget;
-                                alive[lane] = true;
+                                let alive_count = {
+                                    let mut state = path_state
+                                        .lock()
+                                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                    state.controls[lane] = Some(slot.control);
+                                    state.alive[lane] = true;
+                                    state.alive.iter().filter(|alive| **alive).count()
+                                };
                                 replenish_failures = 0;
                                 tracing::info!(
                                     lane,
-                                    alive = alive.iter().filter(|alive| **alive).count(),
+                                    alive = alive_count,
                                     target = target_members,
                                     "parallel MASQUE member replenished"
                                 );
-                                if alive.iter().filter(|alive| **alive).count()
-                                    < target_members
-                                {
+                                if alive_count < target_members {
                                     replenish_at = Some(
                                         tokio::time::Instant::now() + REPLENISH_STAGGER,
                                     );
@@ -642,179 +706,99 @@ impl ParallelTunnel {
                         }
                     },
                     child = children.join_next() => {
-                        if let Some(error) = note_child_exit(
-                            child,
-                            &child_kinds,
-                            &mut alive,
-                            &mut sends,
-                            &mut aborts,
-                            &mut first_failure,
-                        ) {
+                        let exit = {
+                            let mut state = path_state
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            note_child_exit(
+                                child,
+                                &child_kinds,
+                                &mut state.alive,
+                                &mut sends,
+                                &mut aborts,
+                                &mut first_failure,
+                            )
+                        };
+                        arm_death_grace(&mut waiting, &sends);
+                        if let Some(error) = exit {
                             break Err(error);
                         }
                     },
                     _ = changed.notified() => {},
-                    request = commands.recv() => {
-                        let Some(SendRequest { batch, completion }) = request else { break Ok(()); };
-                        let path =
-                            survivor_path(&controls, &alive, transport, self.family, self.addresses);
-                        // Adaptive activation: judge offered load, then
-                        // route this batch over the first `active`
-                        // surviving lanes. Control/budget above stay
-                        // conservative over every survivor.
-                        lane_scaler.observe(
-                            batch.bytes(),
-                            batch.len(),
-                            alive.iter().filter(|alive| **alive).count(),
-                            Instant::now(),
-                        );
-                        let routable = lane_scaler.routable(&alive);
-                        let (mut outcome, terminal, died) = {
-                        let send = send_batch(
-                            &sends,
-                            &mut router,
-                            &routable[..alive.len()],
-                            batch,
-                            path,
-                        );
-                        tokio::pin!(send);
-                        let mut terminal = None;
-                        // Deaths are recorded, not applied, while the send
-                        // future borrows `sends`/`alive`; they are applied
-                        // as soon as it is dropped below.
-                        let mut died: Vec<(usize, TransportError)> = Vec::new();
-                        // A member death must not error this batch: the
-                        // caller treats any send error as a whole-tunnel
-                        // reconnect, defeating degrade-to-survivors. The
-                        // dead lane's own send resolves with an error once
-                        // its actor exits, and healthy lanes still accept
-                        // their share, so keep polling the send. Only if it
-                        // cannot finish promptly after a death (a lane whose
-                        // send half never observes the exit) fall back to
-                        // dropping the batch.
-                        let mut death_grace: Option<tokio::time::Instant> = None;
-                        let outcome = loop {
-                            tokio::select! {
-                                biased;
-                                _ = manager_cancel.cancelled() => {
-                                    break SendBatchOutcome::failed(
-                                        TransportError::TunnelClosed,
-                                    );
-                                },
-                                child = children.join_next() => match child {
-                                    Some(Ok((ChildKind::Member(lane), result))) => {
-                                        if alive.get(lane).copied().unwrap_or(false)
-                                            && !died.iter().any(|(dead, _)| *dead == lane)
-                                        {
-                                            died.push((
-                                                lane,
-                                                result.err().unwrap_or(
-                                                    TransportError::TunnelClosed,
-                                                ),
-                                            ));
-                                            death_grace.get_or_insert_with(|| {
-                                                tokio::time::Instant::now()
-                                                    + MEMBER_DEATH_SEND_GRACE
-                                            });
-                                        }
-                                    }
-                                    Some(Ok((ChildKind::Watch, _))) => {}
-                                    Some(Err(error)) => {
-                                        if let Some(ChildKind::Member(lane)) =
-                                            child_kinds.get(&error.id()).copied()
-                                        {
-                                            if alive.get(lane).copied().unwrap_or(false)
-                                                && !died.iter().any(|(dead, _)| *dead == lane)
-                                            {
-                                                died.push((
-                                                    lane,
-                                                    TransportError::Driver(error.to_string()),
-                                                ));
-                                                death_grace.get_or_insert_with(|| {
-                                                    tokio::time::Instant::now()
-                                                        + MEMBER_DEATH_SEND_GRACE
-                                                });
-                                            }
-                                        } else {
-                                            terminal = Some(TransportError::Driver(
-                                                error.to_string(),
-                                            ));
-                                            break SendBatchOutcome::failed(
-                                                TransportError::TunnelClosed,
-                                            );
-                                        }
-                                    }
-                                    None => {
-                                        terminal = Some(TransportError::TunnelClosed);
-                                        break SendBatchOutcome::failed(
-                                            TransportError::TunnelClosed,
-                                        );
-                                    }
-                                },
-                                _ = tokio::time::sleep_until(
-                                    death_grace.unwrap_or_else(tokio::time::Instant::now),
-                                ), if death_grace.is_some() => {
-                                    // Drop the batch, not the pool: an Err
-                                    // here makes the caller reconnect the
-                                    // whole tunnel, defeating degrade-to-
-                                    // survivors. The manager converts this
-                                    // to Err only if no lane survives.
-                                    break SendBatchOutcome {
-                                        result: Ok(PacketBatchResult::default()),
-                                        failures: Vec::new(),
-                                    };
-                                },
-                                outcome = &mut send => break outcome,
-                            }
-                        };
-                        (outcome, terminal, died)
-                        };
-                        for (lane, error) in died {
-                            if first_failure.is_none() {
-                                first_failure = Some(TransportError::TunnelClosed);
-                            }
-                            mark_member_dead(lane, &mut alive, &mut sends, &mut aborts, &error);
-                        }
-                        if !manager_cancel.is_cancelled() {
-                            for (lane, error) in &outcome.failures {
-                                if !lane_failure_is_terminal(error) {
-                                    // Congestion / one bad packet is not
-                                    // member death; retiring the lane
-                                    // permanently shrinks the pool under
-                                    // exactly the load it exists for.
-                                    continue;
-                                }
+                    failures = poll_fn(|cx| poll_pending(&mut waiting, &sends, &live_path, cx)),
+                        if !waiting.is_empty() =>
+                    {
+                        // Lane failures surface as soon as they happen, not
+                        // only when their batch completes: retire terminal
+                        // lanes now so later batches stop routing over
+                        // them. Congestion/per-packet errors do not retire
+                        // a lane. A member death must not error the batch
+                        // itself (see poll_pending completion rules).
+                        let mut state = path_state
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        for (lane, error) in &failures {
+                            if lane_failure_is_terminal(error) {
+                                let was_alive =
+                                    state.alive.get(*lane).copied().unwrap_or(false);
                                 mark_member_dead(
                                     *lane,
-                                    &mut alive,
+                                    &mut state.alive,
                                     &mut sends,
                                     &mut aborts,
                                     error,
                                 );
-                                if first_failure.is_none() {
+                                if was_alive && first_failure.is_none() {
                                     first_failure = Some(TransportError::TunnelClosed);
                                 }
                             }
                         }
-                        if outcome.result.is_ok()
-                            && terminal.is_none()
-                            && !manager_cancel.is_cancelled()
-                            && !alive.iter().any(|alive| *alive)
-                        {
-                            outcome.result = Err(TransportError::TunnelClosed);
-                        }
-                        let _ = completion.send(outcome.result);
-                        if manager_cancel.is_cancelled() {
-                            break Ok(());
-                        }
-                        if let Some(error) = terminal {
-                            break Err(error);
-                        }
-                        if !alive.iter().any(|alive| *alive) {
+                        let any_alive = state.alive.iter().any(|alive| *alive);
+                        drop(state);
+                        arm_death_grace(&mut waiting, &sends);
+                        if !any_alive {
                             break Err(first_failure
                                 .take()
                                 .unwrap_or(TransportError::TunnelClosed));
                         }
+                    }
+                    _ = tokio::time::sleep_until(
+                        grace_deadline.unwrap_or_else(tokio::time::Instant::now),
+                    ), if grace_deadline.is_some() => {},
+                    request = commands.recv(), if waiting.len() < PIPELINE => {
+                        let Some(request) = request else { break Ok(()); };
+                        if request.completion.is_closed() {
+                            continue;
+                        }
+                        // Adaptive activation: judge offered load, then
+                        // route this batch over the first `active`
+                        // surviving lanes. Control/budget above stay
+                        // conservative over every survivor.
+                        let alive_count = {
+                            let state = path_state
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            state.alive.iter().filter(|alive| **alive).count()
+                        };
+                        lane_scaler.observe(
+                            request.batch.bytes(),
+                            request.batch.len(),
+                            alive_count,
+                            Instant::now(),
+                        );
+                        let routable = {
+                            let state = path_state
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            lane_scaler.routable(&state.alive)
+                        };
+                        waiting.push(prepare_batch(
+                            sends.len(),
+                            &mut router,
+                            &routable[..sends.len()],
+                            request,
+                            live_path(),
+                        ));
                     }
                 }
             };
@@ -822,6 +806,7 @@ impl ParallelTunnel {
             if let Some(handle) = dial_abort {
                 handle.abort();
             }
+            drop(waiting);
             for send in sends.iter_mut().flatten() {
                 send.close();
             }
@@ -1028,43 +1013,48 @@ async fn watch_change<T: Clone>(source: &mut Option<watch::Receiver<T>>) -> Resu
     }
 }
 
-/// Outcome of one pooled batch. `failures` names every lane whose send
-/// failed so the manager can retire just those members. The batch itself
-/// only errors when every attempted lane failed: the caller treats a
-/// send error as a whole-tunnel reconnect, so one dead lane must not
-/// discard the bytes healthy lanes accepted (or the pool with them).
-struct SendBatchOutcome {
-    result: Result<PacketBatchResult, TransportError>,
-    failures: Vec<(usize, TransportError)>,
+enum LaneSend {
+    Waiting(PacketBatch),
+    Active(BatchSendFuture),
 }
 
-impl SendBatchOutcome {
-    fn failed(error: TransportError) -> Self {
-        Self {
-            result: Err(error),
-            failures: Vec::new(),
-        }
+struct PendingBatch {
+    lanes: Vec<Option<LaneSend>>,
+    result: PacketBatchResult,
+    succeeded: bool,
+    failures: Vec<(usize, TransportError)>,
+    /// Set when a lane with an in-flight send in this batch dies; after
+    /// the grace the stuck lane slot is dropped instead of holding the
+    /// batch (and the pipeline) hostage.
+    grace_deadline: Option<tokio::time::Instant>,
+    completion: Arc<oneshot::Sender<Result<PacketBatchResult, TransportError>>>,
+}
+
+fn permitted(packet: &[u8], path: RuntimePath) -> bool {
+    match packet.first().map(|b| b >> 4) {
+        Some(4) => path.ipv4_available,
+        Some(6) => path.ipv6_available,
+        _ => false,
     }
 }
 
-async fn send_batch(
-    sends: &[Option<MasqueSendHalf>],
+fn prepare_batch(
+    count: usize,
     router: &mut FlowRouter,
     // Routable lanes: surviving *and* adaptively active. The router's
     // dead-lane re-pin logic applies unchanged to inactive lanes.
     routable: &[bool],
-    mut batch: PacketBatch,
+    request: SendRequest,
     path: RuntimePath,
-) -> SendBatchOutcome {
-    // Stack arrays sized by the member cap: no per-batch Vec allocation.
-    let mut lanes: [Option<PacketBatch>; MAX_LANES] = std::array::from_fn(|_| None);
+) -> PendingBatch {
+    let SendRequest {
+        mut batch,
+        completion,
+    } = request;
+    let mut lanes: Vec<Option<PacketBatch>> = (0..count).map(|_| None).collect();
     let now = Instant::now();
     while let Some(packet) = batch.pop_front() {
-        if !match packet.first().map(|b| b >> 4) {
-            Some(4) => path.ipv4_available,
-            Some(6) => path.ipv6_available,
-            _ => false,
-        } {
+        if !permitted(&packet, path) {
             continue;
         }
         // One malformed packet must not fail (and retire) its whole lane
@@ -1081,82 +1071,184 @@ async fn send_batch(
                 .push_back(packet);
         }
     }
-    let mut result = PacketBatchResult::default();
-    let mut failures: Vec<(usize, TransportError)> = Vec::new();
-    let mut pending: [Option<BatchSendFuture>; MAX_LANES] = std::array::from_fn(|_| None);
-    for (lane, (slot, (send, batch))) in pending.iter_mut().zip(sends.iter().zip(lanes)).enumerate()
-    {
-        *slot = match (send, batch) {
-            (Some(send), Some(batch)) => Some(send.start_owned_batch(batch)),
-            // A routable lane without a send half breaks the slot
-            // invariant; report it as that lane's failure instead of
-            // silently dropping its share.
-            (None, Some(_)) => {
-                failures.push((lane, TransportError::TunnelClosed));
-                None
-            }
-            _ => None,
-        };
+    PendingBatch {
+        lanes: lanes
+            .into_iter()
+            .map(|batch| batch.map(LaneSend::Waiting))
+            .collect(),
+        result: PacketBatchResult::default(),
+        succeeded: false,
+        failures: Vec::new(),
+        grace_deadline: None,
+        completion: Arc::new(completion),
     }
-    let mut succeeded = false;
-    poll_fn(|cx| {
-        for (lane, future) in pending.iter_mut().enumerate() {
-            if let Some(send) = future
-                && let Poll::Ready(value) = send.as_mut().poll(cx)
-            {
-                match value {
-                    Ok(mut value) => {
-                        succeeded = true;
-                        result.accepted_bytes += value.accepted_bytes;
-                        result.oversized.append(&mut value.oversized);
-                    }
-                    // Keep polling the other lanes: returning on the
-                    // first error dropped their in-flight sends too.
-                    Err(error) => failures.push((lane, error)),
+}
+
+/// When a lane dies with sends still in flight, bound how long those
+/// batches wait for a send half that may never observe the exit.
+fn arm_death_grace(waiting: &mut [PendingBatch], sends: &[Option<MasqueSendHalf>]) {
+    for batch in waiting {
+        let stuck =
+            batch.lanes.iter().enumerate().any(|(lane, slot)| {
+                matches!(slot, Some(LaneSend::Active(_))) && sends[lane].is_none()
+            });
+        if stuck && batch.grace_deadline.is_none() {
+            batch.grace_deadline = Some(tokio::time::Instant::now() + MEMBER_DEATH_SEND_GRACE);
+        }
+    }
+}
+
+// Visit requests oldest first. Only the head of each member FIFO is polled,
+// so a blocked member can neither hold the other members nor be overtaken.
+// Returns Ready with the lane failures the manager must act on: a batch
+// completion, or any new lane failure (so a terminal lane is retired
+// before later batches route over it). The batch itself only errors when
+// every attempted lane failed: the caller treats a send error as a
+// whole-tunnel reconnect, so one dead lane must not discard the bytes
+// healthy lanes accepted (or the pool with them).
+fn poll_pending(
+    waiting: &mut Vec<PendingBatch>,
+    sends: &[Option<MasqueSendHalf>],
+    live_path: &(impl Fn() -> RuntimePath + Clone + Send + 'static),
+    cx: &mut std::task::Context<'_>,
+) -> Poll<Vec<(usize, TransportError)>> {
+    let mut surfaced: Vec<(usize, TransportError)> = Vec::new();
+    let mut index = 0;
+    while index < waiting.len() {
+        // Death grace expiry: drop in-flight slots on dead lanes.
+        if waiting[index]
+            .grace_deadline
+            .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+        {
+            let batch = &mut waiting[index];
+            batch.grace_deadline = None;
+            for (lane, slot) in batch.lanes.iter_mut().enumerate() {
+                if matches!(slot, Some(LaneSend::Active(_))) && sends[lane].is_none() {
+                    *slot = None;
+                    batch.failures.push((lane, TransportError::TunnelClosed));
+                    surfaced.push((lane, TransportError::TunnelClosed));
                 }
-                *future = None;
             }
         }
-        if pending.iter().all(Option::is_none) {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
+        let mut busy = [false; MAX_LANES];
+        // A lane is busy for this batch only if an older batch is already
+        // driving it; recompute from older batches each poll.
+        for older in &waiting[..index] {
+            for (lane, slot) in older.lanes.iter().enumerate() {
+                if slot.is_some() {
+                    busy[lane] = true;
+                }
+            }
         }
-    })
-    .await;
-    let result = if succeeded || failures.is_empty() {
-        Ok(result)
+        let batch = &mut waiting[index];
+        for (lane, slot) in batch.lanes.iter_mut().enumerate() {
+            if busy[lane] {
+                continue;
+            }
+            if matches!(slot, Some(LaneSend::Waiting(_))) {
+                let Some(LaneSend::Waiting(packets)) = slot.take() else {
+                    unreachable!()
+                };
+                if batch.completion.is_closed() {
+                    continue;
+                }
+                // A lane that died (or was retired) after prepare: its
+                // share is dropped and reported, never silently lost.
+                let Some(send) = &sends[lane] else {
+                    batch.failures.push((lane, TransportError::TunnelClosed));
+                    surfaced.push((lane, TransportError::TunnelClosed));
+                    continue;
+                };
+                // A member's channel reservation can itself yield. Check the
+                // live controls after that wait, immediately before publishing.
+                let current = live_path.clone();
+                let completion = batch.completion.clone();
+                let admit = move |packets: &mut PacketBatch| {
+                    if completion.is_closed() {
+                        return false;
+                    }
+                    let path = current();
+                    packets.retain(|p| permitted(p, path));
+                    !packets.is_empty()
+                };
+                let send = match send {
+                    MasqueSendHalf::Http2(send) => send.start_checked_batch(packets, admit),
+                    MasqueSendHalf::Http3(send) => send.start_checked_batch(packets, admit),
+                    MasqueSendHalf::Parallel(_) => {
+                        batch.failures.push((lane, TransportError::TunnelClosed));
+                        surfaced.push((lane, TransportError::TunnelClosed));
+                        continue;
+                    }
+                };
+                *slot = Some(LaneSend::Active(send));
+            }
+            let Some(LaneSend::Active(send)) = slot else {
+                continue;
+            };
+            match send.as_mut().poll(cx) {
+                Poll::Pending => {}
+                Poll::Ready(Err(error)) => {
+                    *slot = None;
+                    surfaced.push((lane, clone_transport_error(&error)));
+                    batch.failures.push((lane, error));
+                }
+                Poll::Ready(Ok(mut result)) => {
+                    batch.succeeded = true;
+                    batch.result.accepted_bytes += result.accepted_bytes;
+                    batch.result.oversized.append(&mut result.oversized);
+                    *slot = None;
+                }
+            }
+        }
+        if waiting[index].lanes.iter().all(Option::is_none) {
+            let done = waiting.remove(index);
+            let completion = Arc::into_inner(done.completion)
+                .expect("completed lanes released their admission checks");
+            let result = if done.succeeded || done.failures.is_empty() {
+                Ok(done.result)
+            } else {
+                Err(done
+                    .failures
+                    .first()
+                    .map(|(_, error)| clone_transport_error(error))
+                    .unwrap_or(TransportError::TunnelClosed))
+            };
+            let _ = completion.send(result);
+            return Poll::Ready(surfaced);
+        }
+        index += 1;
+    }
+    if surfaced.is_empty() {
+        Poll::Pending
     } else {
-        Err(failures
-            .first()
-            .map(|(_, error)| clone_transport_error(error))
-            .unwrap_or(TransportError::TunnelClosed))
-    };
-    SendBatchOutcome { result, failures }
+        Poll::Ready(surfaced)
+    }
 }
 
 /// Whether a lane send error proves the member is gone. Congestion
 /// signals and per-packet rejections do not: the member may accept the
 /// next batch, and the pool must not shrink permanently under load.
 fn lane_failure_is_terminal(error: &TransportError) -> bool {
-    !matches!(
-        error,
+    match error {
         TransportError::SendTimeout
-            | TransportError::SendQueueFull
-            | TransportError::MalformedIpPacket
-            | TransportError::Http3DatagramTooLarge { .. }
-            | TransportError::InvalidVarint
-    )
+        | TransportError::SendQueueFull
+        | TransportError::MalformedIpPacket
+        | TransportError::Http3DatagramTooLarge { .. }
+        | TransportError::InvalidVarint => false,
+        _ => true,
+    }
 }
 
-/// `TransportError` is not `Clone`; the all-lanes-failed result only
-/// needs an equivalent error for the caller's reconnect decision while
-/// the originals retire their lanes.
+/// `TransportError` is not `Clone`; the all-lanes-failed result and the
+/// manager's retirement report only need an equivalent error while the
+/// originals stay with their batch.
 fn clone_transport_error(error: &TransportError) -> TransportError {
     match error {
         TransportError::TunnelClosed => TransportError::TunnelClosed,
         TransportError::SendTimeout => TransportError::SendTimeout,
         TransportError::SendQueueFull => TransportError::SendQueueFull,
+        TransportError::MalformedIpPacket => TransportError::MalformedIpPacket,
+        TransportError::InvalidVarint => TransportError::InvalidVarint,
         other => TransportError::Http3(format!("parallel member send failed: {other}")),
     }
 }

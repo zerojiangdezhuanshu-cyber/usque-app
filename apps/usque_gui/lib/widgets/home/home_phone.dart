@@ -53,10 +53,7 @@ class HomePhoneHeader extends StatelessWidget {
             child: ControllerSelector<(String, String)>(
               controller: controller,
               active: (app) => app.section == AppSection.home,
-              selector: (app) => (
-                app.strings.accountName(app.activeProfile),
-                app.strings.catalogId,
-              ),
+              selector: (app) => (app.homeAccountName, app.strings.catalogId),
               builder: (context, view) =>
                   _AccountChip(controller: controller, name: view.$1),
             ),
@@ -137,12 +134,12 @@ class HomeChainSummary extends StatelessWidget {
   const HomeChainSummary({
     required this.controller,
     required this.strings,
-    required this.onOpen,
+    this.onOpen,
     super.key,
   });
   final AppController controller;
   final AppStrings strings;
-  final VoidCallback onOpen;
+  final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) =>
@@ -170,7 +167,7 @@ class HomeChainSummary extends StatelessWidget {
           final scope = ChainScopePresentation.of(
             snapshot,
             app.networkSettings.state?.appliedProfile,
-            isAndroid: defaultTargetPlatform == TargetPlatform.android,
+            isAndroid: true,
           );
           return (
             show: homeStatus.showChainRow || !scope.isEmpty,
@@ -235,8 +232,14 @@ class HomeChainSummary extends StatelessWidget {
                           ],
                         ),
                       ),
-                      const SizedBox(width: UsqueSpace.xs),
-                      Icon(LucideIcons.chevronRightDir, size: 18, color: muted),
+                      if (onOpen != null) ...[
+                        const SizedBox(width: UsqueSpace.xs),
+                        Icon(
+                          LucideIcons.chevronRightDir,
+                          size: 18,
+                          color: muted,
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -432,18 +435,19 @@ class _OutputTag extends StatelessWidget {
 
 /// Always-visible current node / exit card (phone home). Reads only the
 /// engine snapshot: connected shows the real exit location + transport,
-/// otherwise an honest waiting line. Tapping opens the chain/proxy page.
+/// otherwise an honest waiting line. Status only; chain editing lives on
+/// the Proxy page.
 class HomeCurrentNodeCard extends StatelessWidget {
   const HomeCurrentNodeCard({
     required this.controller,
     required this.strings,
-    required this.onOpen,
+    this.onOpen,
     super.key,
   });
 
   final AppController controller;
   final AppStrings strings;
-  final VoidCallback onOpen;
+  final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) =>
@@ -528,8 +532,10 @@ class HomeCurrentNodeCard extends StatelessWidget {
                           : const [],
                     ),
                   ),
-                  const SizedBox(width: UsqueSpace.xs),
-                  Icon(LucideIcons.chevronRightDir, size: 18, color: muted),
+                  if (onOpen != null) ...[
+                    const SizedBox(width: UsqueSpace.xs),
+                    Icon(LucideIcons.chevronRightDir, size: 18, color: muted),
+                  ],
                 ],
               ),
             ),

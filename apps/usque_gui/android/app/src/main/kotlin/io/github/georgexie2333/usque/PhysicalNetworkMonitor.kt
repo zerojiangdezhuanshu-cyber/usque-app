@@ -5,11 +5,11 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
 import android.os.Handler
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -40,8 +40,7 @@ internal fun publishRecoveryNetworkSnapshot(
 
 /**
  * Tracks non-VPN physical networks, schedules reselection, and owns the underlying-network
- * generation counter used by the Rust engine. Selection ranking is delegated to the pure
- * [choosePhysicalNetwork] helper.
+ * generation counter used by the Rust engine. [PhysicalNetworkSelector] ranks candidates.
  */
 internal class PhysicalNetworkMonitor(
     private val mainHandler: Handler,
@@ -50,8 +49,7 @@ internal class PhysicalNetworkMonitor(
 ) {
     interface Listener {
         /**
-         * Called only when the selected underlying network or family mask actually changes.
-         * [generation] is the new network-restart generation after the bump.
+         * Reports the first observation and changes in network, family or scoped DNS.
          */
         fun onUnderlyingNetworkChanged(
             selectedNetwork: Network?,
@@ -60,15 +58,12 @@ internal class PhysicalNetworkMonitor(
         )
     }
 
-    private data class NetworkCandidate(
-        val capabilities: NetworkCapabilities? = null,
-        val linkProperties: LinkProperties? = null,
-        val blocked: Boolean = false,
-    )
-
-    private val availableNetworks = ConcurrentHashMap<Network, NetworkCandidate>()
+    private val selector = PhysicalNetworkSelector<Network, LinkProperties>({ it.networkHandle }, ::familyMask)
     private val underlyingNetwork = AtomicReference<Network?>(null)
     private val underlyingFamilyMask = AtomicInteger()
+
+    @Volatile
+    private var regionIpv6Available = false
     private val underlyingDnsServers = AtomicReference<List<InetAddress>>(emptyList())
     private val networkRestartGeneration = NetworkRestartGeneration()
     private val recoverySnapshot = AtomicReference(RecoveryNetworkSnapshot())
@@ -96,10 +91,12 @@ internal class PhysicalNetworkMonitor(
                 // a stable connection does not pay allNetworks +
                 // per-network binder IPC on the main thread every second
                 // for the life of the service.
-                mainHandler.postDelayed(
-                    this,
-                    periodicSelectionIntervalMillis(underlyingNetwork.get() != null),
-                )
+                if (connectivity != null) {
+                    mainHandler.postDelayed(
+                        this,
+                        periodicSelectionIntervalMillis(underlyingNetwork.get() != null),
+                    )
+                }
             }
         }
 
@@ -107,79 +104,43 @@ internal class PhysicalNetworkMonitor(
     // while the service was suspended. Exact-generation binding still checks it.
     @Suppress("DEPRECATION")
     private fun refreshCandidates(manager: ConnectivityManager) {
-        val current = runCatching { manager.allNetworks.toSet() }.getOrNull() ?: return
-        availableNetworks.keys.removeAll { it !in current }
-        for (network in current) {
-            val capabilities = runCatching { manager.getNetworkCapabilities(network) }.getOrNull()
-            val properties = runCatching { manager.getLinkProperties(network) }.getOrNull()
-            availableNetworks.compute(network) { _, previous ->
-                // A transient null from the binder must not erase known
-                // state: that excluded a healthy candidate for one beat
-                // and bumped the restart generation for nothing.
-                (previous ?: NetworkCandidate()).copy(
-                    capabilities = capabilities ?: previous?.capabilities,
-                    linkProperties = properties ?: previous?.linkProperties,
-                )
-            }
-        }
+        selector.refresh(
+            discover = { manager.allNetworks.toSet() },
+            score = { networkScore(manager.getNetworkCapabilities(it)) },
+        )
     }
 
     private val networkCallback =
         object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                availableNetworks.putIfAbsent(network, NetworkCandidate())
-                scheduleSelection()
+                updateCandidates { selector.available(network) }
             }
 
             override fun onCapabilitiesChanged(
                 network: Network,
                 networkCapabilities: NetworkCapabilities,
             ) {
-                // Signal-strength churn re-delivers equal capabilities
-                // many times a second on cellular; only a real change
-                // is worth a reselection.
-                if (updateCandidate(network) { it.copy(capabilities = networkCapabilities) }) {
-                    scheduleSelection()
-                }
+                updateCandidates { selector.capabilitiesChanged(network, networkScore(networkCapabilities)) }
             }
 
             override fun onLinkPropertiesChanged(
                 network: Network,
                 linkProperties: LinkProperties,
             ) {
-                if (updateCandidate(network) { it.copy(linkProperties = linkProperties) }) {
-                    scheduleSelection()
-                }
+                updateCandidates { selector.linkChanged(network, linkProperties) }
             }
 
             override fun onBlockedStatusChanged(
                 network: Network,
                 blocked: Boolean,
             ) {
-                if (updateCandidate(network) { it.copy(blocked = blocked) }) {
-                    scheduleSelection()
-                }
+                updateCandidates { selector.blockedChanged(network, blocked) }
             }
 
             override fun onLost(network: Network) {
-                availableNetworks.remove(network)
-                scheduleSelection()
+                updateCandidates { selector.lost(network) }
             }
         }
-
-    /** Applies [transform] atomically; returns true when the candidate changed. */
-    private fun updateCandidate(
-        network: Network,
-        transform: (NetworkCandidate) -> NetworkCandidate,
-    ): Boolean {
-        var changed = false
-        availableNetworks.compute(network) { _, previous ->
-            val next = transform(previous ?: NetworkCandidate())
-            changed = next != previous
-            next
-        }
-        return changed
-    }
 
     fun register(connectivityManager: ConnectivityManager) {
         val request =
@@ -188,7 +149,9 @@ internal class PhysicalNetworkMonitor(
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                 .build()
-        connectivityManager.registerNetworkCallback(request, networkCallback)
+        // Serialize callback updates with polling so an in-flight link read
+        // cannot overwrite a newer callback or resurrect a lost network.
+        connectivityManager.registerNetworkCallback(request, networkCallback, mainHandler)
         connectivity = connectivityManager
         mainHandler.removeCallbacks(periodicSelection)
         mainHandler.post(periodicSelection)
@@ -206,7 +169,8 @@ internal class PhysicalNetworkMonitor(
         // Drop every retained candidate/selection: a stale underlying
         // network must not satisfy awaitPhysicalNetwork or socket
         // binding after the monitor stops, nor leak into a re-register.
-        availableNetworks.clear()
+        selector.clear()
+        regionIpv6Available = false
         underlyingNetwork.set(null)
         underlyingFamilyMask.set(0)
         underlyingDnsServers.set(emptyList())
@@ -217,6 +181,8 @@ internal class PhysicalNetworkMonitor(
     fun underlyingNetwork(): Network? = underlyingNetwork.get()
 
     fun underlyingFamilyMask(): Int = underlyingFamilyMask.get()
+
+    fun hasRegionIpv6(): Boolean = regionIpv6Available
 
     fun underlyingDnsServers(): List<InetAddress> = underlyingDnsServers.get()
 
@@ -233,7 +199,9 @@ internal class PhysicalNetworkMonitor(
 
     fun networkForGeneration(generation: Long): Network? = generationNetworks.get(generation)
 
-    fun scheduleSelection() {
+    private inline fun updateCandidates(update: () -> Unit) {
+        if (connectivity == null) return
+        update()
         // Coalesce, never defer: removing and re-posting on every
         // callback let a flapping network push selection out
         // indefinitely (only the periodic sweep rescued it). A pending
@@ -279,45 +247,19 @@ internal class PhysicalNetworkMonitor(
             isCurrent()
     }
 
-    fun selectUnderlyingNetwork() {
-        val candidates =
-            availableNetworks.entries
-                .mapNotNull { (network, candidate) ->
-                    val capabilities = candidate.capabilities ?: return@mapNotNull null
-                    if (
-                        candidate.blocked ||
-                        !capabilities.hasCapability(
-                            NetworkCapabilities.NET_CAPABILITY_INTERNET,
-                        ) ||
-                        !capabilities.hasCapability(
-                            NetworkCapabilities.NET_CAPABILITY_NOT_VPN,
-                        )
-                    ) {
-                        return@mapNotNull null
-                    }
-                    val mask = familyMask(candidate.linkProperties)
-                    if (mask == 0) return@mapNotNull null
-                    network to
-                        PhysicalNetworkCandidate(
-                            handle = network.networkHandle,
-                            score = networkScore(capabilities),
-                            familyMask = mask,
-                        )
-                }
-        val current = underlyingNetwork.get()
+    private fun selectUnderlyingNetwork() {
+        val manager = connectivity ?: return
         val selection =
-            choosePhysicalNetwork(
-                currentHandle = current?.networkHandle,
-                candidates = candidates.map { it.second },
+            selector.choosePhysicalNetwork(
+                currentHandle = underlyingNetwork.get()?.networkHandle,
+                readLink = manager::getLinkProperties,
             )
-        val selectedNetwork =
-            candidates
-                .firstOrNull { it.second.handle == selection?.handle }
-                ?.first
+        val selectedNetwork = selection?.network
         val selectedFamilyMask = selection?.familyMask ?: 0
+        regionIpv6Available =
+            usableRegionIpv6(selectedFamilyMask, selection?.linkProperties?.linkAddresses?.map { it.address })
         val selectedDnsServers =
-            selectedNetwork
-                ?.let(availableNetworks::get)
+            selection
                 ?.linkProperties
                 ?.dnsServers
                 ?.distinctBy(::dnsServerKey)
@@ -327,7 +269,6 @@ internal class PhysicalNetworkMonitor(
         val previousNetwork = underlyingNetwork.getAndSet(selectedNetwork)
         val previousFamilyMask = underlyingFamilyMask.getAndSet(selectedFamilyMask)
         val previousDnsServers = underlyingDnsServers.getAndSet(selectedDnsServers)
-        // Single source of truth with unit tests: handle + family-mask comparison.
         val changedGeneration =
             networkRestartGeneration.bumpIfChanged(
                 hasUnderlyingSelectionChanged(
@@ -380,6 +321,18 @@ private fun dnsServerKey(address: InetAddress): String =
         else -> "${address.hostAddress}|0"
     }
 
+// Ordinary endpoint discovery can try both families when Android has not
+// reported link properties yet. A Smart preset needs a confirmed IPv6 path.
+internal fun usableRegionIpv6(
+    mask: Int,
+    addresses: List<InetAddress>?,
+): Boolean =
+    mask and FAMILY_IPV6 != 0 &&
+        addresses?.any {
+            it is Inet6Address && !it.isAnyLocalAddress && !it.isLinkLocalAddress &&
+                !it.isLoopbackAddress && !it.isMulticastAddress && !it.isSiteLocalAddress
+        } == true
+
 internal fun familyMask(linkProperties: LinkProperties?): Int {
     if (linkProperties == null) return FAMILY_IPV4 or FAMILY_IPV6
     var mask = 0
@@ -393,7 +346,27 @@ internal fun familyMask(linkProperties: LinkProperties?): Int {
     return mask
 }
 
-internal fun networkScore(capabilities: NetworkCapabilities): Int {
+// allNetworks can include a validated standby cellular network that ordinary
+// apps cannot bind yet. FOREGROUND describes the network, even with the screen
+// off. The service does not request CHANGE_NETWORK_STATE to use standby paths.
+internal inline fun isPhysicalNetworkEligible(
+    foreground: Boolean?,
+    hasCapability: (Int) -> Boolean,
+): Boolean =
+    foreground != false &&
+        hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+        hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+
+internal fun networkScore(capabilities: NetworkCapabilities?): Int? {
+    if (capabilities == null) return null
+    val foreground =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_FOREGROUND)
+        } else {
+            null
+        }
+    if (!isPhysicalNetworkEligible(foreground, capabilities::hasCapability)) return null
     var score =
         if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
             100

@@ -12,7 +12,6 @@ import 'package:usque/services/engine_client.dart'
     show MethodChannelEngineClient;
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/widgets/chain_current_connection.dart';
-import 'package:usque/widgets/home_desktop_controls.dart';
 
 import 'app_test.dart' show FakeEngineClient;
 import 'ui_workflow_test.dart' show workflowHost;
@@ -501,7 +500,7 @@ void main() {
     },
   );
 
-  for (final surface in ['current', 'desktop', 'mobile']) {
+  for (final surface in ['current', 'mobile']) {
     testWidgets(
       '$surface follows scope explanation placement across runtime changes',
       (tester) async {
@@ -538,10 +537,6 @@ void main() {
           'current' => ChainCurrentConnection(
             controller: app,
             configuredEnabled: true,
-          ),
-          'desktop' => HomeDesktopControls(
-            controller: app,
-            onOpenChainProxy: () {},
           ),
           _ => HomeScreen(controller: app),
         };

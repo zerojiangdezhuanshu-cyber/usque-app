@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:usque/models/app_models.dart';
 import 'package:usque/screens/settings_screen.dart';
-import 'package:usque/services/desktop_engine_client.dart';
+import 'support/desktop_engine_client.dart';
 import 'package:usque/services/engine_client.dart';
 import 'package:usque/state/app_controller.dart';
 
@@ -307,7 +307,7 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
-  for (final locale in [LocalePreference.english, LocalePreference.persian]) {
+  for (final locale in [LocalePreference.english, LocalePreference.japanese]) {
     testWidgets(
       'recent task switch supports 200% text, semantics and D-pad: ${locale.name}',
       (tester) async {

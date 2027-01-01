@@ -25,14 +25,14 @@ class _DeniedPermissionsEngine extends FakeEngineClient {
 Widget _host(AppController app, {required bool dark, double scale = 1}) {
   final locale = switch (app.localePreference) {
     LocalePreference.simplifiedChinese => const Locale('zh', 'CN'),
-    LocalePreference.persian => const Locale('fa'),
+    LocalePreference.japanese => const Locale('ja'),
     _ => const Locale('en'),
   };
   return MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: dark ? UsqueTheme.dark() : UsqueTheme.light(),
     locale: locale,
-    supportedLocales: const [Locale('en'), Locale('zh', 'CN'), Locale('fa')],
+    supportedLocales: const [Locale('en'), Locale('zh', 'CN'), Locale('ja')],
     localizationsDelegates: const [
       GlobalMaterialLocalizations.delegate,
       GlobalWidgetsLocalizations.delegate,
@@ -145,11 +145,11 @@ void main() {
     );
     _scene(
       scene,
-      'rtl_fa_dark',
+      'ja_dark',
       const Size(520, 900),
       true,
       1.5,
-      LocalePreference.persian,
+      LocalePreference.japanese,
       TargetPlatform.android,
     );
   }

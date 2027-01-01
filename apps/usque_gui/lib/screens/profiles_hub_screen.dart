@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/app_strings.dart';
 import '../core/chain_strings.dart';
+import '../core/country_strings.dart';
 import '../core/proton_strings.dart';
 import '../core/usque_theme.dart';
 import '../models/app_models.dart';
@@ -14,9 +15,10 @@ import '../models/scenarios.dart';
 import '../state/app_controller.dart';
 import '../widgets/chain_source_icon.dart';
 import '../widgets/common.dart';
-import '../widgets/desktop_shortcuts.dart';
 import '../widgets/endpoint_subscription_dialog.dart';
 import '../widgets/endpoint_subscriptions_view.dart';
+import '../widgets/exit_region.dart';
+import '../widgets/exit_region_explainer.dart';
 import '../widgets/profiles_status.dart';
 import '../widgets/proton_vpn_panel.dart' show loadCachedProtonServers;
 import '../widgets/usque_dialog.dart';
@@ -25,6 +27,7 @@ import '../widgets/zero_trust_endpoint_warning.dart';
 import 'profiles_screen.dart'
     show AccountsPage, AccountsScreen, AddAccountButton;
 import 'chain_proxy_screen.dart';
+import 'exit_region_screen.dart';
 import 'openvpn_buff_screen.dart';
 import 'scenario_editor_screen.dart';
 
@@ -47,21 +50,17 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
   Map<String, String> _exitNames = {};
   String? _labelsKey;
   int _labelGeneration = 0;
-  final Set<String> _expandedGroups = <String>{};
+  final Set<String> _expandedGroups = <String>{
+    'vpngate',
+    'proton',
+    'official',
+    'builtin',
+  };
 
   void _toggleGroup(String key) {
     setState(() {
       if (!_expandedGroups.remove(key)) _expandedGroups.add(key);
     });
-  }
-
-  void _openChain(ChainSource source) {
-    Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) =>
-            ChainProxyScreen(controller: app, initialSource: source),
-      ),
-    );
   }
 
   void _refreshExitNames() {
@@ -118,7 +117,6 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
       app.busy,
       app.lastError,
       app.lastNotice,
-      app.keychainAccessPending,
       app.snapshot.isConnected,
       app.chainLibraryRevision,
       app.section,
@@ -355,7 +353,9 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
     return [
       _SceneFact(
         icon: profile.chainEnabled ? LucideIcons.route : LucideIcons.globe,
-        label: profile.chainEnabled
+        label: profile.regionEnabled
+            ? regionLabel(strings, profile.exitRegion)
+            : profile.chainEnabled
             ? scenarioValueLabel(
                 strings,
                 scene.settings.values,
@@ -473,7 +473,9 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
                 : theme.colorScheme.onSurfaceVariant,
           ),
           child: ExcludeSemantics(
-            child: profile.chainEnabled
+            child: profile.regionEnabled
+                ? const Icon(LucideIcons.mapPin, size: 24)
+                : profile.chainEnabled
                 ? ChainSourceIcon(source: profile.chainSource)
                 : const Icon(LucideIcons.cloud, size: 24),
           ),
@@ -1036,19 +1038,14 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
     final subsCatalog = subs.catalog;
     final subsTab =
         subsSupported && app.profilesTab == ProfilesTab.subscriptions;
-    return PageShortcut(
-      activator: const SingleActivator(LogicalKeyboardKey.f5),
-      onInvoke: subsTab
-          ? (!subs.busy ? subs.refresh : null)
-          : (available && !scenes.busy ? scenes.refresh : null),
-      child: PageFrame(
+    return PageFrame(
         title: strings.get('profiles'),
         subtitle: strings.get('profiles_subtitle'),
         contentWidth: 880,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 预览顺序：场景 chips → 出口来源分组 → 自动尝试 →
+            // 预览顺序：场景 chips → 官方出口地区 → 自动尝试 →
             // 国家筛选/排列/达标四国分组 → 端点卡（后三段由内嵌
             // Buff 状态机渲染节点列表本体，见下方 embeddedConfig）。
             Wrap(
@@ -1080,9 +1077,9 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
               ],
             ),
             const SizedBox(height: 14),
-            // Exit-source groups on the 配置 page: expandable, every
-            // row opens the real chain editor for that source. The
-            // proxy page keeps its own chain entry unchanged.
+            // 出口来源分组（用户明确要求保留在配置页顶部）：
+            // VPN Gate、Proton VPN 两个可展开分组，真入口打开对应
+            // 链式来源编辑器（拉取/一键四国/筛选排行、选择服务器）。
             ContentGroup(
               title: '出口来源分组',
               children: [
@@ -1096,27 +1093,22 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
                     onToggle: () => _toggleGroup('vpngate'),
                     children: [
                       LinkRow(
+                        key: const ValueKey('profiles-vpngate-open'),
                         icon: LucideIcons.globe,
-                        title: '拉取 VPN Gate 节点',
-                        subtitle: '大陆可拉镜像竞速 · 缓存与离线快照兜底，列表不空白',
-                        onTap: () => _openChain(ChainSource.vpnGate),
-                      ),
-                      LinkRow(
-                        icon: LucideIcons.zap,
-                        title: '一键四国最优链式',
-                        subtitle: '日韩台港实测排行后自动分配，失败自动换备选',
-                        onTap: () => _openChain(ChainSource.vpnGate),
-                      ),
-                      LinkRow(
-                        icon: LucideIcons.listFilter,
-                        title: '筛选与排行',
-                        subtitle: '按国家分组 · 实测延迟排行 · 只认已发布 TCP/UDP',
-                        onTap: () => _openChain(ChainSource.vpnGate),
+                        title: 'VPN Gate 节点',
+                        subtitle: '拉取列表 · 一键四国 · 筛选与实测排行 · 设为链式出口',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => ChainProxyScreen(
+                              controller: app,
+                              initialSource: ChainSource.vpnGate,
+                            ),
+                          ),
+                        ),
                       ),
                     ],
                   ),
                 ),
-                const Divider(height: 1),
                 ContentSection(
                   padding: RowInsets.row,
                   child: ZeroGroupTile(
@@ -1127,16 +1119,48 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
                     onToggle: () => _toggleGroup('proton'),
                     children: [
                       LinkRow(
+                        key: const ValueKey('profiles-proton-open'),
                         icon: LucideIcons.shield,
-                        title: '选择 Proton 服务器',
-                        subtitle: '非官方托管标注 · 选择后作为 WARP 链式出口',
-                        onTap: () => _openChain(ChainSource.protonVpn),
+                        title: 'Proton VPN 服务器',
+                        subtitle: '账号/游客 · 按城市选择服务器 · 导入 .ovpn',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => ChainProxyScreen(
+                              controller: app,
+                              initialSource: ChainSource.protonVpn,
+                            ),
+                          ),
+                        ),
                       ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            // 官方：Usque 上游 WARP 出口地区，辅助节点按国家分组，
+            // 来源/国家/辅助数实时拉取不硬编码，跟随上游更新。
+            ContentGroup(
+              title: '官方',
+              children: [
+                ContentSection(
+                  padding: RowInsets.row,
+                  child: ZeroGroupTile(
+                    key: const ValueKey('profiles-official-group'),
+                    title: 'WARP 出口地区',
+                    subtitle: '辅助节点按国家 · 内置 IPv6 / Proton / VPN Gate · 建连后直连 WARP',
+                    expanded: _expandedGroups.contains('official'),
+                    onToggle: () => _toggleGroup('official'),
+                    children: [
                       LinkRow(
-                        icon: LucideIcons.fileUp,
-                        title: '导入 .ovpn / 自定义出口',
-                        subtitle: '批量导入 · 按国家自动分组 · 凭据在链式页填写',
-                        onTap: () => _openChain(ChainSource.openvpnCustom),
+                        icon: LucideIcons.globe,
+                        title: 'WARP 出口地区',
+                        subtitle: '选择国家或地区 · 手动辅助节点 · 来源管理',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => ExitRegionScreen(controller: app),
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -1147,7 +1171,25 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
             // 节点列表本体就在配置页：自动尝试卡、国家筛选、9 种
             // 排列、达标/四国分组、端点卡，复用 Buff 状态机探测与
             // 选择逻辑，不再只是跳 Buff 页的入口行。
-            OpenVpnBuffScreen(controller: app, embeddedConfig: true),
+            // 内置：现有四国端点探测/排列，来源独立不与官方混。
+            ContentGroup(
+              title: '内置',
+              children: [
+                ContentSection(
+                  padding: RowInsets.row,
+                  child: ZeroGroupTile(
+                    key: const ValueKey('profiles-builtin-group'),
+                    title: '四国 WARP 节点',
+                    subtitle: '日韩台港 trace 实测 · 探测后 9 种排列 · 手动选择',
+                    expanded: _expandedGroups.contains('builtin'),
+                    onToggle: () => _toggleGroup('builtin'),
+                    children: [
+                      OpenVpnBuffScreen(controller: app, embeddedConfig: true),
+                    ],
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 14),
             // 场景/账号/订阅管理保留在预览段之后，功能不删。
             ContentGroup(
@@ -1245,7 +1287,6 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
             ],
           ],
         ),
-      ),
     );
   }
 }
@@ -1517,7 +1558,35 @@ Future<bool> _previewAndUseScenario(
   bool canPresent() => app.section == section && (route?.isCurrent ?? true);
   final preview = await load();
   if (preview == null || !context.mounted || !canPresent()) return false;
+  final region = scenarioMap(preview.targetSettings['exit_region']);
+  final enablingRegion = region['enabled'] == true;
+  final appliedRegion = scenarioMap(preview.appliedSettings?['exit_region']);
+  final previousRegion = appliedRegion['enabled'] == true
+      ? ExitRegionSettings.fromMap(appliedRegion)
+      : app.activeProfile.exitRegion;
+  final leavingRegion = !enablingRegion && previousRegion?.enabled == true;
+  if (enablingRegion && app.engineCapabilities?.exitRegion != true) {
+    app.scenarios.previewUnavailable();
+    return false;
+  }
+  // Editing a scene does not activate it. Explain the sources when the
+  // user reviews the actual selection, including restore and quick use.
+  final explainSmart =
+      enablingRegion &&
+      needsSmartRegionNotice(app, ExitRegionSettings.fromMap(region));
+  final targetSettings = preview.targetSettings;
+  final targetChain = switch (targetSettings['chain_exit']) {
+    final Map<Object?, Object?> chain => ChainExitSettings.fromMap(chain),
+    _ => ChainExitSettings(
+      enabled: scenarioMap(targetSettings['vpn_gate'])['enabled'] == true,
+      source: ChainSource.vpnGate,
+    ),
+  };
+  final explainChain = needsChainNotice(app, app.activeProfile, targetChain);
   if (direct &&
+      !enablingRegion &&
+      !explainChain &&
+      !leavingRegion &&
       preview.applyKind == 'select' &&
       !preview.accountChanged &&
       !preview.killSwitchOutputRemoved &&
@@ -1525,27 +1594,41 @@ Future<bool> _previewAndUseScenario(
     final applied = await app.scenarios.activate(preview);
     if (applied && scene != null && context.mounted && canPresent()) {
       final strings = app.strings;
-      ScaffoldMessenger.maybeOf(context)
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            key: const ValueKey('scenario-switched'),
-            content: Text(
-              strings.get('scenario_switched').replaceAll('{name}', scene.name),
-            ),
-            action: app.scenarios.catalog?.canRestore == true
-                ? SnackBarAction(
-                    label: strings.get('undo'),
-                    onPressed: () {
-                      if (!context.mounted) return;
-                      unawaited(
-                        previewAndUseScenario(context, app, null, direct: true),
-                      );
-                    },
-                  )
-                : null,
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      if (messenger == null) return applied;
+      messenger.removeCurrentSnackBar();
+      final notice = messenger.showSnackBar(
+        SnackBar(
+          key: const ValueKey('scenario-switched'),
+          showCloseIcon: true,
+          persist: MediaQuery.accessibleNavigationOf(context),
+          duration: const Duration(seconds: 8),
+          content: Text(
+            strings.get('scenario_switched').replaceAll('{name}', scene.name),
           ),
-        );
+          action: app.scenarios.catalog?.canRestore == true
+              ? SnackBarAction(
+                  label: strings.get('undo'),
+                  onPressed: () {
+                    if (!context.mounted || !canPresent()) return;
+                    unawaited(
+                      previewAndUseScenario(context, app, null, direct: true),
+                    );
+                  },
+                )
+              : null,
+        ),
+      );
+      void dismissOnLeave() {
+        if (app.section == section && route?.isCurrent != false) return;
+        app.removeListener(dismissOnLeave);
+        if (messenger.mounted) notice.close();
+      }
+
+      app.addListener(dismissOnLeave);
+      unawaited(
+        notice.closed.whenComplete(() => app.removeListener(dismissOnLeave)),
+      );
     }
     return applied;
   }
@@ -1622,6 +1705,44 @@ Future<bool> _previewAndUseScenario(
               tone: impact.tone,
               message: strings.get(impact.key),
             ),
+            if (enablingRegion || leavingRegion) ...[
+              const SizedBox(height: 12),
+              WarningBanner(
+                title: strings.get('region_title'),
+                message: leavingRegion
+                    ? '${regionLabel(strings, previousRegion)} → ${strings.get('off')}'
+                    : [
+                        if (app.activeProfile.chainEnabled)
+                          replaceChainHint(strings),
+                        regionRuntimeHint(
+                          strings,
+                          app.activeProfile.copyWith(
+                            transport:
+                                switch (preview.targetSettings['transport']) {
+                                  'http2' => TransportPolicy.http2,
+                                  'http3' => TransportPolicy.http3,
+                                  _ => TransportPolicy.automatic,
+                                },
+                          ),
+                        ),
+                        if (region['direct'] == true)
+                          strings.get('region_direct_warning'),
+                      ].join('\n'),
+              ),
+            ],
+            // The first country exit explains, as everywhere else, that the
+            // session stays on WARP and what the temporary servers do.
+            if (explainSmart) ...[
+              const SizedBox(height: 12),
+              RegionExplainer(strings: strings, collapsible: false),
+            ],
+            if (explainChain) ...[
+              const SizedBox(height: 12),
+              HintText(
+                strings.get('exit_chain_notice'),
+                key: const ValueKey('scenario-chain-notice'),
+              ),
+            ],
             if (preview.killSwitchOutputRemoved) ...[
               const SizedBox(height: 12),
               WarningBanner(
@@ -1720,7 +1841,10 @@ Future<bool> _previewAndUseScenario(
       ],
     ),
   );
-  return confirmed == true ? app.scenarios.activate(preview) : false;
+  if (confirmed != true) return false;
+  if (explainSmart) unawaited(app.acknowledgeRegionNotice());
+  if (explainChain) unawaited(app.acknowledgeChainNotice());
+  return app.scenarios.activate(preview);
 }
 
 String scenarioFieldLabel(AppStrings strings, String field) =>
@@ -1755,12 +1879,14 @@ String scenarioFieldLabel(AppStrings strings, String field) =>
       'geo_direct_countries' => 'bypass_countries',
       'direct_dns' => 'nq_direct_dns',
       'warp_dns' => 'warp_dns_type',
+      'warp_ipv4_only' => 'warp_exit_ip',
       'dns_mode' ||
       'dns_servers' ||
       'proxy.dns_mode' ||
       'proxy.dns_servers' => 'dns',
       'proxy.system_proxy' => 'home_system_proxy',
       'vpn_gate' || 'chain_exit' => 'scenario_exit',
+      'exit_region' => 'region_title',
       _ => 'scenario_connection',
     });
 
@@ -1776,47 +1902,130 @@ const _managedScenarioFields = {
   'ip_policy',
   'vpn_gate',
   'chain_exit',
+  'exit_region',
 };
 
 final _protonNameCaches = Expando<_ScenarioProtonNames>();
 
 class _ScenarioProtonNames {
-  final requests = <String, Future<Map<String, String>>>{};
+  final _profiles = <String, _ProfileServerNames>{};
+
   Future<Map<String, String>> get(
     AppController app,
     String profileId,
     String revision,
+    Set<String> ids,
   ) {
-    final key = '$profileId:$revision:${app.chainLibraryRevision}';
-    final existing = requests[key];
-    if (existing != null) return existing;
-    while (requests.length >= 32) {
-      requests.remove(requests.keys.first);
+    final library = app.chainLibraryRevision;
+    final existing = _profiles.remove(profileId);
+    final entry =
+        existing != null &&
+            existing.revision == revision &&
+            existing.library == library
+        ? existing
+        : _ProfileServerNames(revision, library);
+    _profiles[profileId] = entry;
+    if (_profiles.length > 32) _profiles.remove(_profiles.keys.first);
+    return entry.lookup(
+      app,
+      profileId,
+      ids,
+      () =>
+          app.uiVisible &&
+          app.chainLibraryRevision == library &&
+          identical(_profiles[profileId], entry),
+    );
+  }
+}
+
+/// Share one paginated read per profile revision. Collect new misses for the
+/// next pass without changing the filter halfway through the current pass.
+class _ProfileServerNames {
+  _ProfileServerNames(this.revision, this.library);
+
+  static const _limit = 64;
+  final String revision;
+  final int library;
+  final _recent = <String, String>{};
+  final _waiting = <String>{};
+  Future<Set<String>>? _reading;
+
+  Future<Map<String, String>> lookup(
+    AppController app,
+    String profileId,
+    Set<String> ids,
+    bool Function() isCurrent,
+  ) async {
+    final names = <String, String>{};
+    final missing = ids.toSet();
+    void collect(Iterable<String> checked) {
+      for (final id in checked) {
+        if (!ids.contains(id)) continue;
+        missing.remove(id);
+        final key = 'proton:$profileId:$id';
+        final name = _recent.remove(id);
+        if (name == null) {
+          names.remove(key);
+        } else {
+          _recent[id] = name;
+          names[key] = name;
+        }
+      }
     }
-    final result = () async {
+
+    collect(ids.where(_recent.containsKey));
+    while (missing.isNotEmpty) {
+      if (!isCurrent()) return {};
+      for (final id in missing) {
+        if (_waiting.length >= _limit) break;
+        _waiting.add(id);
+      }
+      final checked = await (_reading ??= _read(app, profileId, isCurrent));
+      if (!isCurrent()) return {};
+      collect(checked);
+    }
+    return names;
+  }
+
+  Future<Set<String>> _read(
+    AppController app,
+    String profileId,
+    bool Function() isCurrent,
+  ) async {
+    // Revalidate retained names in the same snapshot as the new ones.
+    final ids = {..._recent.keys, ..._waiting};
+    _waiting.clear();
+    while (ids.length > _limit) {
+      ids.remove(ids.first);
+    }
+    try {
       final nodes = await loadCachedProtonServers(
         app,
         profileId,
-        isCurrent: () => app.uiVisible,
+        isCurrent: isCurrent,
+        selectedIds: ids,
       );
-      return <String, String>{
-        for (final node in nodes)
-          if (node['id'] is String && node['name'] is String)
-            'proton:$profileId:${node['id']}': node['name'] as String,
-      };
-    }();
-    requests[key] = result;
-    unawaited(
-      result.then<void>(
-        (value) {
-          if (value.isEmpty) requests.remove(key);
-        },
-        onError: (Object _) {
-          requests.remove(key);
-        },
-      ),
-    );
-    return result;
+      if (!isCurrent()) {
+        _waiting.clear();
+      } else {
+        final found = <String, String>{
+          for (final node in nodes)
+            if (node['id'] is String && node['name'] is String)
+              node['id'] as String: node['name'] as String,
+        };
+        _recent.clear();
+        for (final id in ids) {
+          if (found[id] case final name?) _recent[id] = name;
+        }
+      }
+      return ids;
+    } on Object {
+      _waiting.clear();
+      rethrow;
+    } finally {
+      _waiting.removeAll(ids);
+      _reading = null;
+    }
   }
 }
 
@@ -1837,19 +2046,33 @@ Future<Map<String, String>> scenarioExitNames(
   }
   final cache = _protonNameCaches[app] ??= _ScenarioProtonNames();
   final profiles = <String, String>{};
+  final serverIds = <String, Set<String>>{};
   for (final value in settings) {
-    final exit = scenarioMap(value['chain_exit']);
-    if (exit['source'] == 'proton_vpn' &&
-        exit['profile_id'] is String &&
-        exit['revision'] is String &&
-        exit['proton_server_id'] is String &&
-        (exit['proton_server_id'] as String).isNotEmpty) {
-      profiles[exit['profile_id'] as String] = exit['revision'] as String;
+    for (final exit in [
+      scenarioMap(value['chain_exit']),
+      scenarioMap(scenarioMap(value['exit_region'])['custom']),
+    ]) {
+      if (exit['source'] == 'proton_vpn' &&
+          exit['profile_id'] is String &&
+          exit['revision'] is String &&
+          exit['proton_server_id'] is String &&
+          (exit['proton_server_id'] as String).isNotEmpty) {
+        final id = exit['profile_id'] as String;
+        profiles[id] = exit['revision'] as String;
+        (serverIds[id] ??= <String>{}).add(exit['proton_server_id'] as String);
+      }
     }
   }
   for (final profile in profiles.entries) {
     try {
-      names.addAll(await cache.get(app, profile.key, profile.value));
+      names.addAll(
+        await cache.get(
+          app,
+          profile.key,
+          profile.value,
+          serverIds[profile.key]!,
+        ),
+      );
     } on Object {
       /* Keep a visible unavailable label; never show a raw server ID. */
     }
@@ -1914,6 +2137,21 @@ String scenarioValueLabel(
   } else {
     value = settings[field];
   }
+  if (field == 'exit_region') {
+    if (value is! Map || value['enabled'] != true) return strings.get('off');
+    final region = ExitRegionSettings.fromMap(value);
+    final name = exitNames[region.custom?.profileId];
+    return [
+      regionLabel(strings, region),
+      ?name,
+      if (region.custom?.protonServerId case final String id)
+        id.isEmpty
+            ? strings.proton('automatic_server')
+            : exitNames['proton:${region.custom!.profileId}:$id'] ??
+                  strings.get('not_available'),
+      if (region.direct) strings.get('region_direct'),
+    ].join(' · ');
+  }
   if (field == 'endpoint.subscription_id') {
     if (value == null) return strings.get('off');
     return subscriptionNames[value] ?? strings.get('not_available');
@@ -1934,7 +2172,12 @@ String scenarioValueLabel(
   if (value is Map) {
     if (field == 'chain_exit' || field == 'vpn_gate') {
       if (value['enabled'] != true) return strings.get('off');
-      if (field == 'vpn_gate') return 'VPN Gate';
+      if (field == 'vpn_gate') {
+        final country = VpnGateSettings.fromMap(value).country;
+        return country.isEmpty
+            ? 'VPN Gate'
+            : 'VPN Gate · ${strings.countryName(country)}';
+      }
       final source = value['source'] as String?;
       final label =
           ChainSource.values

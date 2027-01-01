@@ -34,7 +34,7 @@ class ControlServiceProcessTest {
         val service = UsqueVpnService::class.java.name
         // The :vpn process stays cached after the service stopped.
         assertTrue(ControlServiceProcess.serviceStopped(app, emptyList()))
-        assertTrue(ControlServiceProcess.serviceStopped(app, listOf(app to "$app.QuickSettingsTileService")))
+        assertTrue(ControlServiceProcess.serviceStopped(app, listOf(app to "$app.OtherService")))
         assertTrue(ControlServiceProcess.serviceStopped(app, listOf("other.app" to service)))
         assertFalse(ControlServiceProcess.serviceStopped(app, listOf(app to service)))
         // No listing proves nothing.
@@ -46,7 +46,7 @@ class ControlServiceProcessTest {
     fun onlyATrustworthyListWithoutTheServiceProcessProvesAbsence() {
         assertTrue(ControlServiceProcess.knownAbsent(app, listOf(app)))
         assertTrue(ControlServiceProcess.knownAbsent(app, listOf(app, "other.app:vpn", null)))
-        // The shared tile can keep the process alive without the VPN service.
+        // The cached :vpn process can stay alive without the VPN service.
         assertFalse(ControlServiceProcess.knownAbsent(app, listOf(app, "$app:vpn")))
         assertFalse(ControlServiceProcess.knownAbsent(app, null))
         assertFalse(ControlServiceProcess.knownAbsent(app, emptyList()))

@@ -11,7 +11,6 @@ import 'package:usque/core/usque_theme.dart';
 import 'package:usque/models/app_models.dart';
 import 'package:usque/screens/home_screen.dart';
 import 'package:usque/services/engine_client.dart';
-import 'package:usque/services/platform_shell_bridge.dart';
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/widgets/zero/zero_emotion.dart';
 
@@ -106,37 +105,6 @@ Future<void> _pumpHome(WidgetTester tester, AppController app) =>
         theme: UsqueTheme.light(),
         home: HomeScreen(controller: app),
       ),
-    );
-
-const _trayChannel = MethodChannel('io.github.georgexie2333.usque/engine');
-
-List<Map<Object?, Object?>> _attachTray(AppController app) {
-  final messenger =
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  final updates = <Map<Object?, Object?>>[];
-  messenger.setMockMethodCallHandler(_trayChannel, (call) async {
-    if (call.method == 'updateTrayState') {
-      updates.add(Map<Object?, Object?>.from(call.arguments as Map));
-    }
-    return null;
-  });
-  final bridge = PlatformShellBridge(app);
-  addTearDown(() {
-    bridge.dispose();
-    messenger.setMockMethodCallHandler(_trayChannel, null);
-  });
-  return updates;
-}
-
-Future<void> _toggleTray() => TestDefaultBinaryMessengerBinding
-    .instance
-    .defaultBinaryMessenger
-    .handlePlatformMessage(
-      _trayChannel.name,
-      const StandardMethodCodec().encodeMethodCall(
-        const MethodCall('trayCommand', 'toggle'),
-      ),
-      (_) {},
     );
 
 void main() {
@@ -578,39 +546,6 @@ void main() {
     },
   );
 
-  testWidgets(
-    'tray state and toggle agree during pending retry even if a stale Disconnected event arrives',
-    (tester) async {
-      final pending = Completer<EngineSnapshot>();
-      final engine = _RecoveryControlsEngine()..pendingRetry = pending;
-      final controller = await engine.openController();
-      final trayUpdates = _attachTray(controller);
-
-      controller.snapshot = const EngineSnapshot(
-        phase: ConnectionPhase.error,
-        errorCode: 'ENDPOINT_UNREACHABLE',
-        warning: 'error',
-      );
-      final retryFuture = controller.retry();
-      await tester.pump();
-
-      // Simulate a stale Disconnected event arriving while retry RPC is in flight.
-      engine.emit(const EngineSnapshot(phase: ConnectionPhase.disconnected));
-      await tester.pump();
-
-      expect(controller.hasPendingConnectionStart, isTrue);
-      expect(controller.connectionActionDisconnects, isTrue);
-      expect(trayUpdates, isNotEmpty);
-      expect(trayUpdates.last['connected'], isTrue);
-
-      await _toggleTray();
-      await tester.pump();
-      expect(engine.disconnectCalls, 1);
-
-      pending.complete(const EngineSnapshot(phase: ConnectionPhase.preparing));
-      await retryFuture;
-    },
-  );
 
   for (final reply in const [
     EngineSnapshot(phase: ConnectionPhase.preparing),
@@ -1233,14 +1168,13 @@ void main() {
     );
   }
 
-  for (final useTray in [false, true]) {
+  for (final _ in [false]) {
     testWidgets(
-      'an external stop clears its connection banner and ${useTray ? 'tray' : 'Home'} starts a new connection before the old reply',
+      'an external stop clears its connection banner and Home starts a new connection before the old reply',
       (tester) async {
         final engine = _RecoveryControlsEngine()
           ..pendingRetry = Completer<EngineSnapshot>();
         final app = await engine.openController();
-        final trayUpdates = _attachTray(app);
         await _pumpHome(tester, app);
         final old = app.retry();
         await tester.pump();
@@ -1259,13 +1193,7 @@ void main() {
         expect(tester.widget<ZeroConnectButton>(ring).actionLabel, 'Connect');
         expect(app.lastError, isNull);
         expect(app.connectionActionDisconnects, isFalse);
-        expect(trayUpdates.last['connected'], isFalse);
-        expect(trayUpdates.last['connection_enabled'], isTrue);
-        if (useTray) {
-          await _toggleTray();
-        } else {
-          await tester.tap(ring);
-        }
+        await tester.tap(ring);
         await tester.pump();
         engine.pendingRetry!.complete(
           const EngineSnapshot(phase: ConnectionPhase.preparing),
@@ -1278,47 +1206,4 @@ void main() {
     );
   }
 
-  testWidgets(
-    'cancelled macOS proxy restoration retains the Stop action through a legacy status poll',
-    (tester) async {
-      const permission = EngineException(
-        'SYSTEM_PROXY_PERMISSION_CANCELLED',
-        'restore permission cancelled',
-      );
-      final engine = _RecoveryControlsEngine()
-        ..snapshotReply = const EngineSnapshot(phase: ConnectionPhase.connected)
-        ..disconnectError = permission;
-      final app = await engine.openController();
-      await _pumpHome(tester, app);
-      final ring = find.byType(ZeroConnectButton);
-      await app.disconnect();
-      await tester.pump();
-      expect(app.lastError, app.strings.get('macos_proxy_permission'));
-      expect(
-        tester.widget<ZeroConnectButton>(ring).actionLabel,
-        'Retry disconnecting',
-      );
-      engine.snapshotReply = const EngineSnapshot(
-        phase: ConnectionPhase.error,
-        errorCode: 'PLATFORMSETUPFAILED',
-      );
-      await app.refreshSnapshot(silent: true);
-      await tester.pump();
-      expect(
-        tester.widget<ZeroConnectButton>(ring).actionLabel,
-        'Retry disconnecting',
-      );
-      engine.disconnectError = null;
-      await tester.tap(ring);
-      await tester.pumpAndSettle();
-      expect(engine.disconnectCalls, 2);
-      expect(engine.retryCalls, 0);
-      expect(app.snapshot.phase, ConnectionPhase.disconnected);
-      engine.connectError = permission;
-      await app.connectOrDisconnect();
-      await tester.pumpAndSettle();
-      expect(tester.widget<ZeroConnectButton>(ring).actionLabel, 'Retry');
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
-  );
 }

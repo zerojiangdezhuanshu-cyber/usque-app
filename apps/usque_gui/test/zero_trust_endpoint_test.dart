@@ -8,7 +8,7 @@ import 'package:usque/core/usque_theme.dart';
 import 'package:usque/models/app_models.dart';
 import 'package:usque/models/network_settings.dart';
 import 'package:usque/screens/advanced_settings_screen.dart';
-import 'package:usque/services/control_codec.dart';
+import 'support/control_codec.dart';
 import 'package:usque/widgets/zero_trust_endpoint_warning.dart';
 
 import 'endpoint_selection_test.dart'
@@ -420,7 +420,7 @@ void main() {
   for (final locale in [
     LocalePreference.english,
     LocalePreference.simplifiedChinese,
-    LocalePreference.persian,
+    LocalePreference.japanese,
   ]) {
     for (final landscape in [false, true]) {
       testWidgets(
@@ -447,9 +447,7 @@ void main() {
                     disableAnimations: true,
                   ),
                   child: Directionality(
-                    textDirection: locale == LocalePreference.persian
-                        ? TextDirection.rtl
-                        : TextDirection.ltr,
+                    textDirection: TextDirection.ltr,
                     child: child!,
                   ),
                 ),

@@ -13,9 +13,9 @@ import 'package:usque/core/l10n/countries.dart';
 import 'package:usque/core/l10n/diagnostics.dart';
 import 'package:usque/core/l10n/endpoint_presets.dart';
 import 'package:usque/core/l10n/endpoint_subscriptions.dart';
+import 'package:usque/core/l10n/exit_choice.dart';
+import 'package:usque/core/l10n/exit_region.dart';
 import 'package:usque/core/l10n/l4.dart';
-import 'package:usque/core/l10n/linux_desktop.dart';
-import 'package:usque/core/l10n/macos_desktop.dart';
 import 'package:usque/core/l10n/network_quality.dart';
 import 'package:usque/core/l10n/network_settings.dart';
 import 'package:usque/core/l10n/onboarding.dart';
@@ -23,10 +23,8 @@ import 'package:usque/core/l10n/proton.dart';
 import 'package:usque/core/l10n/scenarios.dart';
 import 'package:usque/core/l10n/tls_fingerprint.dart';
 import 'package:usque/core/l10n/ui_workflow.dart';
-import 'package:usque/core/l10n/update_check.dart';
 import 'package:usque/core/l10n/ux_refinements.dart';
 import 'package:usque/core/l10n/vpngate.dart';
-import 'package:usque/core/l10n/windows_recovery.dart';
 import 'package:usque/core/proton_strings.dart';
 import 'package:usque/core/warp_strings.dart';
 import 'package:usque/models/app_models.dart';
@@ -39,9 +37,9 @@ const _tables = {
   'diagnostics': kDiagnosticsCatalogs,
   'endpoint presets': kEndpointPresetCatalogs,
   'endpoint subscriptions': kEndpointSubscriptionCatalogs,
+  'exit choice': kExitChoiceCatalogs,
+  'exit region': kExitRegionCatalogs,
   'L4': kL4Catalogs,
-  'Linux': kLinuxDesktopCatalogs,
-  'macOS': kMacDesktopCatalogs,
   'network quality': kNetworkQualityCatalogs,
   'network settings': kNetworkSettingsCatalogs,
   'onboarding': kOnboardingCatalogs,
@@ -49,10 +47,8 @@ const _tables = {
   'scenarios': kScenarioCatalogs,
   'TLS fingerprint': kTlsFingerprintCatalogs,
   'workflow': kUiWorkflowCatalogs,
-  'update': kUpdateCheckCatalogs,
   'UX refinements': kUxRefinementCatalogs,
   'VPN Gate': kVpnGateCatalogs,
-  'Windows recovery': kWindowsRecoveryCatalogs,
 };
 
 // Compare all tokens, including ones not in the older fixed token list.
@@ -69,30 +65,8 @@ AppStrings _strings(String id) {
 }
 
 void main() {
-  test('all macOS catalogs resolve their own strings', () {
-    expect(kMacDesktopCatalogs.keys.toSet(), kCatalogs.keys.toSet());
-    for (final catalog in kMacDesktopCatalogs.entries) {
-      expect(catalog.value.keys.toSet(), kMacDesktopEn.keys.toSet());
-      for (final entry in catalog.value.entries) {
-        final label = '${catalog.key}.${entry.key}';
-        expect(entry.value.trim(), isNotEmpty, reason: label);
-        expect(
-          _placeholders(entry.value),
-          _placeholders(kMacDesktopEn[entry.key]!),
-        );
-        expect(
-          _strings(catalog.key).get(entry.key),
-          entry.value,
-          reason: label,
-        );
-        if (catalog.key.startsWith('zh_')) {
-          expect(entry.value, isNot(kMacDesktopEn[entry.key]), reason: label);
-        }
-      }
-    }
-  });
 
-  test('all 249 country names resolve in each of the 21 locales', () {
+  test('all 249 country names resolve in each locale', () {
     final codes = kIsoCountries.map((country) => country.code).toSet();
     expect(codes, hasLength(249));
     expect(kCountryCatalogs.keys.toSet(), kCatalogs.keys.toSet());
@@ -110,22 +84,23 @@ void main() {
     expect(_strings('zh_CN').countryName(' us '), '美国');
     expect(_strings('zh_HK').countryName('NZ'), '新西蘭');
     expect(_strings('zh_TW').countryName('NZ'), '紐西蘭');
-    expect(_strings('ar').countryName('US'), 'الولايات المتحدة');
+    expect(_strings('ja').countryName('US'), isNotEmpty);
+    expect(_strings('ko').countryName('US'), isNotEmpty);
     expect(
-      _strings('de').countryName('ZZ', fallback: 'Custom region'),
+      _strings('ja').countryName('ZZ', fallback: 'Custom region'),
       'Custom region',
     );
-    expect(_strings('de').countryName('ZZ'), 'ZZ');
+    expect(_strings('ja').countryName('ZZ'), 'ZZ');
     expect(
-      _strings('de').countryName(null),
-      _strings('de').get('gate_unknown_country'),
+      _strings('ja').countryName(null),
+      _strings('ja').get('gate_unknown_country'),
     );
   });
 
   for (final module in _tables.entries) {
-    test('${module.key}: all 21 locales have every key and placeholder', () {
+    test('${module.key}: all locales have every key and placeholder', () {
       expect(module.value.keys.toSet(), kCatalogs.keys.toSet());
-      expect(module.value, hasLength(21));
+      expect(module.value, hasLength(kCatalogs.length));
       final english = module.value['en']!;
       for (final locale in module.value.entries) {
         expect(
@@ -150,12 +125,7 @@ void main() {
     'Proton resolves its own locale without English or Simplified fallback',
     () {
       // These words are also spelled this way in the named target languages.
-      const sharedWords = {
-        'de': {'selected_server'},
-        'id': {'selected_server'},
-        'it': {'selected_server', 'password'},
-        'nl': {'selected_server'},
-      };
+      const sharedWords = <String, Set<String>>{};
       for (final locale in kProtonCatalogs.entries) {
         final strings = _strings(locale.key);
         expect(strings.catalogId, locale.key);
@@ -191,7 +161,7 @@ void main() {
     },
   );
 
-  test('WARP and adapter cleanup copy covers all locales', () {
+  test('WARP copy covers all locales', () {
     const keys = [
       'generate',
       'completed',
@@ -203,10 +173,8 @@ void main() {
       'registration_failed',
     ];
     expect(kWarpCatalogs.keys.toSet(), kCatalogs.keys.toSet());
-    expect(kWindowsAdapterCleanupCatalogs.keys.toSet(), kCatalogs.keys.toSet());
     for (final id in kCatalogs.keys) {
       expect(kWarpCatalogs[id], hasLength(keys.length));
-      expect(kWindowsAdapterCleanupCatalogs[id]!.trim(), isNotEmpty);
       for (var index = 0; index < keys.length; index++) {
         final value = kWarpCatalogs[id]![index];
         expect(value.trim(), isNotEmpty);
@@ -235,17 +203,23 @@ void main() {
           expect(value, isNot(_strings('en').get(key)), reason: '$id.$key');
         }
       }
-      expect(
-        _strings('vi').get('diag_check_transport_endpoint_pin'),
-        'Ghim điểm cuối',
-      );
-      expect(_strings('vi').get('endpoint_ipv4'), 'Điểm cuối IPv4');
-      expect(_strings('vi').get('endpoint_ipv6'), 'Điểm cuối IPv6');
+      expect(_strings('zh_CN').get('endpoint_ipv4'), isNot('endpoint_ipv4'));
     },
   );
 
+  test('the ended session notice names the Connect button', () {
+    for (final id in kCatalogs.keys) {
+      final strings = _strings(id);
+      expect(
+        strings.get('notice_session_ended'),
+        contains(strings.get('connect')),
+        reason: id,
+      );
+    }
+  });
+
   test(
-    'Android translatable strings and format arguments cover all 21 locales',
+    'Android translatable strings and format arguments cover all locales',
     () {
       final root = Directory('android/app/src/main/res');
       Map<String, String> read(String directory) => {
@@ -260,7 +234,6 @@ void main() {
       for (final id in kCatalogs.keys) {
         final directory = switch (id) {
           'en' => 'values',
-          'id' => 'values-in',
           'zh_CN' => 'values-zh-rCN',
           'zh_HK' => 'values-zh-rHK',
           'zh_TW' => 'values-zh-rTW',

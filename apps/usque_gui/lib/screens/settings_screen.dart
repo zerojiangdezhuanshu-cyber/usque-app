@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -7,12 +6,6 @@ import '../models/app_models.dart';
 import '../models/network_settings.dart';
 import '../state/app_controller.dart';
 import '../widgets/common.dart';
-import '../widgets/controller_selector.dart';
-import '../widgets/external_link.dart';
-import '../widgets/linux_service_section.dart';
-import '../widgets/macos_service_section.dart';
-import '../widgets/usque_dialog.dart';
-import '../widgets/zero/zero_design.dart';
 import '../widgets/zero_tools_section.dart';
 import 'about_screen.dart';
 import 'advanced_settings_screen.dart';
@@ -22,7 +15,6 @@ import 'openvpn_buff_screen.dart';
 import 'geo_direct_settings_screen.dart';
 import 'network_quality_screen.dart';
 import 'per_app_proxy_screen.dart';
-import 'professional_center_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({required this.controller, super.key});
@@ -35,15 +27,16 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _savingKillSwitch = false;
-  // Preview settings groups expand in place; default collapsed.
-  final Set<String> _expandedGroups = <String>{};
-
-  void _toggleGroup(String key) {
-    setState(() {
-      if (!_expandedGroups.remove(key)) _expandedGroups.add(key);
-    });
-  }
   AppController get controller => widget.controller;
+
+  Future<void> _savePreference(Future<bool> result) async {
+    if (await result || !mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(controller.strings.get('operation_failed'))),
+      );
+  }
 
   Future<void> _setKillSwitch(bool value) async {
     if (_savingKillSwitch || controller.networkShortcutsLocked) return;
@@ -61,11 +54,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final strings = controller.strings;
-    final bool android = defaultTargetPlatform == TargetPlatform.android;
-    final bool desktop =
-        defaultTargetPlatform == TargetPlatform.windows ||
-        defaultTargetPlatform == TargetPlatform.linux ||
-        defaultTargetPlatform == TargetPlatform.macOS;
     return PageFrame(
       title: strings.get('settings'),
       contentWidth: 880,
@@ -97,121 +85,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: PanelStack(
               spacing: 14,
               children: <Widget>[
-                // Preview settings head: debug categories + Buff presets
-                // as expandable groups whose rows open the real Buff
-                // page on the matching tab.
-                // Preview settings head card: 专业中心 / Buff first.
-                ContentGroup(
-                  title: '专业与优化',
-                  children: [
-                    LinkRow(
-                      icon: LucideIcons.sparkles,
-                      title: '专业中心',
-                      subtitle: '实测传输 / WARP / OpenVPN 值 · 健康 · 故障转移 · 路由测试 · DNS',
-                      onTap: () => _open(
-                        context,
-                        ProfessionalCenterScreen(controller: controller),
-                      ),
-                    ),
-                  ],
-                ),
-                ContentGroup(
-                  title: '调试分类',
-                  children: [
-                    ContentSection(
-                      padding: RowInsets.row,
-                      child: ZeroGroupTile(
-                        key: const ValueKey('settings-debug-group'),
-                        title: 'WARP调试 / Open调试',
-                        subtitle: '点按展开，选择要打开的调试页',
-                        expanded: _expandedGroups.contains('debug'),
-                        onToggle: () => _toggleGroup('debug'),
-                        children: [
-                          LinkRow(
-                            icon: LucideIcons.waypoints,
-                            title: 'WARP调试',
-                            subtitle: '四国节点探测 / 排列 / 手动选择 / 50ms 狩猎',
-                            onTap: () => _open(
-                              context,
-                              OpenVpnBuffScreen(
-                                controller: controller,
-                                initialTab: 0,
-                              ),
-                            ),
-                          ),
-                          LinkRow(
-                            icon: LucideIcons.activity,
-                            title: 'Open调试',
-                            subtitle: 'OpenVPN TCP/UDP 真优化 / 预设 / 冲突提醒',
-                            onTap: () => _open(
-                              context,
-                              OpenVpnBuffScreen(
-                                controller: controller,
-                                initialTab: 1,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                ContentGroup(
-                  title: 'Buff 预设',
-                  children: [
-                    ContentSection(
-                      padding: RowInsets.row,
-                      child: ZeroGroupTile(
-                        key: const ValueKey('settings-preset-group'),
-                        title: '速度 / 延迟 / 抗封锁 / 稳定 / 综合',
-                        subtitle: '五档通用预设，点按展开后进 Buff 页套用',
-                        expanded: _expandedGroups.contains('preset'),
-                        onToggle: () => _toggleGroup('preset'),
-                        children: [
-                          const SizedBox(height: 4),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              for (final label in const [
-                                '速度',
-                                '延迟',
-                                '抗封锁',
-                                '稳定',
-                                '综合',
-                              ])
-                                ActionChip(
-                                  label: Text(label),
-                                  onPressed: () => _open(
-                                    context,
-                                    OpenVpnBuffScreen(controller: controller),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '综合：全方面综合，一键套用速度 / 延迟 / 抗封锁 / 稳定的均衡组合；'
-                            '冲突项由你选择，生成配置时不兼容项自动跳过，不写假指令。',
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
                 ContentGroup(
                   title: strings.get('connection_protection_group'),
                   children: [
-                    if (controller.supportsMacosServiceMaintenance)
-                      MacosServiceSection(controller: controller),
-                    if (controller.supportsLinuxServiceMaintenance)
-                      LinuxServiceSection(controller: controller),
                     ContentSection(
                       padding: RowInsets.tile,
                       child: SwitchListTile(
@@ -233,15 +109,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         secondary: const Icon(LucideIcons.shieldCheck),
                         title: Text(strings.get('kill_switch')),
                         subtitle: Text(
-                          strings.get(
-                            android
-                                ? 'kill_switch_help_android'
-                                : defaultTargetPlatform ==
-                                          TargetPlatform.macOS &&
-                                      !controller.tunnelOutputSupported
-                                ? 'macos_kill_switch_unavailable'
-                                : 'kill_switch_help',
-                          ),
+                          strings.get('kill_switch_help_android'),
                         ),
                         value: controller.activeProfile.killSwitch,
                         onChanged:
@@ -251,9 +119,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             : _setKillSwitch,
                       ),
                     ),
-                    if (android)
-                      LinkRow(
-                        icon: LucideIcons.shield,
+                    LinkRow(
+                      icon: LucideIcons.shield,
                         title: strings.get('always_on_vpn'),
                         subtitle: strings.get('always_on_vpn_help'),
                         onTap: controller.openAlwaysOnVpnSettings,
@@ -281,27 +148,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         GeoDirectSettingsScreen(controller: controller),
                       ),
                     ),
-                    if (android)
-                      LinkRow(
+                    LinkRow(
                         icon: LucideIcons.layers3,
                         title: strings.get('per_app_proxy'),
                         subtitle: switch (controller.perAppProxy.mode) {
-                          PerAppMode.off => strings.get('per_app_proxy_off'),
-                          PerAppMode.include =>
-                            strings
-                                .get('per_app_proxy_on')
-                                .replaceAll(
-                                  '{count}',
-                                  '${controller.perAppProxy.packageNames.length}',
+                                PerAppMode.off => strings.get(
+                                  'per_app_proxy_off',
                                 ),
-                          PerAppMode.exclude =>
-                            strings
-                                .get('per_app_bypass_on')
-                                .replaceAll(
-                                  '{count}',
-                                  '${controller.perAppProxy.bypassPackageNames.length}',
-                                ),
-                        },
+                                PerAppMode.include =>
+                                  strings
+                                      .get('per_app_proxy_on')
+                                      .replaceAll(
+                                        '{count}',
+                                        '${controller.perAppProxy.packageNames.length}',
+                                      ),
+                                PerAppMode.exclude =>
+                                  strings
+                                      .get('per_app_bypass_on')
+                                      .replaceAll(
+                                        '{count}',
+                                        '${controller.perAppProxy.bypassPackageNames.length}',
+                                      ),
+                              },
                         onTap: () => _open(
                           context,
                           PerAppProxyScreen(controller: controller),
@@ -364,7 +232,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           semanticLabel: strings.get('theme'),
                           value: controller.themePreference,
                           values: ThemePreference.values,
-                          onChanged: controller.setTheme,
+                          onChanged: (value) =>
+                              _savePreference(controller.setTheme(value)),
                           labelOf: (value) => strings.get(switch (value) {
                             ThemePreference.system => 'theme_system',
                             ThemePreference.light => 'theme_light',
@@ -382,7 +251,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           semanticLabel: strings.get('language'),
                           value: controller.localePreference,
                           values: LocalePreference.pickerOrder,
-                          onChanged: controller.setLocale,
+                          onChanged: (value) =>
+                              _savePreference(controller.setLocale(value)),
                           labelOf: (value) =>
                               strings.get(value.languageLabelKey),
                         ),
@@ -394,17 +264,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         contentPadding: EdgeInsets.zero,
                         secondary: const Icon(LucideIcons.power),
                         title: Text(strings.get('start_on_boot')),
-                        subtitle: android
-                            ? Text(strings.get('start_on_boot_android'))
-                            : null,
+                        subtitle: Text(
+                          strings.get('start_on_boot_android'),
+                        ),
                         value: controller.startOnBoot,
                         onChanged: controller.setStartOnBoot,
                       ),
                     ),
-                    if (android)
-                      ContentSection(
-                        padding: RowInsets.tile,
-                        children: [
+                    ContentSection(
+                      padding: RowInsets.tile,
+                      children: [
                           SwitchListTile(
                             key: const ValueKey('settings-hide-recents'),
                             contentPadding: EdgeInsets.zero,
@@ -435,45 +304,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                         ],
                       ),
-                    if (desktop)
-                      ContentSection(
-                        padding: RowInsets.tile,
-                        child: SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          secondary: const Icon(LucideIcons.panelTopClose),
-                          title: Text(strings.get('close_to_tray')),
-                          subtitle: controller.trayAvailable
-                              ? null
-                              : Text(strings.get('linux_tray_unavailable')),
-                          value: controller.closeToTray,
-                          onChanged: controller.trayAvailable
-                              ? controller.setCloseToTray
-                              : null,
-                        ),
-                      ),
-                    if (android)
-                      LinkRow(
-                        icon: LucideIcons.panelTop,
-                        title: strings.get('add_quick_settings_tile'),
-                        subtitle: strings.get('add_quick_settings_tile_help'),
-                        onTap: controller.requestAddQuickSettingsTile,
-                      ),
                     ContentSection(
-                      padding: RowInsets.tile.copyWith(bottom: 12),
-                      children: <Widget>[
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          secondary: const Icon(LucideIcons.bell),
-                          title: Text(strings.get('check_updates')),
-                          subtitle: Text(
-                            strings.get('update_startup_description'),
-                          ),
-                          value: controller.updateChecksEnabled,
-                          onChanged: controller.setUpdateChecks,
-                        ),
-                        const SizedBox(height: 6),
-                        _UpdateActions(controller: controller),
-                      ],
+                      padding: RowInsets.tile,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(LucideIcons.info),
+                        title: Text(strings.get('app_version')),
+                      ),
                     ),
                     LinkRow(
                       key: const ValueKey('settings-about'),
@@ -613,8 +450,6 @@ class _ProducerCredits extends StatelessWidget {
   }
 }
 
-final RegExp _leadingV = RegExp(r'^v');
-
 void _open(BuildContext context, Widget page) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
@@ -674,262 +509,6 @@ Widget? _networkSettingsProblem(AppController controller) {
       ],
     ],
   );
-}
-
-class _UpdateActions extends StatelessWidget {
-  const _UpdateActions({required this.controller});
-
-  final AppController controller;
-
-  @override
-  Widget build(BuildContext context) =>
-      ControllerSelector<Object?>(
-        controller: controller,
-        active: (controller) =>
-            controller.section == AppSection.settings,
-        // Every field _build reads, as primitives: phase/result changes
-        // with unchanged byte counts previously left stale actions when
-        // the parent page selector deduped the same notification.
-        selector: (controller) => (
-          controller.strings.catalogId,
-          controller.updateDownloadedBytes,
-          controller.updateTotalBytes,
-          controller.busy,
-          controller.updateOperationActive,
-          controller.updatePhase,
-          controller.updateError,
-          controller.downloadedUpdatePath,
-          controller.updateResult?.available,
-          controller.updateResult?.version,
-          controller.updateResult?.releaseUrl,
-          controller.updateResult?.package?.variant,
-          controller.updateResult?.package?.size,
-          controller.updateResult?.package?.platform,
-        ),
-        builder: (context, _) => _build(context),
-      );
-
-  Widget _build(BuildContext context) {
-    final strings = controller.strings;
-    final UpdateCheckResult? update = controller.updateResult;
-    final UpdatePackage? package = update?.package;
-    final bool offerRelease =
-        update != null &&
-        update.available &&
-        (update.releaseUrl?.isNotEmpty ?? false);
-    final bool canDownload =
-        update?.available == true &&
-        package != null &&
-        (controller.updatePhase == UpdateOperationPhase.available ||
-            controller.updatePhase == UpdateOperationPhase.failed);
-    final bool canInstall =
-        controller.updatePhase == UpdateOperationPhase.ready &&
-        controller.downloadedUpdatePath != null;
-    final String? statusKey = switch (controller.updatePhase) {
-      UpdateOperationPhase.checking => 'update_checking',
-      UpdateOperationPhase.downloading => 'update_downloading',
-      UpdateOperationPhase.verifying => 'update_verifying',
-      UpdateOperationPhase.ready => 'update_ready',
-      UpdateOperationPhase.installing => 'update_installing',
-      _ => null,
-    };
-    final bool showProgress =
-        controller.updatePhase == UpdateOperationPhase.downloading ||
-        controller.updatePhase == UpdateOperationPhase.verifying;
-    final Widget actions = Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      alignment: WrapAlignment.end,
-      children: <Widget>[
-        OutlinedButton.icon(
-          onPressed: controller.busy || controller.updateOperationActive
-              ? null
-              : controller.checkForUpdates,
-          icon: const Icon(LucideIcons.refreshCw),
-          label: Text(strings.get('check_now')),
-        ),
-        if (canDownload)
-          FilledButton.icon(
-            onPressed: controller.downloadUpdate,
-            icon: const Icon(LucideIcons.download),
-            label: Text(
-              controller.updatePhase == UpdateOperationPhase.failed
-                  ? strings.get('retry')
-                  : strings.get('download'),
-            ),
-          ),
-        if (controller.updatePhase == UpdateOperationPhase.downloading)
-          OutlinedButton.icon(
-            onPressed: controller.cancelUpdateDownload,
-            icon: const Icon(LucideIcons.x),
-            label: Text(strings.get('cancel')),
-          ),
-        if (canInstall)
-          FilledButton.icon(
-            onPressed: () => _confirmInstall(context),
-            icon: const Icon(LucideIcons.rotateCw),
-            label: Text(
-              package?.platform == 'android'
-                  ? strings.get('update_install_android')
-                  : strings.get('update_restart_install'),
-            ),
-          ),
-        if (offerRelease)
-          FilledButton.tonalIcon(
-            onPressed: () =>
-                openExternalLink(context, strings, update.releaseUrl!),
-            icon: const Icon(LucideIcons.externalLink),
-            label: Text(strings.get('open_release')),
-          ),
-      ],
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        if (update?.available == true) ...<Widget>[
-          Row(
-            children: <Widget>[
-              Icon(
-                LucideIcons.packageCheck,
-                size: 20,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  <String>[
-                    'v${(update?.version ?? '').replaceFirst(_leadingV, '')}',
-                    if (package != null) package.variant,
-                    if (package != null) _formatUpdateBytes(package.size),
-                  ].join('  •  '),
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-              ),
-            ],
-          ),
-          if (package == null) ...<Widget>[
-            const SizedBox(height: 10),
-            WarningBanner(
-              title: strings.get('updates'),
-              message: strings.get('update_package_unavailable'),
-            ),
-          ],
-          const SizedBox(height: 12),
-        ],
-        if (statusKey != null) ...<Widget>[
-          Text(
-            strings.get(statusKey),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 8),
-        ],
-        if (showProgress) ...<Widget>[
-          Semantics(
-            label: strings.get(statusKey ?? 'update_downloading'),
-            value: controller.updateProgress == null
-                ? null
-                : '${(controller.updateProgress! * 100).round()}%',
-            child: LinearProgressIndicator(
-              value: controller.updatePhase == UpdateOperationPhase.downloading
-                  ? controller.updateProgress
-                  : null,
-            ),
-          ),
-          if (controller.updatePhase ==
-              UpdateOperationPhase.downloading) ...<Widget>[
-            const SizedBox(height: 6),
-            Text(
-              '${_formatUpdateBytes(controller.updateDownloadedBytes)} / '
-              '${_formatUpdateBytes(controller.updateTotalBytes)}',
-              textAlign: TextAlign.end,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-          const SizedBox(height: 12),
-        ],
-        if (controller.updateError case final message?) ...<Widget>[
-          WarningBanner(
-            title: strings.get('error_generic'),
-            message: message,
-            danger: true,
-          ),
-          const SizedBox(height: 12),
-        ],
-        LayoutBuilder(
-          builder: (context, constraints) {
-            // The installed version sits in the switch's text column, so the
-            // update actions always read against what is running now.
-            final version = Padding(
-              padding: const EdgeInsetsDirectional.only(
-                start: RowInsets.textIndent,
-              ),
-              child: Text(
-                strings.get('app_version'),
-                key: const ValueKey('settings-app-version'),
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontFeatures: UsqueTheme.tabularFigures,
-                ),
-              ),
-            );
-            if (constraints.maxWidth < 280 ||
-                MediaQuery.textScalerOf(context).scale(14) > 21) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[version, const SizedBox(height: 8), actions],
-              );
-            }
-            return Row(
-              children: <Widget>[
-                Expanded(child: version),
-                const SizedBox(width: 16),
-                Expanded(child: actions),
-              ],
-            );
-          },
-        ),
-      ],
-    );
-  }
-
-  Future<void> _confirmInstall(BuildContext context) async {
-    final strings = controller.strings;
-    final package = controller.updateResult?.package;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => UsqueDialog(
-        icon: LucideIcons.refreshCw,
-        title: strings.get('update_confirm_title'),
-        width: 430,
-        content: Text(strings.get('update_confirm_body')),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(strings.get('cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              package?.platform == 'android'
-                  ? strings.get('update_install_android')
-                  : strings.get('update_restart_install'),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (confirmed ?? false) await controller.installDownloadedUpdate();
-  }
-}
-
-String _formatUpdateBytes(int bytes) {
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KiB';
-  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB';
 }
 
 class _SettingRow extends StatelessWidget {

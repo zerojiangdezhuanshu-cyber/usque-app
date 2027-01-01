@@ -11,7 +11,6 @@ import '../core/usque_theme.dart';
 import '../models/app_models.dart';
 import '../services/engine_client.dart';
 import 'preview_engine.dart';
-import 'preview_update_downloader.dart';
 
 /// A separate development shell; production entry points do not import it.
 class PreviewApp extends StatefulWidget {
@@ -53,7 +52,6 @@ class _PreviewAppState extends State<PreviewApp> {
     await preferences.reload();
     await preferences.clear();
     await preferences.setBool('onboarding_complete', !onboarding);
-    await preferences.setBool('update_checks_enabled', false);
     if (!mounted) return;
     _engine = PreviewEngine(identityReady: !onboarding);
     _hasEngine = true;
@@ -89,7 +87,6 @@ class _PreviewAppState extends State<PreviewApp> {
       : UsqueBootstrap(
           key: ValueKey(_generation),
           engine: _engine,
-          updateDownloader: PreviewUpdateDownloader(_engine),
           builder: _buildPreview,
         );
 

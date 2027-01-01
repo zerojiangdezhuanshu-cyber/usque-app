@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -10,10 +9,8 @@ import '../models/app_models.dart';
 import '../state/app_controller.dart';
 import '../widgets/animated_index_stack.dart';
 import '../widgets/controller_selector.dart';
-import '../widgets/desktop_shortcuts.dart';
 import '../widgets/section_navigator.dart';
 import '../widgets/zero/zero_design.dart';
-import 'diagnostics_screen.dart';
 import 'home_screen.dart';
 import 'professional_center_screen.dart';
 import 'profiles_screen.dart';
@@ -96,7 +93,6 @@ class ShellScreen extends StatefulWidget {
 
 class _ShellScreenState extends State<ShellScreen> {
   AppController get controller => widget.controller;
-  final _proxySection = GlobalKey<ProxySectionState>();
   final _sectionNavigators = <AppSection, GlobalKey<SectionNavigatorState>>{
     AppSection.profiles: GlobalKey<SectionNavigatorState>(),
     AppSection.proxy: GlobalKey<SectionNavigatorState>(),
@@ -104,8 +100,6 @@ class _ShellScreenState extends State<ShellScreen> {
   };
   final _subpageOpen = <AppSection>{};
   bool _changingSection = false;
-  bool _openingChainProxy = false;
-  bool _openingDiagnostics = false;
   bool _openingProfessional = false;
   PageRoute<void>? _professionalRoute;
   bool _profilesNavigationScheduled = false;
@@ -132,9 +126,6 @@ class _ShellScreenState extends State<ShellScreen> {
     return page;
   }
 
-  void _openChainProxyFromHome() => unawaited(_openChainProxy());
-  void _openDiagnosticsFromHome() => unawaited(_openDiagnostics());
-
   void _nativeActionAvailabilityChanged() {
     if (_nativeActionNotificationScheduled) return;
     _nativeActionNotificationScheduled = true;
@@ -148,19 +139,11 @@ class _ShellScreenState extends State<ShellScreen> {
   bool _canRunNativeNetworkAction() =>
       mounted &&
       !_changingSection &&
-      routeChainIsCurrent(context) &&
+      (ModalRoute.of(context)?.isCurrent ?? true) &&
       (_sectionNavigators[controller.section]
               ?.currentState
               ?.nativeNetworkActionsAllowed ??
           true);
-
-  static const _sectionKeys = <LogicalKeyboardKey>[
-    LogicalKeyboardKey.digit1,
-    LogicalKeyboardKey.digit2,
-    LogicalKeyboardKey.digit3,
-    LogicalKeyboardKey.digit4,
-    LogicalKeyboardKey.digit5,
-  ];
 
   @override
   void initState() {
@@ -169,9 +152,6 @@ class _ShellScreenState extends State<ShellScreen> {
     controller.settingsNavigationRequests.addListener(_openNativeSettings);
     controller.addListener(_profilesRequested);
     _profilesRequested();
-    if (desktopShortcutsSupported) {
-      HardwareKeyboard.instance.addHandler(_handleShortcut);
-    }
   }
 
   @override
@@ -237,68 +217,13 @@ class _ShellScreenState extends State<ShellScreen> {
     }
     controller.settingsNavigationRequests.removeListener(_openNativeSettings);
     controller.removeListener(_profilesRequested);
-    if (desktopShortcutsSupported) {
-      HardwareKeyboard.instance.removeHandler(_handleShortcut);
-    }
     super.dispose();
   }
 
   void _openNativeSettings() {
-    if (mounted && routeChainIsCurrent(context)) {
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
       unawaited(_selectSection(AppSection.settings));
     }
-  }
-
-  /// Cmd/Ctrl+1–5 select a nav group; Escape and Alt+Left leave a subpage.
-  bool _handleShortcut(KeyEvent event) {
-    if (event is! KeyDownEvent || !mounted || !routeChainIsCurrent(context)) {
-      return false;
-    }
-    final keyboard = HardwareKeyboard.instance;
-    final key = event.logicalKey;
-    final mac = Theme.of(context).platform == TargetPlatform.macOS;
-    final primary = mac
-        ? keyboard.isMetaPressed && !keyboard.isControlPressed
-        : keyboard.isControlPressed && !keyboard.isMetaPressed;
-    if (mac &&
-        primary &&
-        key == LogicalKeyboardKey.comma &&
-        !keyboard.isAltPressed &&
-        !keyboard.isShiftPressed) {
-      _openNativeSettings();
-      return true;
-    }
-    final index = _sectionKeys.indexOf(key);
-    if (index >= 0 &&
-        primary &&
-        !keyboard.isAltPressed &&
-        !keyboard.isShiftPressed) {
-      if (index >= _ShellGroup.values.length) return false;
-      unawaited(_selectGroup(_ShellGroup.values[index]));
-      return true;
-    }
-    final back =
-        key == LogicalKeyboardKey.escape &&
-            !keyboard.isControlPressed &&
-            !keyboard.isAltPressed &&
-            !textInputHasFocus ||
-        key == LogicalKeyboardKey.arrowLeft &&
-            keyboard.isAltPressed &&
-            !keyboard.isControlPressed &&
-            !keyboard.isShiftPressed;
-    return back && _leaveSubpage();
-  }
-
-  /// Pops the current section's subpage through its unsaved-changes guard.
-  bool _leaveSubpage() {
-    final section = controller.section;
-    if (!_subpageOpen.contains(section)) return false;
-    final sectionNavigator = _sectionNavigators[section]?.currentState;
-    final navigator = sectionNavigator?.navigator;
-    // A popup on the section navigator handles Escape itself.
-    if (navigator == null || sectionNavigator!.popupOpen) return false;
-    unawaited(navigator.maybePop());
-    return true;
   }
 
   ValueChanged<bool> _onSubpageChanged(AppSection section) => (open) {
@@ -311,61 +236,6 @@ class _ShellScreenState extends State<ShellScreen> {
       }
     });
   };
-
-  Future<void> _openChainProxy() async {
-    if (_openingChainProxy) return;
-    _openingChainProxy = true;
-    final selectedController = controller;
-    try {
-      if (!await _selectSection(AppSection.proxy)) return;
-      // First visits mount lazily. Wait for the section's navigator and state
-      // before its subpage starts foreground work.
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted ||
-          controller != selectedController ||
-          controller.section != AppSection.proxy) {
-        return;
-      }
-      unawaited(_proxySection.currentState?.openChainProxy());
-    } finally {
-      _openingChainProxy = false;
-    }
-  }
-
-  /// Opens Diagnostics inside Settings, so desktop navigation stays visible
-  /// and Back returns to the Settings list, then starts a Standard run.
-  Future<void> _openDiagnostics() async {
-    if (_openingDiagnostics) return;
-    _openingDiagnostics = true;
-    final selectedController = controller;
-    try {
-      if (!await _selectSection(AppSection.settings)) return;
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted ||
-          controller != selectedController ||
-          controller.section != AppSection.settings) {
-        return;
-      }
-      final section = _sectionNavigators[AppSection.settings]?.currentState;
-      // An open Settings subpage keeps its unsaved-changes guard.
-      if (section == null || !await section.closeSubpages()) return;
-      final navigator = section.navigator;
-      if (!mounted || controller != selectedController || navigator == null) {
-        return;
-      }
-      startStandardDiagnostics(controller);
-      unawaited(
-        navigator.push<void>(
-          MaterialPageRoute<void>(
-            settings: const RouteSettings(name: '/settings/diagnostics'),
-            builder: (_) => DiagnosticsScreen(controller: controller),
-          ),
-        ),
-      );
-    } finally {
-      _openingDiagnostics = false;
-    }
-  }
 
   /// The nav group the selected pill should show. 专业 and 设置 share the
   /// settings section; the tracked professional route tells them apart.
@@ -385,10 +255,10 @@ class _ShellScreenState extends State<ShellScreen> {
       ? _openProfessional()
       : _selectSection(group.section);
 
-  /// Opens the existing ProfessionalCenterScreen inside Settings (same
-  /// pattern as Diagnostics), promoted to a top-level nav group. Leaving
-  /// via any other group goes through the usual subpage guard; Back returns
-  /// to the Settings root with the pill back on 设置.
+  /// Opens ProfessionalCenterScreen as the top-level 专业 nav group. It is
+  /// pushed on the Settings section navigator so leaving via any other group
+  /// goes through the usual subpage guard; Back returns to the Settings root
+  /// with the pill back on 设置.
   Future<bool> _openProfessional() async {
     if (_professionalRoute?.isCurrent ?? false) return true;
     if (_openingProfessional) return false;
@@ -433,10 +303,10 @@ class _ShellScreenState extends State<ShellScreen> {
     bool openAccounts = false,
     bool openSubscriptions = false,
   }) async {
-    // An explicit rail/keyboard action supersedes an unhandled launch request.
+    // An explicit navigation action supersedes an unhandled launch request.
     controller.takeProfilesDestination();
     if (_changingSection) return false;
-    // A repeated shortcut or tap must not recreate the current account page.
+    // A repeated tap must not recreate the current account page.
     if (openAccounts &&
         controller.section == AppSection.profiles &&
         _accountsRoute?.isCurrent == true) {
@@ -615,8 +485,6 @@ class _ShellScreenState extends State<ShellScreen> {
             () => HomeScreen(
               key: const ValueKey<String>('home-page'),
               controller: controller,
-              onOpenChainProxy: _openChainProxyFromHome,
-              onOpenDiagnostics: _openDiagnosticsFromHome,
             ),
           ),
           _cachedPage(
@@ -639,7 +507,6 @@ class _ShellScreenState extends State<ShellScreen> {
             AppSection.proxy,
             (controller, view.catalogId, section == AppSection.proxy),
             () => ProxySection(
-            key: _proxySection,
             navigatorKey: _sectionNavigators[AppSection.proxy]!,
             controller: controller,
             active: section == AppSection.proxy,
@@ -662,19 +529,12 @@ class _ShellScreenState extends State<ShellScreen> {
                     ThemePreference theme,
                     LocalePreference locale,
                     bool startOnBoot,
-                    bool closeToTray,
-                    bool trayAvailable,
                     bool hideFromRecents,
                     bool hideFromRecentsKnown,
                     bool hideFromRecentsBusy,
                     bool recentsSettingsError,
                     bool tunnelOutputSupported,
                     bool networkQualitySupported,
-                    bool updateChecksEnabled,
-                    UpdateCheckResult? updateResult,
-                    UpdateOperationPhase updatePhase,
-                    String? updateError,
-                    String? downloadedUpdatePath,
                     bool busy,
                     String? error,
                     String? notice,
@@ -698,7 +558,6 @@ class _ShellScreenState extends State<ShellScreen> {
                     int perAppBypassed,
                     bool canRefreshRecents,
                     bool canSetHideFromRecents,
-                    bool macosServiceBusy,
                     bool onboardingComplete,
                     int onboardingStep,
                   })
@@ -715,8 +574,6 @@ class _ShellScreenState extends State<ShellScreen> {
                     theme: controller.themePreference,
                     locale: controller.localePreference,
                     startOnBoot: controller.startOnBoot,
-                    closeToTray: controller.closeToTray,
-                    trayAvailable: controller.trayAvailable,
                     hideFromRecents: controller.hideFromRecents,
                     hideFromRecentsKnown: controller.hideFromRecentsKnown,
                     hideFromRecentsBusy: controller.hideFromRecentsBusy,
@@ -724,14 +581,6 @@ class _ShellScreenState extends State<ShellScreen> {
                     tunnelOutputSupported: controller.tunnelOutputSupported,
                     networkQualitySupported:
                         controller.engineCapabilities?.networkQuality ?? false,
-                    updateChecksEnabled: controller.updateChecksEnabled,
-                    updateResult: controller.updateResult,
-                    updatePhase: controller.updatePhase,
-                    // Download byte counts live in _UpdateActions' own
-                    // selector: per-percent progress must not rebuild the
-                    // whole settings page.
-                    updateError: controller.updateError,
-                    downloadedUpdatePath: controller.downloadedUpdatePath,
                     busy: controller.busy,
                     error: controller.lastError,
                     notice: controller.lastNotice,
@@ -761,7 +610,6 @@ class _ShellScreenState extends State<ShellScreen> {
                         controller.perAppProxy.bypassPackageNames.length,
                     canRefreshRecents: controller.canRefreshRecents,
                     canSetHideFromRecents: controller.canSetHideFromRecents,
-                    macosServiceBusy: controller.macosServiceBusy,
                     onboardingComplete: controller.onboardingComplete,
                     onboardingStep: controller.onboardingStep,
                     );
@@ -848,14 +696,7 @@ class _ShellScreenState extends State<ShellScreen> {
                       ),
                     ),
             );
-            if (!desktopShortcutsSupported) return scaffold;
-            return Listener(
-              behavior: HitTestBehavior.translucent,
-              onPointerDown: (event) {
-                if (event.buttons & kBackMouseButton != 0) _leaveSubpage();
-              },
-              child: scaffold,
-            );
+            return scaffold;
           },
         );
       },

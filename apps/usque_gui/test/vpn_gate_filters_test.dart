@@ -63,10 +63,7 @@ void main() {
         for (final width in [880.0, 580.0, 358.0]) {
           for (final scale in [1.0, 2.0]) {
             final strings = AppStrings(locale);
-            final rtl = [
-              LocalePreference.arabic,
-              LocalePreference.persian,
-            ].contains(locale);
+            const rtl = false;
             await tester.pumpWidget(
               MaterialApp(
                 theme: scale == 1 ? UsqueTheme.light() : UsqueTheme.dark(),

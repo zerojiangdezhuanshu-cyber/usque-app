@@ -8,7 +8,6 @@ import '../models/app_models.dart';
 import '../models/endpoint_subscriptions.dart';
 import 'common.dart';
 import 'endpoint_fields.dart';
-import 'tv_text_input.dart';
 import 'zero_trust_endpoint_warning.dart';
 
 /// A pure scene draft. It has no controller, engine or global save operation.
@@ -321,9 +320,10 @@ class ScenarioEndpointEditorState extends State<ScenarioEndpointEditor> {
       TextEditingController controller,
       InternetAddressType type,
       String key,
-    ) => tvTextFormField(
+    ) => TextFormField(
       key: ValueKey('scenario-$key'),
       controller: controller,
+      textDirection: TextDirection.ltr,
       focusNode: type == InternetAddressType.IPv4 ? _v4Focus : null,
       enabled: widget.enabled,
       readOnly: _managed && !_unlocked,
@@ -379,7 +379,7 @@ class ScenarioEndpointEditorState extends State<ScenarioEndpointEditor> {
       fields: ResponsiveEndpointFields(
         children: [
           if (_usingPreset)
-            tvTextFormField(
+            TextFormField(
               initialValue: _savedV4,
               readOnly: true,
               decoration: InputDecoration(
@@ -391,9 +391,10 @@ class ScenarioEndpointEditorState extends State<ScenarioEndpointEditor> {
           if (addresses)
             address(_v6, InternetAddressType.IPv6, 'endpoint_ipv6'),
           if (!_usingSubscription)
-            tvTextFormField(
+            TextFormField(
               key: const ValueKey('scenario-endpoint-port'),
               controller: _port,
+              textDirection: TextDirection.ltr,
               enabled: widget.enabled,
               onChanged: (_) => _emit(),
               keyboardType: TextInputType.number,
@@ -407,7 +408,7 @@ class ScenarioEndpointEditorState extends State<ScenarioEndpointEditor> {
               },
             ),
           if (widget.value.dataPlane == DataPlaneMode.l4Proxy)
-            tvTextFormField(
+            TextFormField(
               key: ValueKey(_managed),
               readOnly: true,
               initialValue: _managed
@@ -420,9 +421,10 @@ class ScenarioEndpointEditorState extends State<ScenarioEndpointEditor> {
               ),
             )
           else
-            tvTextFormField(
+            TextFormField(
               key: const ValueKey('scenario-endpoint-sni'),
               controller: _sni,
+              textDirection: TextDirection.ltr,
               enabled: widget.enabled,
               onChanged: (_) => _emit(),
               keyboardType: TextInputType.url,

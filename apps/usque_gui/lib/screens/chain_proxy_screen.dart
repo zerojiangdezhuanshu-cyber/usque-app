@@ -13,14 +13,15 @@ import '../models/app_models.dart';
 import '../models/chain_country_group.dart';
 import '../services/engine_client.dart';
 import '../state/app_controller.dart';
+import '../state/exit_choice.dart';
 import '../state/scenario_gate_leases.dart';
 import '../widgets/chain_current_connection.dart';
 import '../widgets/chain_editor_layout.dart';
 import '../widgets/chain_source_picker.dart';
 import '../widgets/common.dart';
+import '../widgets/exit_region.dart';
 import '../widgets/proton_vpn_panel.dart';
 import '../widgets/save_changes_bar.dart';
-import '../widgets/tv_text_input.dart';
 import '../widgets/unsaved_changes_guard.dart';
 import '../widgets/usque_dialog.dart';
 import '../widgets/warp_wireguard_panel.dart';
@@ -37,6 +38,8 @@ class ChainProxyScreen extends StatefulWidget {
     this.draftProfile,
     this.onDraftSelected,
     this.preparedGateDraft,
+    this.regionHelper = false,
+    this.onRegionServer,
     this.onDraftGateLease,
     this.initialSource,
     super.key,
@@ -53,6 +56,12 @@ class ChainProxyScreen extends StatefulWidget {
   /// An unsaved VPN Gate selection whose temporary reference the scene owns.
   /// Nested edits borrow it and must not release it when cancelled.
   final ScenarioGateLease? preparedGateDraft;
+  final bool regionHelper;
+  final ValueChanged<VpnGateServer?>? onRegionServer;
+
+  /// Source shown first when opened from a source-specific entry
+  /// (配置页 VPN Gate / Proton VPN 分组); null keeps the stored source.
+  final ChainSource? initialSource;
 
   /// Reports the exact temporary reference handed to the parent immediately
   /// before [onDraftSelected]. A borrowed reference is retained even when its
@@ -152,6 +161,7 @@ class _ChainProxyScreenState extends State<ChainProxyScreen> {
         .firstOrNull;
     if (_sameGateLease(_retainedGate, lease)) _retainedGate = null;
     _acceptedGate = null;
+    widget.onRegionServer?.call(_gateServer);
     widget.onDraftGateLease?.call(lease);
     widget.onDraftSelected!(selected);
   }
@@ -217,12 +227,20 @@ class _ChainProxyScreenState extends State<ChainProxyScreen> {
 
   void _switch(ChainSource? source) {
     if (source == null || source == _source) return;
+    if (widget.regionHelper &&
+        source != ChainSource.vpnGate &&
+        !ExitRegionSettings.sources.contains(source)) {
+      return;
+    }
     setState(() => _source = source);
   }
 
   /// Moves an import to the source its text belongs to and reopens it there.
   void _switchWithImport(ChainSource source, _CarriedImport carried) {
-    if (source == _source) return;
+    if (source == _source ||
+        widget.regionHelper && !ExitRegionSettings.sources.contains(source)) {
+      return;
+    }
     setState(() {
       _source = source;
       _carried = carried;
@@ -234,13 +252,16 @@ class _ChainProxyScreenState extends State<ChainProxyScreen> {
     if (_source == ChainSource.vpnGate) {
       return VpnGateChainEditor(
         controller: _app,
+        downloadOnFirstVisit: !widget.regionHelper,
+        // A region helper is always one known server.
+        allowCountry: !widget.regionHelper,
         active: widget.active,
         now: widget.now,
         leaveGuardKey: _guard,
         chainPageBuilder: _buildPage,
         initialDraft: _gateDraft?.copyWith(enabled: _enabled),
         initialServer: _gateServer,
-        initialEnabled: _enabled,
+        initialEnabled: widget.regionHelper ? true : _enabled,
         onDraftChanged: _retainGate,
         otherPending: _otherPending(ChainSource.vpnGate),
         draftProfile: widget.draftProfile,
@@ -262,6 +283,7 @@ class _ChainProxyScreenState extends State<ChainProxyScreen> {
       source: _source,
       pageBuilder: _buildPage,
       guard: _guard,
+      regionHelper: widget.regionHelper,
       initialDraft: _initialDraft(_source),
       onDraftChanged: _retain,
       otherPending: _otherPending(_source),
@@ -280,8 +302,12 @@ class _ChainProxyScreenState extends State<ChainProxyScreen> {
     required List<Widget> slivers,
     Widget? warning,
   }) => SubPage(
-    title: _app.strings.chain('title'),
-    subtitle: widget.draftProfile == null
+    title: widget.regionHelper
+        ? _app.strings.get('region_helper')
+        : _app.strings.chain('title'),
+    subtitle: widget.regionHelper
+        ? _app.strings.get('region_intro')
+        : widget.draftProfile == null
         ? _app.strings.chain('subtitle')
         : _app.strings.get('scenario_library_hint'),
     backLabel: _app.strings.get('back'),
@@ -314,21 +340,22 @@ class _ChainProxyScreenState extends State<ChainProxyScreen> {
           child: PanelStack(
             spacing: 14,
             children: [
-              RowTileTheme(
-                child: SwitchListTile.adaptive(
-                  key: ValueKey(
-                    _source == ChainSource.vpnGate
-                        ? 'vpn-gate-toggle'
-                        : 'chain-proxy-toggle',
+              if (!widget.regionHelper)
+                RowTileTheme(
+                  child: SwitchListTile.adaptive(
+                    key: ValueKey(
+                      _source == ChainSource.vpnGate
+                          ? 'vpn-gate-toggle'
+                          : 'chain-proxy-toggle',
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                    secondary: const Icon(LucideIcons.link),
+                    title: Text(_app.strings.chain('enable')),
+                    subtitle: Text(_app.strings.chain('scope')),
+                    value: enabled,
+                    onChanged: onEnabledChanged,
                   ),
-                  contentPadding: EdgeInsets.zero,
-                  secondary: const Icon(LucideIcons.link),
-                  title: Text(_app.strings.chain('enable')),
-                  subtitle: Text(_app.strings.chain('scope')),
-                  value: enabled,
-                  onChanged: onEnabledChanged,
                 ),
-              ),
               // The running exit comes before browsing, so a failure stays
               // in view whichever source is open below.
               if (widget.draftProfile == null)
@@ -339,6 +366,7 @@ class _ChainProxyScreenState extends State<ChainProxyScreen> {
               ChainSourcePicker(
                 controller: _app,
                 source: _source,
+                regionHelper: widget.regionHelper,
                 onChanged: _switch,
               ),
               ?warning,
@@ -369,6 +397,7 @@ class _CustomChainEditor extends StatefulWidget {
     required this.pageBuilder,
     required this.guard,
     required this.initialDraft,
+    required this.regionHelper,
     required this.onDraftChanged,
     required this.otherPending,
     required this.onSwitchWithImport,
@@ -383,6 +412,7 @@ class _CustomChainEditor extends StatefulWidget {
   final ChainPageBuilder pageBuilder;
   final GlobalKey<UnsavedChangesGuardState> guard;
   final ChainExitSettings initialDraft;
+  final bool regionHelper;
   final ValueChanged<ChainExitSettings> onDraftChanged;
   final bool otherPending;
   final _CarriedImport? carriedImport;
@@ -618,7 +648,11 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
   Future<void> _addProxy() async {
     final outcome = await showDialog<_ImportOutcome>(
       context: context,
-      builder: (_) => _ProxyDialog(controller: _app, source: widget.source),
+      builder: (_) => _ProxyDialog(
+        controller: _app,
+        source: widget.source,
+        regionHelper: widget.regionHelper,
+      ),
     );
     if (mounted) await _finishImport(outcome);
   }
@@ -759,13 +793,22 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
       setState(() => _saving = false);
       return;
     }
+    final choice = ChainExit(
+      target,
+      dataPlane: switchMode ? DataPlaneMode.connectIp : null,
+    );
+    if (!await confirmExitChoice(context, _app, latest, choice) ||
+        !mounted ||
+        _app.connectionIntent != intent ||
+        !sameExitInputs(_app.activeProfile, latest)) {
+      if (mounted) setState(() => _saving = false);
+      return;
+    }
+    acknowledgeExitChoice(_app, latest, choice);
+    final change = exitChange(latest, choice);
     final saved = await _app.saveNetwork(
-      latest.copyWith(
-        chainExit: target,
-        vpnGate: latest.vpnGate.copyWith(enabled: false),
-        dataPlane: switchMode ? DataPlaneMode.connectIp : latest.dataPlane,
-      ),
-      changedFields: ['chain_exit', 'vpn_gate', if (switchMode) 'data_plane'],
+      change.profile,
+      changedFields: change.fields,
     );
     if (!mounted) return;
     setState(() {
@@ -839,7 +882,7 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
           subtitle: profile.name,
           content: action == 'remove'
               ? Text(strings.chain('delete_confirm'))
-              : tvTextField(
+              : TextField(
                   controller: name,
                   maxLength: 64,
                   autofocus: true,
@@ -906,7 +949,8 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
       setState(() => _error = _app.strings.proton('profile_in_use'));
       return false;
     }
-    if (ids.contains(_app.snapshot.chainExit.currentProfile?.id)) {
+    if (ids.contains(_app.snapshot.chainExit.currentProfile?.id) ||
+        ids.contains(_app.activeProfile.exitRegion?.custom?.profileId)) {
       setState(() => _error = _app.strings.proton('profile_in_use'));
       return false;
     }
@@ -1403,6 +1447,11 @@ class _CustomChainEditorState extends State<_CustomChainEditor> {
                             enabled: true,
                             profileId: profile.id,
                             revision: profile.revision,
+                            protonServerId: widget.regionHelper
+                                ? (_draft.profileId == id
+                                      ? _draft.protonServerId ?? ''
+                                      : '')
+                                : null,
                           ),
                         ),
                       );
@@ -1592,7 +1641,8 @@ class _ProfileRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '${profile.host}:${profile.port} · ${profile.transportLabel}',
+            '${ChainEndpoint(profile.host, profile.port).label} · ${profile.transportLabel}',
+            textDirection: TextDirection.ltr,
             style: UsqueTheme.address(
               context,
               color: enabled
@@ -1683,7 +1733,10 @@ class _ProfileDetails extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 6,
       children: [
-        row(s.chain('endpoint'), '${profile.host}:${profile.port}'),
+        row(
+          s.chain('endpoint'),
+          ChainEndpoint(profile.host, profile.port).label,
+        ),
         ReadoutRow(
           label: s.chain('transport'),
           value: Text(
@@ -1967,7 +2020,7 @@ class _ImportDialogState extends State<_ImportDialog> {
     VoidCallback toggle,
   ) {
     final s = widget.controller.strings;
-    return tvTextField(
+    return TextField(
       controller: controller,
       enabled: !_busy,
       obscureText: !visible,
@@ -2011,7 +2064,7 @@ class _ImportDialogState extends State<_ImportDialog> {
             children: [
               if (importing) ...[
                 if (widget.configuration == null) ...[
-                  tvTextField(
+                  TextField(
                     controller: _configuration,
                     enabled: !_busy,
                     minLines: 6,
@@ -2070,7 +2123,7 @@ class _ImportDialogState extends State<_ImportDialog> {
               if (profile != null) ...[
                 if (importing) ...[
                   const SizedBox(height: 16),
-                  tvTextField(
+                  TextField(
                     controller: _name,
                     enabled: !_busy,
                     maxLength: 64,
@@ -2088,7 +2141,7 @@ class _ImportDialogState extends State<_ImportDialog> {
                     widget.credentialsFor != null &&
                         profile.source == ChainSource.openvpnCustom) ...[
                   const SizedBox(height: 16),
-                  tvTextField(
+                  TextField(
                     controller: _username,
                     enabled: !_busy,
                     autocorrect: false,

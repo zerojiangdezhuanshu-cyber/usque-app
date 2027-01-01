@@ -79,9 +79,9 @@ void main() {
   );
 
   for (final locale in [
-    LocalePreference.spanish,
-    LocalePreference.portuguese,
-    LocalePreference.polish,
+    LocalePreference.japanese,
+    LocalePreference.korean,
+    LocalePreference.traditionalChineseTaiwan,
   ]) {
     testWidgets('account rows use account word forms in ${locale.name}', (
       tester,

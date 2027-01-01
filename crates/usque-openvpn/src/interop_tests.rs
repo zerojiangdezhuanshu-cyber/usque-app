@@ -25,6 +25,7 @@ unsafe extern "C" {
         capacity: usize,
         conn_timeout: *mut i32,
     ) -> i32;
+    fn usque_test_stop_during_setup() -> i32;
     fn usque_test_peer_create(
         ca: *const c_char,
         cert: *const c_char,
@@ -100,6 +101,13 @@ fn timer_floors_clear_a_slow_dial_but_stay_below_the_connection_timeout() {
         "{text}"
     );
     assert!(!text.contains("server-poll-timeout 20"), "{text}");
+}
+
+#[tokio::test]
+async fn stop_before_or_after_reactor_setup_is_delivered_once_without_a_timer() {
+    let _serial = SERIAL.lock().await;
+    // SAFETY: The fixture owns the session, reactor and callbacks for this call.
+    assert_eq!(unsafe { usque_test_stop_during_setup() }, 1);
 }
 struct Peer(NonNull<c_void>);
 impl Peer {

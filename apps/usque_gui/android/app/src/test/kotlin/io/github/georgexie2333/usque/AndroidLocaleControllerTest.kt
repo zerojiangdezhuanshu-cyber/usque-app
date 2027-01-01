@@ -11,8 +11,11 @@ class AndroidLocaleControllerTest {
         assertEquals("zh-CN", AndroidLocaleController.languageTagForCatalog("zh_CN"))
         assertEquals("zh-HK", AndroidLocaleController.languageTagForCatalog("zh_HK"))
         assertEquals("zh-TW", AndroidLocaleController.languageTagForCatalog("zh_TW"))
-        assertEquals("pt-BR", AndroidLocaleController.languageTagForCatalog("pt"))
-        assertEquals("id", AndroidLocaleController.languageTagForCatalog("id"))
+        assertEquals("en", AndroidLocaleController.languageTagForCatalog("en"))
+        assertEquals("ja", AndroidLocaleController.languageTagForCatalog("ja"))
+        assertEquals("ko", AndroidLocaleController.languageTagForCatalog("ko"))
+        assertNull(AndroidLocaleController.languageTagForCatalog("pt"))
+        assertNull(AndroidLocaleController.languageTagForCatalog("id"))
         assertNull(AndroidLocaleController.languageTagForCatalog("unsupported"))
     }
 }

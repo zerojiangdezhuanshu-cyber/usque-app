@@ -6,7 +6,7 @@ import 'package:usque/core/app_strings.dart';
 import 'package:usque/core/usque_theme.dart';
 import 'package:usque/models/app_models.dart';
 import 'package:usque/models/diagnostics_models.dart';
-import 'package:usque/services/control_codec.dart';
+import 'support/control_codec.dart';
 import 'package:usque/widgets/diagnostic_finding_card.dart';
 
 const _identity = '550e8400-e29b-41d4-a716-446655440000';

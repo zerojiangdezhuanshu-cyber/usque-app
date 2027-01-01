@@ -12,7 +12,6 @@ import '../models/endpoint_subscriptions.dart';
 import '../state/app_controller.dart';
 import 'common.dart';
 import 'endpoint_subscription_dialog.dart';
-import 'tv_text_input.dart';
 import 'usque_dialog.dart';
 import 'zero_trust_endpoint_warning.dart';
 
@@ -1037,7 +1036,7 @@ class _EndpointSubscriptionsViewState extends State<EndpointSubscriptionsView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        tvTextFormField(
+        TextFormField(
           key: const ValueKey('subscription-search'),
           controller: _searchController,
           onChanged: (value) {

@@ -81,6 +81,8 @@ pub(crate) async fn handshake(
                 }
             }
             if connection.is_established() {
+                pin.verify_handshake(None)
+                    .map_err(|_| H3ProbeOutcome::from(ResultCode::Failed))?;
                 // Flush the client's Finished before reporting a successful
                 // bidirectional handshake. There are still no HTTP streams.
                 // Record the measured smoothed RTT so the real connection

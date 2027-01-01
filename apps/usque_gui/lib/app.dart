@@ -9,16 +9,10 @@ import 'screens/onboarding_screen.dart';
 import 'screens/shell_screen.dart';
 import 'services/engine_client.dart';
 import 'services/engine_client_factory.dart';
-import 'services/gui_startup_observation.dart';
-import 'services/platform_shell_bridge.dart';
-import 'services/update_downloader.dart';
 import 'state/app_controller.dart';
-import 'state/window_frame.dart';
 import 'widgets/controller_selector.dart';
 import 'widgets/setup_handoff.dart';
 import 'widgets/zero/zero_design.dart';
-import 'widgets/tv_input_scope.dart';
-import 'widgets/window_titlebar.dart';
 
 typedef _BootstrapView = ({
   bool initialized,
@@ -33,15 +27,9 @@ typedef _BootstrapView = ({
 });
 
 class UsqueBootstrap extends StatefulWidget {
-  const UsqueBootstrap({
-    super.key,
-    this.engine,
-    this.updateDownloader,
-    this.builder,
-  });
+  const UsqueBootstrap({super.key, this.engine, this.builder});
 
   final EngineClient? engine;
-  final UpdateDownloader? updateDownloader;
   final TransitionBuilder? builder;
 
   @override
@@ -54,32 +42,8 @@ class _UsqueBootstrapState extends State<UsqueBootstrap>
   // (uiVisible/theme/locale ticks); build each once and reuse.
   static final ThemeData _lightTheme = UsqueTheme.light();
   static final ThemeData _darkTheme = UsqueTheme.dark();
-  static const List<Locale> _supportedLocales = <Locale>[
-    Locale('en'),
-    Locale('zh', 'CN'),
-    Locale('zh', 'HK'),
-    Locale('zh', 'TW'),
-    Locale('ja'),
-    Locale('ko'),
-    Locale('es'),
-    Locale('pt', 'BR'),
-    Locale('fr'),
-    Locale('nl'),
-    Locale('tr'),
-    Locale('ru'),
-    Locale('fa'),
-    Locale('ar'),
-    Locale('de'),
-    Locale('id'),
-    Locale('it'),
-    Locale('pl'),
-    Locale('th'),
-    Locale('uk'),
-    Locale('vi'),
-  ];
 
   late final AppController controller;
-  late final PlatformShellBridge shellBridge;
 
   // Identical widget instances: a bootstrap rebuild that only flips
   // uiVisible/theme/locale must not rebuild the whole shell/onboarding
@@ -101,33 +65,14 @@ class _UsqueBootstrapState extends State<UsqueBootstrap>
   @override
   void initState() {
     super.initState();
-    controller = AppController(
-      widget.engine ?? createDefaultEngineClient(),
-      updateDownloader: widget.updateDownloader,
-    );
+    controller = AppController(widget.engine ?? createDefaultEngineClient());
     controller.noteSystemLocale(
       WidgetsBinding.instance.platformDispatcher.locale,
     );
-    if (defaultTargetPlatform == TargetPlatform.windows ||
-        defaultTargetPlatform == TargetPlatform.macOS) {
-      // The native visibility query also covers an initially hidden --background
-      // launch, before Flutter has received any window lifecycle transition.
-      controller.setUiVisible(false);
-    }
     WidgetsBinding.instance.addObserver(this);
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     if (lifecycle != null) didChangeAppLifecycleState(lifecycle);
-    shellBridge = PlatformShellBridge(controller);
-    if (defaultTargetPlatform == TargetPlatform.linux ||
-        defaultTargetPlatform == TargetPlatform.macOS) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        GuiStartupObservation.instance.mark(2);
-        controller.initialize();
-      });
-    } else {
-      controller.initialize();
-    }
+    controller.initialize();
   }
 
   @override
@@ -139,8 +84,6 @@ class _UsqueBootstrapState extends State<UsqueBootstrap>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Desktop tray sessions keep observing while their window is hidden.
-    if (defaultTargetPlatform != TargetPlatform.android) return;
     switch (state) {
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
@@ -157,15 +100,13 @@ class _UsqueBootstrapState extends State<UsqueBootstrap>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    shellBridge.dispose();
     controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return TvInputHost(
-      child: ControllerSelector<_BootstrapView>(
+    return ControllerSelector<_BootstrapView>(
         controller: controller,
         observeWhenHidden: true,
         selector: (controller) => (
@@ -203,19 +144,21 @@ class _UsqueBootstrapState extends State<UsqueBootstrap>
               view.locale,
               systemLocale: locales?.firstOrNull,
             ).locale,
-            supportedLocales: _supportedLocales,
+            supportedLocales: const <Locale>[
+              Locale('en'),
+              Locale('zh', 'CN'),
+              Locale('zh', 'HK'),
+              Locale('zh', 'TW'),
+              Locale('ja'),
+              Locale('ko'),
+            ],
             localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
               GlobalMaterialLocalizations.delegate,
               GlobalWidgetsLocalizations.delegate,
               GlobalCupertinoLocalizations.delegate,
             ],
             builder: (context, child) {
-              final content = WindowFrame.instance.enabled
-                  ? _WindowChrome(
-                      controller: controller,
-                      child: child ?? const SizedBox.shrink(),
-                    )
-                  : child ?? const SizedBox.shrink();
+              final content = child ?? const SizedBox.shrink();
               final media = MediaQuery.of(context);
               final scale = ZeroScale.factorForWidth(media.size.width);
               return MediaQuery(
@@ -242,37 +185,9 @@ class _UsqueBootstrapState extends State<UsqueBootstrap>
                   ),
           );
         },
-      ),
     );
   }
 }
-
-typedef _ChromeView = ({ConnectionPhase phase, LocalePreference locale});
-
-/// Wraps every route in the Flutter-drawn desktop caption.
-class _WindowChrome extends StatelessWidget {
-  const _WindowChrome({required this.controller, required this.child});
-
-  final AppController controller;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return ControllerSelector<_ChromeView>(
-      controller: controller,
-      selector: (controller) => (
-        phase: controller.snapshot.phase,
-        locale: controller.localePreference,
-      ),
-      builder: (context, view) => WindowFrameScaffold(
-        strings: controller.strings,
-        phase: view.phase,
-        child: child,
-      ),
-    );
-  }
-}
-
 class _LoadingScreen extends StatelessWidget {
   const _LoadingScreen({required this.controller, this.error});
   final AppController controller;

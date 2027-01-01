@@ -1,7 +1,6 @@
 import 'dart:async';
-import 'dart:collection';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -10,7 +9,6 @@ import '../core/usque_theme.dart';
 import '../models/app_models.dart';
 import '../state/app_controller.dart';
 import '../widgets/common.dart';
-import '../widgets/tv_text_input.dart';
 
 class PerAppProxyScreen extends StatefulWidget {
   const PerAppProxyScreen({required this.controller, super.key});
@@ -23,10 +21,9 @@ class PerAppProxyScreen extends StatefulWidget {
 
 class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
   final TextEditingController _search = TextEditingController();
-  // Each mode edits its own draft; switching modes never moves a selection.
   final Set<String> _included = <String>{};
   final Set<String> _bypassed = <String>{};
-  final Map<String, Uint8List?> _icons = <String, Uint8List?>{};
+  _AppIconLoader? _icons;
   List<InstalledAppInfo> _apps = const <InstalledAppInfo>[];
   PerAppMode _mode = PerAppMode.off;
   bool _showSystem = false;
@@ -34,32 +31,7 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
   String? _loadError;
   bool _saving = false;
   Timer? _searchDebounce;
-  Timer? _iconFlush;
   String? _saveError;
-
-  /// Bumped (batched) as app icons arrive, so only the icon tiles of
-  /// already-built rows rebuild instead of the whole page.
-  final ValueNotifier<int> _iconTick = ValueNotifier<int>(0);
-
-  /// Bumped when the draft selection changes, so a checkbox toggle
-  /// rebuilds the rows/count/save button only — not the whole page.
-  final ValueNotifier<int> _selectionTick = ValueNotifier<int>(0);
-
-  // Icons load on demand for rows the sliver actually builds, through a
-  // small bounded queue: firing hundreds of platform calls at once for
-  // apps that may never scroll into view janked first paint and held
-  // every icon's bytes in memory for the page's lifetime.
-  final Set<String> _iconRequested = <String>{};
-  final ListQueue<String> _iconQueue = ListQueue<String>();
-  int _iconLoadsActive = 0;
-  static const int _iconConcurrency = 6;
-
-  /// Queued-but-not-started icon loads kept. A fast scroll through
-  /// hundreds of apps otherwise queues every row it passed, and the
-  /// rows now on screen wait behind all of them; the oldest queued
-  /// requests (furthest from the viewport) are dropped and may be
-  /// re-requested if their row is built again.
-  static const int _iconQueueLimit = 96;
 
   // Memoised [_visible] filter, keyed by everything it reads.
   List<InstalledAppInfo>? _visibleApps;
@@ -75,19 +47,37 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
   @override
   void initState() {
     super.initState();
-    final current = widget.controller.perAppProxy;
+    _icons = _AppIconLoader(widget.controller.getAppIcon);
+    _populate(widget.controller.perAppProxy);
+    unawaited(_loadApps());
+  }
+
+  void _populate(PerAppProxySettings current) {
     _mode = current.mode;
-    _included.addAll(current.packageNames);
-    _bypassed.addAll(current.bypassPackageNames);
-    _loadApps();
+    _included
+      ..clear()
+      ..addAll(current.packageNames);
+    _bypassed
+      ..clear()
+      ..addAll(current.bypassPackageNames);
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    if (_icons case final icons?) {
+      properties
+        ..add(IntProperty('iconRequestsInFlight', icons._active))
+        ..add(IntProperty('iconRequestsQueued', icons._waiting.length))
+        ..add(IntProperty('iconCacheEntries', icons._recent.length))
+        ..add(IntProperty('iconCacheBytes', icons._bytes));
+    }
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
-    _iconFlush?.cancel();
-    _iconTick.dispose();
-    _selectionTick.dispose();
+    _icons?.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -109,57 +99,8 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
     }
   }
 
-  /// Called from row builds for visible rows only; never setState.
-  void _requestIcon(String packageName) {
-    if (_icons.containsKey(packageName) ||
-        !_iconRequested.add(packageName)) {
-      return;
-    }
-    _iconQueue.add(packageName);
-    while (_iconQueue.length > _iconQueueLimit) {
-      _iconRequested.remove(_iconQueue.removeFirst());
-    }
-    _pumpIcons();
-  }
-
-  void _pumpIcons() {
-    while (_iconLoadsActive < _iconConcurrency && _iconQueue.isNotEmpty) {
-      final packageName = _iconQueue.removeFirst();
-      _iconLoadsActive++;
-      unawaited(
-        _loadIcon(packageName).whenComplete(() {
-          _iconLoadsActive--;
-          if (mounted) _pumpIcons();
-        }),
-      );
-    }
-  }
-
-  Future<void> _loadIcon(String packageName) async {
-    final Uint8List? bytes;
-    try {
-      bytes = await widget.controller.getAppIcon(packageName);
-    } on Object {
-      // Transient platform failure: forget the request so a later row
-      // rebuild retries instead of pinning the placeholder forever.
-      _iconRequested.remove(packageName);
-      return;
-    }
-    if (!mounted) return;
-    if (bytes == null) {
-      _iconRequested.remove(packageName);
-      return;
-    }
-    _icons[packageName] = bytes;
-    // Icons arrive one by one; batch the updates and repaint only icon
-    // tiles, never the whole page per icon.
-    _iconFlush ??= Timer(const Duration(milliseconds: 120), () {
-      _iconFlush = null;
-      if (mounted) _iconTick.value++;
-    });
-  }
-
   List<InstalledAppInfo> get _visible {
+    if (!_enabled) return const [];
     final query = _search.text.trim().toLowerCase();
     // Rebuilds (checkbox toggles, saving) must not re-filter and
     // re-lowercase hundreds of labels when nothing the filter reads moved.
@@ -191,32 +132,32 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
 
   bool get _enabled => _mode != PerAppMode.off;
 
-  /// The draft the selected mode edits; OFF edits no list.
-  Set<String> get _selected =>
-      _mode == PerAppMode.exclude ? _bypassed : _included;
+  bool get _editingDirect => _mode == PerAppMode.exclude;
 
-  bool get _canSave {
-    if (!_enabled) return true;
-    return PerAppProxySettings.sanitizePackages(_selected).isNotEmpty;
+  Set<String> get _selected => _editingDirect ? _bypassed : _included;
+
+  PerAppProxySettings get _selection => PerAppProxySettings(
+    mode: _mode,
+    packageNames: PerAppProxySettings.sanitizePackages(_included),
+    bypassPackageNames: PerAppProxySettings.sanitizePackages(_bypassed),
+  );
+
+  String _modeHelp(PerAppMode mode) => widget.controller.strings.get(
+    switch (mode) {
+      PerAppMode.off => 'per_app_proxy_off',
+      PerAppMode.include => 'per_app_proxy_help',
+      PerAppMode.exclude => 'per_app_bypass_help',
+    },
+  );
+
+  void _addPaths(Iterable<String> paths) {
+    setState(() => _selected.addAll(paths));
   }
-
-  String _modeHelp(PerAppMode mode) =>
-      widget.controller.strings.get(switch (mode) {
-        PerAppMode.off => 'per_app_proxy_off',
-        PerAppMode.include => 'per_app_proxy_help',
-        PerAppMode.exclude => 'per_app_bypass_help',
-      });
 
   Future<void> _save() async {
     if (_saving) return;
-    final next = PerAppProxySettings(
-      mode: _mode,
-      packageNames: PerAppProxySettings.sanitizePackages(_included),
-      bypassPackageNames: PerAppProxySettings.sanitizePackages(_bypassed),
-    );
-    if (next.validationError() != null) {
-      return;
-    }
+    final next = _selection;
+    if (next.validationError() != null) return;
     setState(() {
       _saving = true;
       _saveError = null;
@@ -227,80 +168,106 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
       _saving = false;
       _saveError = result.error;
     });
-    if (result.saved) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(widget.controller.strings.get('saved'))),
-      );
-    }
-    if (result.saved && Navigator.of(context).canPop()) {
-      Navigator.of(context).pop();
-    }
+    if (!result.saved) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(widget.controller.strings.get('saved'))),
+    );
+    if (Navigator.of(context).canPop()) Navigator.of(context).pop();
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _editor(context);
+
+  Widget _editor(BuildContext context) {
     final strings = widget.controller.strings;
     final visible = _visible;
+    final validation = _selection.validationError();
     return SubPage(
       contentWidth: 880,
       title: strings.get('per_app_proxy'),
       subtitle: _modeHelp(_mode),
       backLabel: strings.get('back'),
       actions: <Widget>[
-        ValueListenableBuilder<int>(
-          valueListenable: _selectionTick,
-          builder: (context, _, _) => FilledButton.icon(
-            onPressed: _canSave && !_saving ? _save : null,
-            icon: const Icon(LucideIcons.save),
-            label: Text(strings.get('save')),
-          ),
+        FilledButton.icon(
+          onPressed: validation == null && !_saving ? _save : null,
+          icon: const Icon(LucideIcons.save),
+          label: Text(strings.get('save')),
         ),
       ],
-      // Slivers, not a shrink-wrapped list inside the page column: with
-      // hundreds of installed apps, only rows near the viewport (plus
-      // PageFrame's cacheExtent) build, instead of every row in one frame.
-      slivers: <Widget>[
-        SliverToBoxAdapter(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      slivers: [
+        _controls(context, visible, validation),
+        if (!_loading && _loadError == null && visible.length > _focusRows)
+          SliverList.separated(
+            itemCount: visible.length - _focusRows,
+            itemBuilder: (context, index) =>
+                _appRow(context, visible[index + _focusRows]),
+            findItemIndexCallback: (key) {
+              if (key is! ValueKey<String>) return null;
+              final index = visible.indexWhere(
+                (app) => app.packageName == key.value,
+                _focusRows,
+              );
+              return index < 0 ? null : index - _focusRows;
+            },
+            separatorBuilder: (context, _) => _divider(context),
+          ),
+      ],
+    );
+  }
+
+  // Keep a short, bounded run of rows reachable from the controls,
+  // even when the heading and warnings alone fill the viewport.
+  static const _focusRows = 8;
+
+  Widget _controls(
+    BuildContext context,
+    List<InstalledAppInfo> visible,
+    String? validation,
+  ) {
+    final strings = widget.controller.strings;
+    return SliverToBoxAdapter(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          BannerSlot(
+            child: _saveError == null
+                ? null
+                : WarningBanner(
+                    title: strings.get('error_generic'),
+                    message: _saveError!,
+                    danger: true,
+                  ),
+          ),
+          BannerSlot(
+              child: widget.controller.activeProfile.frontends.tunnel
+                  ? null
+                  : WarningBanner(
+                      title: strings.get('per_app_proxy'),
+                      message: strings.get('per_app_proxy_tunnel_hint'),
+                    ),
+            ),
+          BannerSlot(
+              child: _mode == PerAppMode.exclude
+                  ? WarningBanner(
+                      title: strings.get('per_app_bypass_enable'),
+                      message: strings.get('per_app_bypass_scope'),
+                    )
+                  : null,
+            ),
+          BannerSlot(
+              child: _enabled
+                  ? WarningBanner(
+                      title: strings.get('lockdown'),
+                      message: strings.get(
+                        _mode == PerAppMode.exclude
+                            ? 'per_app_bypass_lockdown_help'
+                            : 'per_app_proxy_lockdown_help',
+                      ),
+                    )
+                  : null,
+            ),
+          PanelStack(
             children: <Widget>[
-              BannerSlot(
-                child: _saveError == null
-                    ? null
-                    : WarningBanner(
-                        title: strings.get('error_generic'),
-                        message: _saveError!,
-                        danger: true,
-                      ),
-              ),
-              BannerSlot(
-                child: widget.controller.activeProfile.frontends.tunnel
-                    ? null
-                    : WarningBanner(
-                        title: strings.get('per_app_proxy'),
-                        message: strings.get('per_app_proxy_tunnel_hint'),
-                      ),
-              ),
-              BannerSlot(
-                child: _mode == PerAppMode.exclude
-                    ? WarningBanner(
-                        title: strings.get('per_app_bypass_enable'),
-                        message: strings.get('per_app_bypass_scope'),
-                      )
-                    : null,
-              ),
-              BannerSlot(
-                child: _enabled
-                    ? WarningBanner(
-                        title: strings.get('lockdown'),
-                        message: strings.get(
-                          _mode == PerAppMode.exclude
-                              ? 'per_app_bypass_lockdown_help'
-                              : 'per_app_proxy_lockdown_help',
-                        ),
-                      )
-                    : null,
-              ),
               // Rows and fields use the shared row inset, so they line up
               // with Settings, which opens this page.
               ContentSection(
@@ -315,7 +282,7 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                       ),
                       if (_enabled) ...<Widget>[
                         const SizedBox(height: 8),
-                        tvTextField(
+                        TextField(
                           controller: _search,
                           decoration: InputDecoration(
                             labelText: strings.get('per_app_search'),
@@ -333,22 +300,23 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                           },
                         ),
                         SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(strings.get('per_app_show_system')),
-                          value: _showSystem,
-                          onChanged: (value) =>
-                              setState(() => _showSystem = value),
-                        ),
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(strings.get('per_app_show_system')),
+                            value: _showSystem,
+                            onChanged: (value) =>
+                                setState(() => _showSystem = value),
+                          ),
                         const SizedBox(height: 4),
-                        ValueListenableBuilder<int>(
-                          valueListenable: _selectionTick,
-                          builder: (context, _, _) => Column(
+                        Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
                             Text(
                               strings
                                   .get('per_app_selected_count')
-                                  .replaceAll('{count}', '${_selected.length}'),
+                                  .replaceAll(
+                                    '{count}',
+                                    '${_selected.length}',
+                                  ),
                               style: Theme.of(context).textTheme.bodyMedium
                                   ?.copyWith(
                                     color: Theme.of(
@@ -363,14 +331,9 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                                 TextButton(
                                   onPressed: visible.isEmpty || _saving
                                       ? null
-                                      : () {
-                                          _selected.addAll(
-                                            visible.map(
-                                              (app) => app.packageName,
-                                            ),
-                                          );
-                                          _selectionTick.value++;
-                                        },
+                                      : () => _addPaths(
+                                          visible.map((app) => app.packageName),
+                                        ),
                                   child: Text(
                                     strings.get('per_app_select_visible'),
                                   ),
@@ -378,14 +341,13 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                                 TextButton(
                                   onPressed: visible.isEmpty || _saving
                                       ? null
-                                      : () {
+                                      : () => setState(() {
                                           _selected.removeAll(
                                             visible.map(
                                               (app) => app.packageName,
                                             ),
                                           );
-                                          _selectionTick.value++;
-                                        },
+                                        }),
                                   child: Text(
                                     strings.get('per_app_clear_visible'),
                                   ),
@@ -393,34 +355,34 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
                               ],
                             ),
                           ],
-                          ),
                         ),
-                        ValueListenableBuilder<int>(
-                          valueListenable: _selectionTick,
-                          builder: (context, _, _) => BannerSlot(
-                            spacing: 0,
-                            child: !_canSave
-                                ? Padding(
-                                    padding: const EdgeInsets.only(top: 12),
-                                    child: WarningBanner(
-                                      title: strings.get('per_app_proxy'),
-                                      message: strings.get('per_app_need_one'),
-                                      danger: true,
-                                    ),
-                                  )
-                                : null,
-                          ),
+                        BannerSlot(
+                          spacing: 0,
+                          child: validation != null
+                              ? Padding(
+                                  padding: const EdgeInsets.only(top: 12),
+                                  child: WarningBanner(
+                                    title: strings.get('per_app_proxy'),
+                                    message: strings.get('per_app_need_one'),
+                                    danger: true,
+                                  ),
+                                )
+                              : null,
                         ),
                       ],
                     ],
                   ),
                 ),
               ),
+              if (_enabled)
+                ContentSection(
+                  padding: EdgeInsets.zero,
+                  child: _firstRows(context, visible),
+                ),
             ],
           ),
-        ),
-        if (_enabled) ..._appListSlivers(context, visible),
-      ],
+        ],
+      ),
     );
   }
 
@@ -452,7 +414,9 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
         onSelectionChanged: _saving
             ? null
             : (selection) => setState(() {
+                if (selection.first == _mode) return;
                 _mode = selection.first;
+                if (!_enabled) _icons?.clear();
                 _saveError = null;
               }),
         showSelectedIcon: false,
@@ -460,85 +424,52 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
     );
   }
 
-  /// The app rows as a lazy sliver (16dp below the controls, as the old
-  /// PanelStack spaced them), or the loading/error/empty note in its place.
-  List<Widget> _appListSlivers(
-    BuildContext context,
-    List<InstalledAppInfo> visible,
-  ) {
+  Widget _firstRows(BuildContext context, List<InstalledAppInfo> visible) {
     final strings = widget.controller.strings;
-    Widget note(Widget child) => SliverToBoxAdapter(
-      child: Padding(padding: const EdgeInsets.only(top: 16), child: child),
-    );
     if (_loading) {
-      return <Widget>[
-        note(
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Row(
-              children: <Widget>[
-                const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                const SizedBox(width: 12),
-                Expanded(child: Text(strings.get('per_app_loading'))),
-              ],
+      return Padding(
+        padding: const EdgeInsets.all(24),
+        child: Row(
+          children: <Widget>[
+            const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
             ),
-          ),
+            const SizedBox(width: 12),
+            Expanded(child: Text(strings.get('per_app_loading'))),
+          ],
         ),
-      ];
+      );
     }
     if (_loadError != null) {
-      return <Widget>[
-        note(
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(_loadError!),
-          ),
-        ),
-      ];
+      return Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(_loadError!),
+      );
     }
     if (visible.isEmpty) {
-      return <Widget>[
-        note(
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(strings.get('per_app_empty')),
-          ),
-        ),
-      ];
+      return Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(strings.get('per_app_empty')),
+      );
     }
-    // Row index by package, so keyed rows keep their elements when the
-    // search filter narrows or reorders the list.
-    final indexByPackage = <String, int>{
-      for (var i = 0; i < visible.length; i++) visible[i].packageName: i * 2,
-    };
-    return <Widget>[
-      SliverPadding(
-        padding: const EdgeInsets.only(top: 16),
-        sliver: SliverList.builder(
-          // Rows interleaved with hairline dividers, as ListView.separated
-          // laid them out before.
-          itemCount: visible.length * 2 - 1,
-          findChildIndexCallback: (key) => key is ValueKey<String>
-              ? indexByPackage[key.value]
-              : null,
-          itemBuilder: (context, index) => index.isOdd
-              ? Divider(height: 1, color: UsqueTokens.of(context).hairline)
-              : _appRow(context, visible[index ~/ 2]),
-        ),
-      ),
-    ];
+    return Column(
+      children: [
+        for (var i = 0; i < visible.length && i < _focusRows; i++) ...[
+          _appRow(context, visible[i]),
+          if (i < visible.length - 1) _divider(context),
+        ],
+      ],
+    );
   }
 
+  Widget _divider(BuildContext context) =>
+      Divider(height: 1, color: UsqueTokens.of(context).hairline);
+
   Widget _appRow(BuildContext context, InstalledAppInfo app) {
-    _requestIcon(app.packageName);
-    return ValueListenableBuilder<int>(
-      key: ValueKey<String>(app.packageName),
-      valueListenable: _selectionTick,
-      builder: (context, _, _) => CheckboxListTile(
+    return CheckboxListTile(
+      key: ValueKey(app.packageName),
       contentPadding: const EdgeInsets.symmetric(
         horizontal: RowInsets.horizontal,
       ),
@@ -548,61 +479,12 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
           ? null
           : (checked) {
               if (checked ?? false) {
-                _selected.add(app.packageName);
-              } else {
-                _selected.remove(app.packageName);
+                _addPaths([app.packageName]);
+                return;
               }
-              _selectionTick.value++;
+              setState(() => _selected.remove(app.packageName));
             },
-      // Only this tile rebuilds when its icon lands (see [_iconTick]).
-      secondary: ValueListenableBuilder<int>(
-        valueListenable: _iconTick,
-        builder: (context, _, _) {
-          final icon = _icons[app.packageName];
-          return SizedBox(
-            width: 36,
-            height: 36,
-            child: icon == null
-                ? DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(UsqueRadii.chip),
-                    ),
-                    child: const Icon(LucideIcons.layers3, size: 18),
-                  )
-                : ClipRRect(
-                    borderRadius: BorderRadius.circular(UsqueRadii.chip),
-                    child: Image.memory(
-                      icon,
-                      gaplessPlayback: true,
-                      // Corrupt bytes keep the placeholder instead of
-                      // surfacing Flutter's error box in the row.
-                      errorBuilder: (context, error, stackTrace) =>
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(
-                                UsqueRadii.chip,
-                              ),
-                            ),
-                            child: const Icon(LucideIcons.layers3, size: 18),
-                          ),
-                      // 36dp tile: decode near display size, not full icon.
-                      cacheWidth:
-                          (36 * MediaQuery.devicePixelRatioOf(context))
-                              .round(),
-                      cacheHeight:
-                          (36 * MediaQuery.devicePixelRatioOf(context))
-                              .round(),
-                    ),
-                  ),
-          );
-        },
-      ),
+      secondary: _AppIcon(_icons, app.packageName),
       title: Text(app.label, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         app.packageName,
@@ -614,7 +496,155 @@ class _PerAppProxyScreenState extends State<PerAppProxyScreen> {
           color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
-      ),
     );
   }
+}
+
+/// Only mounted rows subscribe. Search, filtering and scrolling remove rows
+/// before the next batch reaches the platform's serial icon executor.
+class _AppIconLoader {
+  _AppIconLoader(this._read);
+
+  static const _maxInFlight = 3;
+  static const _maxEntries = 64;
+  static const _maxBytes = 512 * 1024;
+  Future<Uint8List?> Function(String)? _read;
+  final _waiting = <_AppIconState>{};
+  final _recent = <String, MemoryImage?>{};
+  int _bytes = 0;
+  int _active = 0;
+  int _generation = 0;
+  bool _scheduled = false;
+
+  MemoryImage? attach(_AppIconState row) {
+    final id = row.widget.packageName;
+    if (_recent.containsKey(id)) {
+      final image = _recent.remove(id);
+      _recent[id] = image;
+      return image;
+    }
+    _waiting.add(row);
+    _schedule();
+    return null;
+  }
+
+  void detach(_AppIconState row) {
+    _waiting.remove(row);
+    // A row can stay mounted longer than its LRU entry.
+    if (row._image != _recent[row.widget.packageName]) _evict(row._image);
+  }
+
+  void _schedule() {
+    if (_scheduled || _active >= _maxInFlight || _waiting.isEmpty) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      while (_active < _maxInFlight && _waiting.isNotEmpty) {
+        final row = _waiting.first;
+        _waiting.remove(row);
+        unawaited(_load(row));
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _load(_AppIconState row) async {
+    final generation = _generation;
+    final id = row.widget.packageName;
+    _active++;
+    Uint8List? bytes;
+    try {
+      bytes = await _read!(id);
+    } on Object {
+      // Missing or uninstalled apps keep the placeholder.
+    }
+    _active--;
+    // Platform calls already in flight cannot be cancelled.
+    if (generation == _generation && row.mounted) {
+      final image =
+          bytes != null && bytes.isNotEmpty && bytes.length <= _maxBytes
+          ? MemoryImage(bytes)
+          : null;
+      _recent[id] = image;
+      _bytes += image?.bytes.length ?? 0;
+      while (_recent.length > _maxEntries || _bytes > _maxBytes) {
+        final removed = _recent.remove(_recent.keys.first);
+        _bytes -= removed?.bytes.length ?? 0;
+        _evict(removed);
+      }
+      if (image != null) row.show(image);
+    }
+    _schedule();
+  }
+
+  void _evict(MemoryImage? image) {
+    if (image != null) {
+      PaintingBinding.instance.imageCache.evict(image, includeLive: false);
+    }
+  }
+
+  void clear() {
+    _generation++;
+    _waiting.clear();
+    for (final image in _recent.values) {
+      _evict(image);
+    }
+    _recent.clear();
+    _bytes = 0;
+  }
+
+  void dispose() {
+    clear();
+    _read = null;
+  }
+}
+
+class _AppIcon extends StatefulWidget {
+  const _AppIcon(this.loader, this.packageName);
+
+  final _AppIconLoader? loader;
+  final String packageName;
+
+  @override
+  State<_AppIcon> createState() => _AppIconState();
+}
+
+class _AppIconState extends State<_AppIcon> {
+  MemoryImage? _image;
+
+  @override
+  void initState() {
+    super.initState();
+    _image = widget.loader?.attach(this);
+  }
+
+  void show(MemoryImage image) => setState(() => _image = image);
+
+  @override
+  void dispose() {
+    widget.loader?.detach(this);
+    super.dispose();
+  }
+
+  Widget _fallback() => DecoratedBox(
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(UsqueRadii.chip),
+    ),
+    child: const Icon(LucideIcons.layers3, size: 18),
+  );
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 36,
+    child: _image == null
+        ? _fallback()
+        : ClipRRect(
+            borderRadius: BorderRadius.circular(UsqueRadii.chip),
+            child: Image(
+              image: _image!,
+              errorBuilder: (_, _, _) => _fallback(),
+            ),
+          ),
+  );
 }

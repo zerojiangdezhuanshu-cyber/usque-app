@@ -10,7 +10,6 @@ import '../../models/endpoint_subscriptions.dart';
 import '../../state/app_controller.dart';
 import '../common.dart';
 import '../controller_selector.dart';
-import '../tv_text_input.dart';
 import '../usque_dialog.dart';
 
 typedef _HomeSubView = ({
@@ -340,7 +339,7 @@ class _QuickSwitchContentState extends State<_QuickSwitchContent> {
           ),
         ],
         if (sub.endpoints.length > 8) ...[
-          tvTextFormField(
+          TextFormField(
             key: const ValueKey('home-sub-quick-search'),
             onChanged: (value) {
               _searchDebounce?.cancel();

@@ -5,7 +5,7 @@ import 'package:usque/core/app_strings.dart';
 import 'package:usque/core/diagnostics_strings.dart';
 import 'package:usque/models/app_models.dart';
 import 'package:usque/models/diagnostics_models.dart';
-import 'package:usque/services/control_codec.dart';
+import 'support/control_codec.dart';
 
 void main() {
   test(

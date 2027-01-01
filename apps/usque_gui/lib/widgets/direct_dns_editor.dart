@@ -8,7 +8,6 @@ import '../core/app_strings.dart';
 import '../models/app_models.dart';
 import '../models/encrypted_dns_endpoint.dart';
 import 'common.dart';
-import 'tv_text_input.dart';
 
 export '../models/encrypted_dns_endpoint.dart'
     show validDirectDnsName, validDirectDnsPath;
@@ -232,10 +231,11 @@ class DirectDnsEditorState extends State<DirectDnsEditor> {
       if (custom) ...<Widget>[
         const SizedBox(height: 20),
         if (_mode != DirectDnsMode.doh)
-          tvTextFormField(
+          TextFormField(
             key: _keys[0],
             focusNode: _focus[0],
             controller: _server,
+            textDirection: TextDirection.ltr,
             readOnly: !editable,
             autocorrect: false,
             enableSuggestions: false,
@@ -252,7 +252,7 @@ class DirectDnsEditorState extends State<DirectDnsEditor> {
           ),
         if (_mode != DirectDnsMode.doh) const SizedBox(height: 12),
         if (_mode == DirectDnsMode.doh) ...<Widget>[
-          tvTextFormField(
+          TextFormField(
             key: _keys[1],
             focusNode: _focus[1],
             controller: _url,
@@ -277,10 +277,11 @@ class DirectDnsEditorState extends State<DirectDnsEditor> {
           const SizedBox(height: 12),
         ],
         if (_mode != DirectDnsMode.doh)
-          tvTextFormField(
+          TextFormField(
             key: _keys[2],
             focusNode: _focus[2],
             controller: _port,
+            textDirection: TextDirection.ltr,
             readOnly: !editable,
             keyboardType: TextInputType.number,
             inputFormatters: <TextInputFormatter>[
@@ -296,10 +297,11 @@ class DirectDnsEditorState extends State<DirectDnsEditor> {
             },
           ),
         if (_mode != DirectDnsMode.doh) const SizedBox(height: 12),
-        tvTextFormField(
+        TextFormField(
           key: _keys[3],
           focusNode: _focus[3],
           controller: _bootstrap,
+          textDirection: TextDirection.ltr,
           readOnly: !editable,
           autocorrect: false,
           enableSuggestions: false,

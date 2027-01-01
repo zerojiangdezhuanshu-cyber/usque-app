@@ -22,7 +22,7 @@ class PageFrame extends StatelessWidget {
     this.fillViewport = false,
     this.contentWidth = maxContentWidth,
     this.actions = const <Widget>[],
-    this.compactDesktopSidebar = false,
+    this.compactSidebar = false,
     super.key,
   }) : assert((child == null) != (slivers == null)),
        assert(!fillViewport || child != null);
@@ -45,9 +45,9 @@ class PageFrame extends StatelessWidget {
   final double contentWidth;
   final List<Widget> actions;
 
-  /// The shell is showing its compact desktop sidebar beside this page, so
+  /// The shell is showing its compact sidebar beside this page, so
   /// the page gutter tightens to give the content the width back.
-  final bool compactDesktopSidebar;
+  final bool compactSidebar;
 
   static const double maxContentWidth = 1120;
   static const double _bottomMargin = 48;
@@ -57,7 +57,7 @@ class PageFrame extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final double gutter = MediaQuery.sizeOf(context).width < 600
         ? 18
-        : compactDesktopSidebar
+        : compactSidebar
         ? 24
         : 36;
     Widget content(double minHeight) => SliverToBoxAdapter(
@@ -201,7 +201,7 @@ class SubPage extends StatelessWidget {
     this.actions = const <Widget>[],
     this.bottomBar,
     this.contentWidth = PageFrame.maxContentWidth,
-    this.compactDesktopSidebar = false,
+    this.compactSidebar = false,
     super.key,
   }) : assert((child == null) != (slivers == null));
 
@@ -214,8 +214,8 @@ class SubPage extends StatelessWidget {
   final Widget? bottomBar;
   final double contentWidth;
 
-  /// Forwarded to [PageFrame.compactDesktopSidebar].
-  final bool compactDesktopSidebar;
+  /// Forwarded to [PageFrame.compactSidebar].
+  final bool compactSidebar;
 
   @override
   Widget build(BuildContext context) {
@@ -223,7 +223,7 @@ class SubPage extends StatelessWidget {
       bottomNavigationBar: bottomBar,
       body: SafeArea(
         child: PageFrame(
-          compactDesktopSidebar: compactDesktopSidebar,
+          compactSidebar: compactSidebar,
           contentWidth: contentWidth,
           title: title,
           subtitle: subtitle,
@@ -1484,7 +1484,10 @@ class _MonoValueState extends State<MonoValue> {
       bucket: _textStorage,
       child: SelectableText(
         widget.value,
-        textAlign: TextAlign.end,
+        textDirection: TextDirection.ltr,
+        textAlign: Directionality.of(context) == TextDirection.rtl
+            ? TextAlign.left
+            : TextAlign.right,
         style: UsqueTheme.address(
           context,
           size: widget.size,

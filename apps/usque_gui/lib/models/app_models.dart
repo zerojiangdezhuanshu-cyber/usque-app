@@ -1,15 +1,18 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
 import 'chain_exit_models.dart';
 import 'diagnostics_models.dart';
+import 'exit_region.dart';
 import 'l4_performance.dart';
 import 'routing_settings.dart';
 import 'transport_performance.dart';
 import 'vpngate_models.dart';
 
 export 'chain_exit_models.dart';
+export 'exit_region.dart';
 export 'l4_performance.dart';
 export 'proton_vpn_models.dart';
 export 'routing_settings.dart';
@@ -48,7 +51,16 @@ enum TransportPolicy { automatic, http3, http2 }
 enum TlsFingerprint {
   // Original handshake, displayed as unsafe; retain its persisted wire name.
   defaultProfile('default', 1),
-  chrome155('chrome155', 3);
+  chrome155('chrome155', 3),
+  defaultPq('default_pq', 4),
+  chrome155Pq('chrome155_pq', 5);
+
+  bool get requirePq => this == defaultPq || this == chrome155Pq;
+
+  TlsFingerprint withPq(bool required) => switch (this) {
+    defaultProfile || defaultPq => required ? defaultPq : defaultProfile,
+    chrome155 || chrome155Pq => required ? chrome155Pq : chrome155,
+  };
 
   const TlsFingerprint(this.wireName, this.protoValue);
   final String wireName;
@@ -64,7 +76,10 @@ enum EndpointSelection { automatic, custom }
 enum EndpointPresetRegion {
   us,
   de,
-  fi;
+  fi,
+  nl,
+  gb,
+  my;
 
   static EndpointPresetRegion? parse(Object? value) {
     if (value == null || value == '') return null;
@@ -302,53 +317,23 @@ enum ThemePreference { system, light, dark }
 
 enum LocalePreference {
   system,
+  // Internal fallback only: English is not offered in the picker.
   english,
   simplifiedChinese,
   traditionalChineseHongKong,
   traditionalChineseTaiwan,
   japanese,
-  korean,
-  spanish,
-  portuguese,
-  french,
-  dutch,
-  turkish,
-  russian,
-  persian,
-  arabic,
-  german,
-  indonesian,
-  italian,
-  polish,
-  thai,
-  ukrainian,
-  vietnamese;
+  korean;
 
-  /// Language picker order: System first, then English names A–Z with Chinese
-  /// variants grouped under Chinese.
+  /// Picker: system, Simplified Chinese, Traditional Chinese (HK/TW),
+  /// Japanese, Korean. English stays an internal fallback.
   static const List<LocalePreference> pickerOrder = <LocalePreference>[
     system,
-    arabic,
     simplifiedChinese,
     traditionalChineseHongKong,
     traditionalChineseTaiwan,
-    dutch,
-    english,
-    french,
-    german,
-    indonesian,
-    italian,
     japanese,
     korean,
-    persian,
-    polish,
-    portuguese,
-    russian,
-    spanish,
-    thai,
-    turkish,
-    ukrainian,
-    vietnamese,
   ];
 
   String get languageLabelKey => switch (this) {
@@ -359,21 +344,6 @@ enum LocalePreference {
     traditionalChineseTaiwan => 'language_zh_tw',
     japanese => 'language_ja',
     korean => 'language_ko',
-    spanish => 'language_es',
-    portuguese => 'language_pt',
-    french => 'language_fr',
-    dutch => 'language_nl',
-    turkish => 'language_tr',
-    russian => 'language_ru',
-    persian => 'language_fa',
-    arabic => 'language_ar',
-    german => 'language_de',
-    indonesian => 'language_id',
-    italian => 'language_it',
-    polish => 'language_pl',
-    thai => 'language_th',
-    ukrainian => 'language_uk',
-    vietnamese => 'language_vi',
   };
 }
 
@@ -439,100 +409,6 @@ class GeoRulesProgress {
   final int total;
 }
 
-class UpdateCheckResult {
-  const UpdateCheckResult({
-    required this.available,
-    this.version,
-    this.releaseUrl,
-    this.package,
-  });
-
-  const UpdateCheckResult.current()
-    : available = false,
-      version = null,
-      releaseUrl = null,
-      package = null;
-
-  final bool available;
-  final String? version;
-  final String? releaseUrl;
-  final UpdatePackage? package;
-
-  factory UpdateCheckResult.fromMap(Map<Object?, Object?> map) {
-    final package = map['package'];
-    return UpdateCheckResult(
-      available: map['available'] as bool? ?? false,
-      version: map['version'] as String?,
-      releaseUrl: map['release_url'] as String?,
-      package: package is Map<Object?, Object?>
-          ? UpdatePackage.fromMap(package)
-          : null,
-    );
-  }
-}
-
-class UpdatePackage {
-  const UpdatePackage({
-    required this.name,
-    required this.downloadUrl,
-    required this.size,
-    required this.sha256,
-    required this.platform,
-    required this.variant,
-    this.installFormat = '',
-    this.signatureManifest = const [],
-    this.signature = const [],
-  });
-
-  final String name;
-  final String downloadUrl;
-  final int size;
-  final String sha256;
-  final String platform;
-  final String variant;
-  final String installFormat;
-  final List<int> signatureManifest;
-  final List<int> signature;
-
-  factory UpdatePackage.fromMap(Map<Object?, Object?> map) {
-    return UpdatePackage(
-      name: map['name'] as String? ?? '',
-      downloadUrl: map['download_url'] as String? ?? '',
-      size: map['size'] as int? ?? 0,
-      sha256: map['sha256'] as String? ?? '',
-      platform: map['platform'] as String? ?? '',
-      variant: map['variant'] as String? ?? '',
-      installFormat: map['install_format'] as String? ?? '',
-      signatureManifest:
-          (map['signature_manifest'] as List?)?.cast<int>() ?? const [],
-      signature: (map['signature'] as List?)?.cast<int>() ?? const [],
-    );
-  }
-
-  Map<String, Object> toMap() => <String, Object>{
-    'name': name,
-    'download_url': downloadUrl,
-    'size': size,
-    'sha256': sha256,
-    'platform': platform,
-    'variant': variant,
-    'install_format': installFormat,
-    'signature_manifest': signatureManifest,
-    'signature': signature,
-  };
-}
-
-enum UpdateOperationPhase {
-  idle,
-  checking,
-  available,
-  downloading,
-  verifying,
-  ready,
-  installing,
-  failed,
-}
-
 /// INCLUDE sends only the selected apps through the VPN; EXCLUDE sends every
 /// app except the selected ones. Each mode keeps its own list, so switching
 /// modes never turns apps chosen for the tunnel into apps left outside it.
@@ -561,7 +437,6 @@ class PerAppProxySettings {
   static final RegExp packageNamePattern = RegExp(
     r'^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*$',
   );
-
   final PerAppMode mode;
 
   /// Apps that use the VPN in [PerAppMode.include].
@@ -703,21 +578,15 @@ class InstalledAppInfo {
 class PlatformPreferences {
   const PlatformPreferences({
     this.startOnBoot = false,
-    this.closeToTray = true,
-    this.trayAvailable = true,
     this.hideFromRecents = false,
   });
 
   final bool startOnBoot;
-  final bool closeToTray;
-  final bool trayAvailable;
   final bool hideFromRecents;
 
   factory PlatformPreferences.fromMap(Map<Object?, Object?> map) {
     return PlatformPreferences(
       startOnBoot: map['start_on_boot'] as bool? ?? false,
-      closeToTray: map['close_to_tray'] as bool? ?? true,
-      trayAvailable: map['tray_available'] as bool? ?? true,
       hideFromRecents: map['hide_from_recents'] as bool? ?? false,
     );
   }
@@ -747,6 +616,8 @@ class ProfileIdentityStatus {
     this.cleanupPending = false,
     this.provider = IdentityProvider.consumer,
     this.organization = '',
+    this.assignedIpv4 = '',
+    this.assignedIpv6 = '',
     this.registeredEndpointIpv4 = '',
     this.registeredEndpointIpv6 = '',
   });
@@ -757,6 +628,8 @@ class ProfileIdentityStatus {
   final bool cleanupPending;
   final IdentityProvider provider;
   final String organization;
+  final String assignedIpv4;
+  final String assignedIpv6;
   final String registeredEndpointIpv4;
   final String registeredEndpointIpv6;
 }
@@ -767,11 +640,6 @@ class FrontendSettings {
     required this.socks5,
     required this.http,
   });
-
-  const FrontendSettings.windowsDefault()
-    : tunnel = true,
-      socks5 = true,
-      http = true;
 
   const FrontendSettings.androidDefault()
     : tunnel = true,
@@ -1000,6 +868,8 @@ class UsqueProfile {
     this.transport = TransportPolicy.automatic,
     this.dataPlane = DataPlaneMode.connectIp,
     this.congestionControl = CongestionControlAlgorithm.bbr3,
+    this.privateNetwork = '',
+    this.meshInbound = false,
     this.masqueConnections = defaultMasqueConnections,
     this.tlsFingerprint = TlsFingerprint.chrome155,
     this.ipPolicy = IpPolicy.automatic,
@@ -1017,17 +887,19 @@ class UsqueProfile {
     this.killSwitch = true,
     this.allowLan = true,
     this.disableQuic = false,
+    this.warpIpv4Only = false,
     this.autoConnect = false,
     this.bypassCidrs = const <String>[],
     this.geoDirectCountries = const <String>[],
     this.bypassDomains = const <String>[],
     this.routing = const RoutingSettings(),
     this.proxy = const ProxySettings(),
-    this.frontends = const FrontendSettings.windowsDefault(),
+    this.frontends = const FrontendSettings.androidDefault(),
     this.directDns = const DirectDnsSettings(),
     this.warpDns = const WarpDnsSettings(),
     this.vpnGate = const VpnGateSettings(),
     this.chainExit,
+    this.exitRegion,
   });
 
   static const defaultEndpointIpv4 = '162.159.198.2';
@@ -1045,6 +917,8 @@ class UsqueProfile {
   final TransportPolicy transport;
   final DataPlaneMode dataPlane;
   final CongestionControlAlgorithm congestionControl;
+  final String privateNetwork;
+  final bool meshInbound;
   final int masqueConnections;
   final TlsFingerprint tlsFingerprint;
   final IpPolicy ipPolicy;
@@ -1062,6 +936,7 @@ class UsqueProfile {
   final bool killSwitch;
   final bool allowLan;
   final bool disableQuic;
+  final bool warpIpv4Only;
   final bool autoConnect;
   final List<String> bypassCidrs;
   final List<String> geoDirectCountries;
@@ -1073,10 +948,12 @@ class UsqueProfile {
   final WarpDnsSettings warpDns;
   final VpnGateSettings vpnGate;
   final ChainExitSettings? chainExit;
+  final ExitRegionSettings? exitRegion;
+  bool get regionEnabled => exitRegion?.enabled == true;
   bool get chainEnabled => chainExit?.enabled ?? vpnGate.enabled;
   ChainSource get chainSource =>
       chainExit?.source ??
-      (vpnGate.enabled || vpnGate.hasSelection
+      (vpnGate.enabled || vpnGate.configured
           ? ChainSource.vpnGate
           : ChainSource.openvpnCustom);
 
@@ -1087,7 +964,7 @@ class UsqueProfile {
       name: 'Default',
       frontends: android
           ? const FrontendSettings.androidDefault()
-          : const FrontendSettings.windowsDefault(),
+          : const FrontendSettings.androidDefault(),
       proxy: const ProxySettings(),
       directDns: const DirectDnsSettings(),
       warpDns: const WarpDnsSettings(),
@@ -1108,6 +985,7 @@ class UsqueProfile {
     return copyWith(
       congestionControl: CongestionControlAlgorithm.bbr3,
       masqueConnections: defaultMasqueConnections,
+      meshInbound: false,
       tlsFingerprint: TlsFingerprint.chrome155,
       transport: TransportPolicy.automatic,
       dataPlane: DataPlaneMode.connectIp,
@@ -1125,6 +1003,7 @@ class UsqueProfile {
       dnsMode: DnsMode.tunnel,
       allowLan: true,
       disableQuic: false,
+      warpIpv4Only: false,
       proxy: const ProxySettings(),
       directDns: const DirectDnsSettings(),
       warpDns: const WarpDnsSettings(),
@@ -1138,6 +1017,8 @@ class UsqueProfile {
     TransportPolicy? transport,
     DataPlaneMode? dataPlane,
     CongestionControlAlgorithm? congestionControl,
+    String? privateNetwork,
+    bool? meshInbound,
     int? masqueConnections,
     TlsFingerprint? tlsFingerprint,
     IpPolicy? ipPolicy,
@@ -1157,6 +1038,7 @@ class UsqueProfile {
     bool? killSwitch,
     bool? allowLan,
     bool? disableQuic,
+    bool? warpIpv4Only,
     bool? autoConnect,
     List<String>? bypassCidrs,
     List<String>? geoDirectCountries,
@@ -1169,6 +1051,8 @@ class UsqueProfile {
     VpnGateSettings? vpnGate,
     ChainExitSettings? chainExit,
     bool clearChainExit = false,
+    ExitRegionSettings? exitRegion,
+    bool clearExitRegion = false,
   }) {
     final nextFrontends = frontends ?? this.frontends;
     final nextMode = frontends != null
@@ -1181,6 +1065,8 @@ class UsqueProfile {
       transport: transport ?? this.transport,
       dataPlane: dataPlane ?? this.dataPlane,
       congestionControl: congestionControl ?? this.congestionControl,
+      privateNetwork: privateNetwork ?? this.privateNetwork,
+      meshInbound: meshInbound ?? this.meshInbound,
       masqueConnections: masqueConnections ?? this.masqueConnections,
       tlsFingerprint: tlsFingerprint ?? this.tlsFingerprint,
       ipPolicy: ipPolicy ?? this.ipPolicy,
@@ -1202,6 +1088,7 @@ class UsqueProfile {
       killSwitch: killSwitch ?? this.killSwitch,
       allowLan: allowLan ?? this.allowLan,
       disableQuic: disableQuic ?? this.disableQuic,
+      warpIpv4Only: warpIpv4Only ?? this.warpIpv4Only,
       autoConnect: autoConnect ?? this.autoConnect,
       bypassCidrs: bypassCidrs ?? this.bypassCidrs,
       geoDirectCountries: geoDirectCountries ?? this.geoDirectCountries,
@@ -1213,6 +1100,7 @@ class UsqueProfile {
       warpDns: warpDns ?? this.warpDns,
       vpnGate: vpnGate ?? this.vpnGate,
       chainExit: clearChainExit ? null : chainExit ?? this.chainExit,
+      exitRegion: clearExitRegion ? null : exitRegion ?? this.exitRegion,
     );
   }
 
@@ -1225,7 +1113,10 @@ class UsqueProfile {
       'data_plane': dataPlane.wireName,
       'vpn_gate': vpnGate.toMap(),
       if (chainExit != null) 'chain_exit': chainExit!.toMap(),
+      if (exitRegion != null) 'exit_region': exitRegion!.toMap(),
       'congestion_control': congestionControl.name,
+      if (privateNetwork.isNotEmpty) 'private_network': privateNetwork,
+      if (meshInbound) 'mesh_inbound': true,
       'masque_connections': masqueConnections,
       'tls_fingerprint': tlsFingerprint.wireName,
       'ip_policy': ipPolicy.name,
@@ -1244,6 +1135,7 @@ class UsqueProfile {
       'kill_switch': killSwitch,
       'allow_lan': allowLan,
       'disable_quic': disableQuic,
+      'warp_ipv4_only': warpIpv4Only,
       'auto_connect': autoConnect,
       'bypass_cidrs': bypassCidrs,
       'geo_direct_countries': geoDirectCountries,
@@ -1302,6 +1194,9 @@ class UsqueProfile {
       id: id,
       name: name,
       mode: modeFromFrontends(migratedFrontends),
+      exitRegion: map['exit_region'] is Map
+          ? ExitRegionSettings.fromMap(map['exit_region'] as Map)
+          : null,
       chainExit: map['chain_exit'] is Map
           ? ChainExitSettings.fromMap(map['chain_exit'] as Map)
           : null,
@@ -1323,6 +1218,8 @@ class UsqueProfile {
           ? TlsFingerprint.fromWire(map['tls_fingerprint']) ??
                 (throw const FormatException('Invalid tls_fingerprint'))
           : TlsFingerprint.chrome155,
+      privateNetwork: map['private_network'] as String? ?? '',
+      meshInbound: map['mesh_inbound'] == true,
       masqueConnections: map.containsKey('masque_connections')
           ? _boundedInt(map, 'masque_connections', 1, maxMasqueConnections)
           : defaultMasqueConnections,
@@ -1351,6 +1248,9 @@ class UsqueProfile {
       dnsMode: _enumByName(DnsMode.values, _string(map, 'dns_mode')),
       killSwitch: _bool(map, 'kill_switch'),
       allowLan: _bool(map, 'allow_lan'),
+      warpIpv4Only: map.containsKey('warp_ipv4_only')
+          ? _bool(map, 'warp_ipv4_only')
+          : false,
       disableQuic: map.containsKey('disable_quic')
           ? _bool(map, 'disable_quic')
           : false,
@@ -2352,10 +2252,14 @@ class EngineCapabilities {
     this.automaticEndpoints = false,
     this.endpointPresets = false,
     this.continuousConnection = false,
+    this.zeroTrustPrivateNetwork = false,
+    this.exitRegion = false,
+    this.meshInbound = false,
     this.zeroTrustEndpointEditing = false,
     this.chainOpenvpnMultiEndpoint = false,
     this.vpnGatePoolFavorites = false,
     this.vpnGateEpochRequests = false,
+    this.vpnGateCountry = false,
     this.networkSettingsApplication = false,
     this.applicationQuicBlocking = false,
     this.accountMetadataMutations = false,
@@ -2372,6 +2276,7 @@ class EngineCapabilities {
     this.networkQuality = false,
     this.encryptedDirectDns = false,
     this.encryptedWarpDns = false,
+    this.warpIpv4Only = false,
     this.quicMigration = false,
     this.automaticPmtu = false,
     this.endpointSubscriptions = false,
@@ -2379,6 +2284,8 @@ class EngineCapabilities {
     this.endpointSubscriptionProbe = false,
     this.endpointSubscriptionConnectedTunProbe = false,
     this.warpConfigImport = false,
+    this.p384DeviceKeys = false,
+    this.perAppProxy = false,
   });
 
   factory EngineCapabilities.fromMap(
@@ -2414,10 +2321,14 @@ class EngineCapabilities {
       64 << 20,
     ),
     continuousConnection: map['continuous_connection'] == true,
+    zeroTrustPrivateNetwork: map['zero_trust_private_network'] == true,
+    exitRegion: map['exit_region'] == true,
+    meshInbound: map['mesh_inbound'] == true,
     zeroTrustEndpointEditing: map['zero_trust_endpoint_editing'] == true,
     chainOpenvpnMultiEndpoint: map['chain_openvpn_multi_endpoint'] == true,
     vpnGatePoolFavorites: map['vpn_gate_pool_favorites'] == true,
     vpnGateEpochRequests: map['vpn_gate_epoch_requests'] == true,
+    vpnGateCountry: map['vpn_gate_country'] == true,
     networkSettingsApplication: map['network_settings_application'] == true,
     applicationQuicBlocking: map['application_quic_blocking'] == true,
     accountMetadataMutations: map['account_metadata_mutations'] == true,
@@ -2444,6 +2355,7 @@ class EngineCapabilities {
     networkQuality: map['network_quality'] == true,
     encryptedDirectDns: map['encrypted_direct_dns'] == true,
     encryptedWarpDns: map['encrypted_warp_dns'] == true,
+    warpIpv4Only: map['warp_ipv4_only'] == true,
     quicMigration: map['quic_migration'] == true,
     automaticPmtu: map['automatic_pmtu'] == true,
     endpointSubscriptions: map['endpoint_subscriptions'] == true,
@@ -2453,6 +2365,8 @@ class EngineCapabilities {
     endpointSubscriptionConnectedTunProbe:
         map['endpoint_subscription_connected_tun_probe'] == true,
     warpConfigImport: map['warp_config_import'] == true,
+    p384DeviceKeys: map['p384_device_keys'] == true,
+    perAppProxy: map['per_app_proxy'] == true,
   );
 
   final bool vpn;
@@ -2464,6 +2378,9 @@ class EngineCapabilities {
   final bool endpointPresets;
   final bool continuousConnection;
   final bool connectionScenarios;
+  final bool zeroTrustPrivateNetwork;
+  final bool exitRegion;
+  final bool meshInbound;
   final bool zeroTrustEndpointEditing;
   final bool networkQuality;
   final bool vpnGateTcp;
@@ -2480,6 +2397,9 @@ class EngineCapabilities {
       chainOpenvpnMultiEndpoint;
   final bool vpnGatePoolFavorites;
   final bool vpnGateEpochRequests;
+
+  /// VPN Gate can use any working node of a country.
+  final bool vpnGateCountry;
   final bool networkSettingsApplication;
   final bool applicationQuicBlocking;
   final bool accountMetadataMutations;
@@ -2509,6 +2429,7 @@ class EngineCapabilities {
         );
   final bool encryptedDirectDns;
   final bool encryptedWarpDns;
+  final bool warpIpv4Only;
   final bool quicMigration;
   final bool automaticPmtu;
   final bool endpointSubscriptions;
@@ -2519,6 +2440,10 @@ class EngineCapabilities {
   /// The Engine can import an upstream `config.json` and export one for
   /// Consumer and Zero Trust accounts.
   final bool warpConfigImport;
+  final bool p384DeviceKeys;
+
+  /// Legacy capability 65 is informational only. Never authorize with it.
+  final bool perAppProxy;
 
   @override
   bool operator ==(Object other) =>
@@ -2544,10 +2469,14 @@ class EngineCapabilities {
           automaticEndpoints == other.automaticEndpoints &&
           endpointPresets == other.endpointPresets &&
           continuousConnection == other.continuousConnection &&
+          zeroTrustPrivateNetwork == other.zeroTrustPrivateNetwork &&
+          exitRegion == other.exitRegion &&
+          meshInbound == other.meshInbound &&
           zeroTrustEndpointEditing == other.zeroTrustEndpointEditing &&
           chainOpenvpnMultiEndpoint == other.chainOpenvpnMultiEndpoint &&
           vpnGatePoolFavorites == other.vpnGatePoolFavorites &&
           vpnGateEpochRequests == other.vpnGateEpochRequests &&
+          vpnGateCountry == other.vpnGateCountry &&
           networkSettingsApplication == other.networkSettingsApplication &&
           applicationQuicBlocking == other.applicationQuicBlocking &&
           accountMetadataMutations == other.accountMetadataMutations &&
@@ -2567,6 +2496,7 @@ class EngineCapabilities {
           networkQuality == other.networkQuality &&
           encryptedDirectDns == other.encryptedDirectDns &&
           encryptedWarpDns == other.encryptedWarpDns &&
+          warpIpv4Only == other.warpIpv4Only &&
           quicMigration == other.quicMigration &&
           automaticPmtu == other.automaticPmtu &&
           endpointSubscriptions == other.endpointSubscriptions &&
@@ -2575,7 +2505,9 @@ class EngineCapabilities {
           endpointSubscriptionProbe == other.endpointSubscriptionProbe &&
           endpointSubscriptionConnectedTunProbe ==
               other.endpointSubscriptionConnectedTunProbe &&
-          warpConfigImport == other.warpConfigImport;
+          warpConfigImport == other.warpConfigImport &&
+          p384DeviceKeys == other.p384DeviceKeys &&
+          perAppProxy == other.perAppProxy;
 
   @override
   int get hashCode => Object.hash(
@@ -2602,10 +2534,13 @@ class EngineCapabilities {
       automaticEndpoints,
       endpointPresets,
       continuousConnection,
+      zeroTrustPrivateNetwork,
+      exitRegion,
+      meshInbound,
       zeroTrustEndpointEditing,
     ),
     chainOpenvpnMultiEndpoint,
-    Object.hash(vpnGatePoolFavorites, vpnGateEpochRequests),
+    Object.hash(vpnGatePoolFavorites, vpnGateEpochRequests, vpnGateCountry),
     l4Tcp,
     l4TunTcp,
     l4DnsConversion,
@@ -2620,7 +2555,7 @@ class EngineCapabilities {
       ),
     ),
     networkQuality,
-    Object.hash(encryptedDirectDns, encryptedWarpDns),
+    Object.hash(encryptedDirectDns, encryptedWarpDns, warpIpv4Only),
     Object.hash(
       quicMigration,
       automaticPmtu,
@@ -2629,6 +2564,8 @@ class EngineCapabilities {
       endpointSubscriptionProbe,
       endpointSubscriptionConnectedTunProbe,
       warpConfigImport,
+      p384DeviceKeys,
+      perAppProxy,
     ),
   );
 }
@@ -2768,8 +2705,11 @@ class L4Snapshot {
 
 class EngineSnapshot {
   const EngineSnapshot({
+    this.pendingCleanup = false,
     this.adsRuleRevision = '',
     this.endpointSource,
+    this.regionHelperCountry,
+    this.region,
     this.vpnGate = const VpnGateStatus(),
     this.chainExit = const ChainExitStatus(),
     this.sessionCongestionControl,
@@ -2800,7 +2740,15 @@ class EngineSnapshot {
 
   final String adsRuleRevision;
   final String? endpointSource;
+
+  /// Manual helper at setup. Empty means the location could not be measured.
+  final String? regionHelperCountry;
+
+  /// WARP exit region progress for this connection. Null for older engines
+  /// and for connections without a region.
+  final RegionStatus? region;
   final ConnectionPhase phase;
+  final bool pendingCleanup;
   final VpnGateStatus vpnGate;
   final ChainExitStatus chainExit;
   final CongestionControlAlgorithm? sessionCongestionControl;
@@ -2834,8 +2782,15 @@ class EngineSnapshot {
   String? get connectionErrorKey {
     if (phase != ConnectionPhase.error) return null;
     final message = warning?.trim();
-    if (errorCode == null && (message == null || message.isEmpty)) return null;
-    return '${errorCode ?? ''}\u0000${message ?? ''}\u0000${failure?.sanitizedDetail ?? ''}';
+    final chainError = chainExit.stage == 'error'
+        ? '${chainExit.failureSource ?? ''}\u0000${chainExit.failure ?? ''}'
+        : null;
+    if (errorCode == null &&
+        (message == null || message.isEmpty) &&
+        chainError == null) {
+      return null;
+    }
+    return '${errorCode ?? ''}\u0000${message ?? ''}\u0000${failure?.sanitizedDetail ?? ''}\u0000${chainError ?? ''}';
   }
 
   bool get needsDisconnectCleanup =>
@@ -2861,7 +2816,10 @@ class EngineSnapshot {
     return EngineSnapshot(
       adsRuleRevision: map['ads_rule_revision'] as String? ?? '',
       endpointSource: map['endpoint_source'] as String?,
+      regionHelperCountry: map['region_helper_country'] as String?,
+      region: RegionStatus.fromMap(map['region']),
       phase: parsePhase(map['phase'] as String?),
+      pendingCleanup: map['pending_cleanup'] == true,
       dataPlane: DataPlaneMode.fromWire(map['data_plane']),
       l4: map['l4'] is Map ? L4Snapshot.fromMap(map['l4'] as Map) : null,
       chainExit: ChainExitStatus.fromMap(
@@ -2951,8 +2909,11 @@ class EngineSnapshot {
   bool operator ==(Object other) {
     return identical(this, other) ||
         other is EngineSnapshot &&
+            pendingCleanup == other.pendingCleanup &&
             adsRuleRevision == other.adsRuleRevision &&
             endpointSource == other.endpointSource &&
+            regionHelperCountry == other.regionHelperCountry &&
+            region == other.region &&
             sessionCongestionControl == other.sessionCongestionControl &&
             dataPlane == other.dataPlane &&
             vpnGate == other.vpnGate &&
@@ -2984,7 +2945,10 @@ class EngineSnapshot {
   @override
   int get hashCode => Object.hashAll(<Object?>[
     adsRuleRevision,
+    pendingCleanup,
     endpointSource,
+    regionHelperCountry,
+    region,
     sessionCongestionControl,
     dataPlane,
     vpnGate,

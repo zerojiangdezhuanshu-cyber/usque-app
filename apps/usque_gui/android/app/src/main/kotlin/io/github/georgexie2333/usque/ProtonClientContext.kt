@@ -6,8 +6,6 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.storage.StorageManager
-import android.util.DisplayMetrics
-import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import androidx.core.os.LocaleListCompat
 import org.json.JSONArray
@@ -17,7 +15,6 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
-import kotlin.math.sqrt
 
 /** Real platform facts for the private JNI channel; never status, settings or logs. */
 internal object ProtonClientContext {
@@ -50,7 +47,7 @@ internal object ProtonClientContext {
                 model = Build.MODEL,
                 locale = Locale.getDefault().language,
                 device = Build.DEVICE,
-                isTv = isTv(context),
+                isTv = false,
                 appLanguage = requireNotNull(LocaleListCompat.getDefault()[0]).language,
                 timezone = TimeZone.getDefault().id,
                 regionCode = configuration.locales[0].country,
@@ -95,26 +92,6 @@ internal object ProtonClientContext {
             weight = weight * 7L % 100_000_007L
         }
         return result
-    }
-
-    @Suppress("DEPRECATION")
-    private fun isTv(context: Context): Boolean {
-        val packages = context.packageManager
-        val fireTv = packages.hasSystemFeature("amazon.hardware.fire_tv")
-        if (Build.MANUFACTURER == "Amazon") return fireTv
-        if (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK ==
-            Configuration.UI_MODE_TYPE_TELEVISION ||
-            packages.hasSystemFeature(PackageManager.FEATURE_TELEVISION) ||
-            packages.hasSystemFeature(PackageManager.FEATURE_LEANBACK) || fireTv
-        ) {
-            return true
-        }
-        if (!packages.hasSystemFeature(PackageManager.FEATURE_LIVE_TV)) return false
-        val metrics = DisplayMetrics()
-        (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-        val width = metrics.widthPixels / metrics.xdpi
-        val height = metrics.heightPixels / metrics.ydpi
-        return sqrt(width * width + height * height) >= 10f
     }
 
     private fun storageBytes(context: Context): Long {

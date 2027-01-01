@@ -27,21 +27,6 @@ internal object AndroidLocaleController {
             "zh_TW" to "zh-TW",
             "ja" to "ja",
             "ko" to "ko",
-            "es" to "es",
-            "pt" to "pt-BR",
-            "fr" to "fr",
-            "nl" to "nl",
-            "tr" to "tr",
-            "ru" to "ru",
-            "fa" to "fa",
-            "ar" to "ar",
-            "de" to "de",
-            "id" to "id",
-            "it" to "it",
-            "pl" to "pl",
-            "th" to "th",
-            "uk" to "uk",
-            "vi" to "vi",
         )
 
     @Volatile

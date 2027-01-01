@@ -1,20 +1,5 @@
-import 'features_ar.dart';
-import 'features_de.dart';
-import 'features_es.dart';
-import 'features_fa.dart';
-import 'features_fr.dart';
-import 'features_id.dart';
-import 'features_it.dart';
 import 'features_ja.dart';
 import 'features_ko.dart';
-import 'features_nl.dart';
-import 'features_pl.dart';
-import 'features_pt.dart';
-import 'features_ru.dart';
-import 'features_th.dart';
-import 'features_tr.dart';
-import 'features_uk.dart';
-import 'features_vi.dart';
 import 'features_zh_hk.dart';
 import 'features_zh_tw.dart';
 
@@ -61,19 +46,4 @@ const Map<String, Map<String, String>> kNetworkSettingsCatalogs =
       'zh_TW': kNetworkSettingsZhTw,
       'ja': kNetworkSettingsJa,
       'ko': kNetworkSettingsKo,
-      'es': kNetworkSettingsEs,
-      'pt': kNetworkSettingsPt,
-      'fr': kNetworkSettingsFr,
-      'nl': kNetworkSettingsNl,
-      'tr': kNetworkSettingsTr,
-      'ru': kNetworkSettingsRu,
-      'fa': kNetworkSettingsFa,
-      'ar': kNetworkSettingsAr,
-      'de': kNetworkSettingsDe,
-      'id': kNetworkSettingsId,
-      'it': kNetworkSettingsIt,
-      'pl': kNetworkSettingsPl,
-      'th': kNetworkSettingsTh,
-      'uk': kNetworkSettingsUk,
-      'vi': kNetworkSettingsVi,
     };

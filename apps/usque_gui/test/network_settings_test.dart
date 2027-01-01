@@ -10,7 +10,7 @@ import 'package:usque/models/app_models.dart';
 import 'package:usque/screens/advanced_settings_screen.dart';
 import 'package:usque/screens/proxy_screen.dart';
 import 'package:usque/screens/settings_screen.dart';
-import 'package:usque/services/control_codec.dart';
+import 'support/control_codec.dart';
 import 'package:usque/services/engine_client.dart';
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/state/network_settings_controller.dart';
@@ -512,6 +512,33 @@ void main() {
       expect(engine.submitted, isEmpty);
     },
   );
+
+  testWidgets('IPv4-only DNS rejection is a definitive settings error', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({'update_checks_enabled': false});
+    final engine = SettingsEngine();
+    final app = AppController(engine);
+    await app.initialize();
+    addTearDown(app.dispose);
+    await app.networkSettings.refresh();
+    engine.saveFailure = const EngineException(
+      'WARP_DNS_IPV4_REQUIRED',
+      'private.example',
+    );
+    expect(
+      await app.saveNetwork(
+        app.activeProfile.copyWith(warpIpv4Only: true),
+        changedFields: const ['warp_ipv4_only'],
+      ),
+      isFalse,
+    );
+    expect(app.networkSettings.unconfirmed, isFalse);
+    expect(
+      app.networkSettingsMessage,
+      app.strings.get('warp_dns_ipv4_required'),
+    );
+  });
 
   testWidgets('unsupported queries show upgrade guidance without retrying', (
     tester,

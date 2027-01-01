@@ -6,7 +6,6 @@ import '../core/app_strings.dart';
 import '../core/usque_motion.dart';
 import '../core/usque_theme.dart';
 import 'common.dart';
-import 'desktop_shortcuts.dart';
 
 /// A persistent action area outside the form's scrollable content.
 class SaveChangesBar extends StatelessWidget {
@@ -88,11 +87,7 @@ class SaveChangesBar extends StatelessWidget {
             ? savedLabel ?? strings.get('changes_applied')
             : idleHint ?? strings.get('changes_apply_hint'));
     final save = saving || (!dirty && error == null) ? null : onSave;
-    return PageShortcut(
-      activator: primaryDesktopShortcut(LogicalKeyboardKey.keyS),
-      onInvoke: save,
-      child: _buildBar(context, theme, message, save),
-    );
+    return _buildBar(context, theme, message, save);
   }
 
   Widget _buildBar(

@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usque/models/app_models.dart';
 import 'package:usque/models/diagnostics_models.dart';
-import 'package:usque/services/control_codec.dart';
+import 'support/control_codec.dart';
 import 'package:usque/services/engine_client.dart';
 
 Uint8List response(int field, Uint8List payload) {

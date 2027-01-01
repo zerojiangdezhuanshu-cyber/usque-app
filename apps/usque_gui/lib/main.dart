@@ -1,22 +1,10 @@
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app.dart';
-import 'services/gui_startup_observation.dart';
-import 'services/linux_preferences_store.dart';
-import 'state/window_frame.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  if (!kIsWeb && Platform.isLinux) {
-    LinuxPreferencesStore.register();
-  }
-  if (!kIsWeb && (Platform.isLinux || Platform.isMacOS)) {
-    GuiStartupObservation.instance.start();
-  }
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks(const [
       'Flagpedia country and region flags',
@@ -52,9 +40,10 @@ void main() {
       'Proton go-srp algorithm and interoperability vectors',
     ], await rootBundle.loadString('assets/licenses/proton-srp.txt'));
   });
-  // Desktop runners leave the caption content to Flutter.
-  if (!kIsWeb && (Platform.isWindows || Platform.isMacOS)) {
-    WindowFrame.instance.enable();
-  }
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(const [
+      'Cloudflare Tunnel connector (cloudflared)',
+    ], await rootBundle.loadString('assets/licenses/cloudflared.txt'));
+  });
   runApp(const UsqueBootstrap());
 }

@@ -2,15 +2,12 @@ package io.github.georgexie2333.usque
 
 import android.Manifest
 import android.app.Activity
-import android.app.StatusBarManager
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.graphics.drawable.Icon
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -18,11 +15,9 @@ import android.os.PersistableBundle
 import android.os.PowerManager
 import android.net.Uri
 import android.provider.Settings
-import android.widget.FrameLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
-import androidx.core.net.toUri
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentFactory
 import io.flutter.embedding.android.FlutterFragment
@@ -53,7 +48,6 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private val identityExecutor = Executors.newSingleThreadExecutor()
-    private val tvInput by lazy { TvInputHost(this) }
     private val recentsVisibility by lazy { recentsVisibilityController(this) }
     private val protonVerificationWindow by lazy { ProtonVerificationWindow(this) }
 
@@ -69,8 +63,6 @@ class MainActivity : FlutterFragmentActivity() {
             { task -> Thread(task, "usque-doctor").apply { isDaemon = true } },
             ThreadPoolExecutor.AbortPolicy(),
         )
-    private val updateInstallExecutor = Executors.newSingleThreadExecutor()
-    private val updateInstallGate = UpdateInstallOperationGate()
     private val identityStore by lazy { SecureIdentityStore(this) }
     private val profileConfigPath by lazy {
         File(noBackupFilesDir, "usque_config/profiles-v2.json").absolutePath
@@ -180,12 +172,8 @@ class MainActivity : FlutterFragmentActivity() {
     private var pendingDiagnosticsPayload: AndroidEngineMethodHandler.DiagnosticExportPayload? = null
     private var pendingWarpSecretResult: MethodChannel.Result? = null
     private var pendingWarpSecretProfileId: String? = null
-    private var pendingUpdateResult: MethodChannel.Result? = null
-    private var pendingUpdateRequest: AndroidUpdateInstaller.Request? = null
-    private var pendingUpdateToken: Long? = null
     private var pendingLaunchTarget: String? = null
     private val zeroTrustCallbackSession = ZeroTrustCallbackSession()
-    private val updateInstaller by lazy { AndroidUpdateInstaller(this) }
     private var eventSink: EventChannel.EventSink? = null
     private var engineMethodChannel: MethodChannel? = null
 
@@ -205,11 +193,6 @@ class MainActivity : FlutterFragmentActivity() {
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
             permissionCoordinator.finishNotification()
-        }
-
-    private val updatePermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            finishUpdateInstallPermission()
         }
 
     private val activityCommands =
@@ -293,7 +276,6 @@ class MainActivity : FlutterFragmentActivity() {
                 return mapOf(
                     "start_on_boot" to
                         preferences.getBoolean(UsqueVpnService.START_ON_BOOT, false),
-                    "close_to_tray" to true,
                     "hide_from_recents" to recentsVisibility.restore(),
                 )
             }
@@ -332,44 +314,10 @@ class MainActivity : FlutterFragmentActivity() {
                     .save(this@MainActivity, settings)
                     .toMap() + mapOf("revision" to PerAppProxyStore.preferences(this@MainActivity).revision())
 
-            override fun getUpdateCacheDirectory(): String {
-                updateInstaller.prepareCache()
-                return updateInstaller.cacheDirectory.absolutePath
-            }
-
-            override fun verifyUpdatePackage(arguments: Map<String, Any?>) {
-                updateInstaller.verify(
-                    AndroidUpdateInstaller.fromArguments(arguments),
-                    allowPartial = true,
-                )
-            }
-
-            override fun installUpdatePackage(
-                arguments: Map<String, Any?>,
-                result: MethodChannel.Result,
-            ) {
-                beginUpdateInstall(arguments, result)
-            }
-
             override fun publishEngineEvent(event: Map<String, Any?>) {
                 eventSink?.success(event)
             }
 
-            override fun requestAddQuickSettingsTile(result: MethodChannel.Result) {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                    result.success(null)
-                    return
-                }
-                val statusBar = getSystemService(StatusBarManager::class.java)
-                statusBar.requestAddTileService(
-                    android.content.ComponentName(this@MainActivity, UsqueTileService::class.java),
-                    "Usque",
-                    Icon.createWithResource(this@MainActivity, R.drawable.ic_stat_usque),
-                    mainExecutor,
-                ) {
-                    result.success(null)
-                }
-            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -395,10 +343,7 @@ class MainActivity : FlutterFragmentActivity() {
         ensureEngineComponents()
         super.onCreate(savedInstanceState)
         restoreRecentsVisibility()
-        configureQuickSettingsTileAvailability()
         AndroidShortcutController.sync(this)
-        AndroidMaintenance.cleanupLegacyUpdateState(this)
-        updateInstaller.prepareCache(recoverAbandonedOperation = true)
         handleIncomingIntent(intent)
     }
 
@@ -410,20 +355,6 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         AndroidShortcutController.sync(this)
-    }
-
-    private fun configureQuickSettingsTileAvailability() {
-        val state =
-            if (packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-            } else {
-                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
-            }
-        packageManager.setComponentEnabledSetting(
-            ComponentName(this, UsqueTileService::class.java),
-            state,
-            PackageManager.DONT_KILL_APP,
-        )
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -493,14 +424,13 @@ class MainActivity : FlutterFragmentActivity() {
                 controlClient = controlClient,
                 activityCommands = activityCommands,
                 maintenanceBridge = AndroidEngineMethodHandler.AndroidMaintenanceAdapter(this),
+                recoveryPolicy = { AndroidPolicyStore.recovery(this) },
             )
         controlClient.clearAllAcknowledgedListener =
             VpnControlClient.ClearAllAcknowledgedListener { result ->
                 methodHandler.finishClearAllData(result)
             }
     }
-
-    override fun provideRootLayout(context: Context): FrameLayout = tvInput.createRoot(context)
 
     override fun createFlutterFragment(): FlutterFragment {
         // Retain the embedding's route, restoration, rendering and back-button
@@ -513,7 +443,6 @@ class MainActivity : FlutterFragmentActivity() {
         // UsqueFlutterFragment supplies an unstarted engine, so the temporary
         // upstream JNI registrations cannot be observed by running Dart code.
         AndroidUiPluginRegistration.registerWith(flutterEngine)
-        tvInput.attach(flutterEngine)
         ensureEngineComponents()
         engineMethodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         engineMethodChannel?.setMethodCallHandler { call, result ->
@@ -547,14 +476,14 @@ class MainActivity : FlutterFragmentActivity() {
                     try {
                         configurationFilePicker.launch(arrayOf("*/*"))
                     } catch (_: Exception) {
-                        // Some TV builds ship no document provider.
+                        // Some Android builds ship no document provider.
                         pendingConfigurationFileResult = null
                         result.error("IMPORT_FILE_UNAVAILABLE", "No Android document provider is available.", null)
                     }
                 }
             } else if (call.method == "setWakeLock") {
                 // 极限模式 WakeLock 由 :vpn 进程的 VpnService 持有并
-                // 持久化期望状态：UI 销毁不能释放它，瓷砖/开机/
+                // 持久化期望状态：UI 销毁不能释放它，快捷方式/开机/
                 // Always-on 启动也要生效。这里只转发开关。
                 val enabled = call.argument<Boolean>("enabled") ?: false
                 try {
@@ -594,12 +523,6 @@ class MainActivity : FlutterFragmentActivity() {
                 methodHandler.handle(call, result)
             }
         }
-        AndroidUpdateInstaller.terminalListener = { success, message ->
-            runOnUiThread { publishUpdateInstallResult(success, message) }
-        }
-        updateInstaller.consumeTerminalResult()?.let { (success, message) ->
-            publishUpdateInstallResult(success, message)
-        }
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENT_CHANNEL)
             .setStreamHandler(
                 object : EventChannel.StreamHandler {
@@ -633,10 +556,6 @@ class MainActivity : FlutterFragmentActivity() {
         }
         AndroidShortcutController.sync(this)
         controlClient.updateLocale(catalogId)
-        android.service.quicksettings.TileService.requestListeningState(
-            this,
-            ComponentName(this, UsqueTileService::class.java),
-        )
         result.success(null)
     }
 
@@ -654,7 +573,6 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onStop() {
-        tvInput.stopped()
         protonVerificationWindow.hostStopped()
         if (::controlClient.isInitialized) {
             controlClient.setUiVisible(false)
@@ -665,7 +583,6 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onDestroy() {
         // The extreme-mode wake lock belongs to UsqueVpnService in the
         // :vpn process and is released with the connection, not here.
-        tvInput.dispose()
         protonVerificationWindow.hostStopped()
         pendingChainFileResult?.success(null)
         pendingChainFileResult = null
@@ -686,8 +603,6 @@ class MainActivity : FlutterFragmentActivity() {
         )
         pendingWarpSecretResult = null
         pendingWarpSecretProfileId = null
-        cancelPendingUpdateOperation()
-        AndroidUpdateInstaller.terminalListener = null
         engineMethodChannel = null
         eventSink = null
         if (::controlClient.isInitialized) {
@@ -696,267 +611,13 @@ class MainActivity : FlutterFragmentActivity() {
         // Let accepted writes finish: interrupting SharedPreferences.commit can
         // return before its queued disk write finishes. Pending UI flows above
         // are cancelled, and process exit waits for these workers to terminate.
-        updateInstallExecutor.shutdown()
         diagnosticsExecutor.shutdown()
         identityExecutor.shutdown()
         initialIdentityStateExecutor.shutdown()
         UiProcessReclaimer.awaitCleanup(
-            listOf(updateInstallExecutor, diagnosticsExecutor, identityExecutor, initialIdentityStateExecutor),
+            listOf(diagnosticsExecutor, identityExecutor, initialIdentityStateExecutor),
         )
         super.onDestroy()
-    }
-
-    private fun beginUpdateInstall(
-        arguments: Map<String, Any?>,
-        result: MethodChannel.Result,
-    ) {
-        if (pendingUpdateResult != null) {
-            result.error(
-                "UPDATE_INSTALL_IN_PROGRESS",
-                "Another Android update installation is already waiting for confirmation.",
-                null,
-            )
-            return
-        }
-        val request =
-            try {
-                AndroidUpdateInstaller.fromArguments(arguments)
-            } catch (error: AndroidUpdateInstaller.UpdateException) {
-                result.error(error.code, error.message, null)
-                return
-            }
-        try {
-            updateInstaller.trackPending(request)
-        } catch (error: AndroidUpdateInstaller.UpdateException) {
-            updateInstaller.discard(request)
-            result.error(error.code, error.message, null)
-            return
-        } catch (error: Exception) {
-            updateInstaller.discard(request)
-            result.error(
-                "UPDATE_INSTALL_SESSION_FAILED",
-                "Android could not persist the pending update installation.",
-                error.javaClass.simpleName,
-            )
-            return
-        }
-        val token = updateInstallGate.begin()
-        pendingUpdateToken = token
-        pendingUpdateRequest = request
-        pendingUpdateResult = result
-        try {
-            updateInstallExecutor.execute {
-                try {
-                    updateInstaller.verify(
-                        request,
-                        cancelled = { !updateInstallGate.isActive(token) },
-                    )
-                    runOnUiThread {
-                        if (!isUpdateOperationActive(token, request, result)) return@runOnUiThread
-                        val canInstall =
-                            try {
-                                updateInstaller.canRequestPackageInstalls()
-                            } catch (error: Exception) {
-                                failUpdateOperation(
-                                    token,
-                                    request,
-                                    result,
-                                    "UPDATE_INSTALL_PERMISSION_UNAVAILABLE",
-                                    "Android could not inspect the unknown-app installation permission.",
-                                    error.javaClass.simpleName,
-                                )
-                                return@runOnUiThread
-                            }
-                        if (canInstall) {
-                            commitUpdateInstall(token, request, result)
-                        } else {
-                            try {
-                                updatePermissionLauncher.launch(
-                                    Intent(
-                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                        "package:$packageName".toUri(),
-                                    ),
-                                )
-                            } catch (error: Exception) {
-                                failUpdateOperation(
-                                    token,
-                                    request,
-                                    result,
-                                    "UPDATE_INSTALL_PERMISSION_UNAVAILABLE",
-                                    "Android could not open the unknown-app installation settings.",
-                                    error.javaClass.simpleName,
-                                )
-                            }
-                        }
-                    }
-                } catch (error: AndroidUpdateInstaller.UpdateException) {
-                    runOnUiThread {
-                        failUpdateOperation(token, request, result, error.code, error.message, null)
-                    }
-                } catch (error: Exception) {
-                    runOnUiThread {
-                        failUpdateOperation(
-                            token,
-                            request,
-                            result,
-                            "UPDATE_PACKAGE_INVALID",
-                            "Android could not verify the update package.",
-                            error.javaClass.simpleName,
-                        )
-                    }
-                }
-            }
-        } catch (error: RejectedExecutionException) {
-            failUpdateOperation(
-                token,
-                request,
-                result,
-                "UPDATE_INSTALL_CANCELLED",
-                "The Android UI closed before the update installation could start.",
-                error.javaClass.simpleName,
-            )
-        }
-    }
-
-    private fun finishUpdateInstallPermission() {
-        val token = pendingUpdateToken ?: return
-        val result = pendingUpdateResult ?: return
-        val request = pendingUpdateRequest ?: return
-        val canInstall =
-            try {
-                updateInstaller.canRequestPackageInstalls()
-            } catch (error: Exception) {
-                failUpdateOperation(
-                    token,
-                    request,
-                    result,
-                    "UPDATE_INSTALL_PERMISSION_UNAVAILABLE",
-                    "Android could not inspect the unknown-app installation permission.",
-                    error.javaClass.simpleName,
-                )
-                return
-            }
-        if (!canInstall) {
-            failUpdateOperation(
-                token,
-                request,
-                result,
-                "UPDATE_INSTALL_PERMISSION_DENIED",
-                "Permission to install updates from Usque was not granted.",
-                null,
-            )
-            return
-        }
-        commitUpdateInstall(token, request, result)
-    }
-
-    private fun commitUpdateInstall(
-        token: Long,
-        request: AndroidUpdateInstaller.Request,
-        result: MethodChannel.Result,
-    ) {
-        if (!isUpdateOperationActive(token, request, result)) return
-        try {
-            updateInstallExecutor.execute {
-                try {
-                    val sessionId =
-                        updateInstaller.commit(
-                            request,
-                            cancelled = { !updateInstallGate.isActive(token) },
-                        )
-                    runOnUiThread {
-                        if (finishUpdateOperation(token, request, result)) {
-                            result.success(mapOf("session_id" to sessionId))
-                        }
-                    }
-                } catch (error: AndroidUpdateInstaller.UpdateException) {
-                    runOnUiThread {
-                        failUpdateOperation(token, request, result, error.code, error.message, null)
-                    }
-                } catch (error: Exception) {
-                    runOnUiThread {
-                        failUpdateOperation(
-                            token,
-                            request,
-                            result,
-                            "UPDATE_INSTALL_SESSION_FAILED",
-                            "Android could not hand the APK to the package installer.",
-                            error.javaClass.simpleName,
-                        )
-                    }
-                }
-            }
-        } catch (error: RejectedExecutionException) {
-            failUpdateOperation(
-                token,
-                request,
-                result,
-                "UPDATE_INSTALL_CANCELLED",
-                "The Android UI closed before the update installation could start.",
-                error.javaClass.simpleName,
-            )
-        }
-    }
-
-    private fun isUpdateOperationActive(
-        token: Long,
-        request: AndroidUpdateInstaller.Request,
-        result: MethodChannel.Result,
-    ): Boolean =
-        updateInstallGate.isActive(token) &&
-            pendingUpdateToken == token &&
-            pendingUpdateRequest == request &&
-            pendingUpdateResult === result
-
-    private fun finishUpdateOperation(
-        token: Long,
-        request: AndroidUpdateInstaller.Request,
-        result: MethodChannel.Result,
-    ): Boolean {
-        if (!isUpdateOperationActive(token, request, result)) return false
-        updateInstallGate.finish(token)
-        pendingUpdateToken = null
-        pendingUpdateRequest = null
-        pendingUpdateResult = null
-        return true
-    }
-
-    private fun failUpdateOperation(
-        token: Long,
-        request: AndroidUpdateInstaller.Request,
-        result: MethodChannel.Result,
-        code: String,
-        message: String,
-        details: String?,
-    ) {
-        if (!finishUpdateOperation(token, request, result)) return
-        updateInstaller.discard(request)
-        result.error(code, message, details)
-    }
-
-    private fun cancelPendingUpdateOperation() {
-        val request = pendingUpdateRequest
-        val result = pendingUpdateResult
-        pendingUpdateToken = null
-        pendingUpdateRequest = null
-        pendingUpdateResult = null
-        updateInstallGate.invalidateAll()
-        request?.let(updateInstaller::discard)
-        result?.error(
-            "UPDATE_INSTALL_CANCELLED",
-            "The Android UI closed before the update installation was handed off.",
-            null,
-        )
-    }
-
-    private fun publishUpdateInstallResult(
-        success: Boolean,
-        message: String?,
-    ) {
-        engineMethodChannel?.invokeMethod(
-            "updateInstallFinished",
-            mapOf("success" to success, "message" to message),
-        )
     }
 
     @Deprecated("The Storage Access Framework result is bridged to Flutter.")

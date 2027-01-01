@@ -169,9 +169,9 @@ void main() {
       ztAccount: false,
     ),
     (
-      name: 'profiles_subscriptions_rtl_fa',
+      name: 'profiles_subscriptions_ja_large',
       size: const Size(960, 820),
-      locale: LocalePreference.persian,
+      locale: LocalePreference.japanese,
       dark: false,
       ztAccount: true,
     ),

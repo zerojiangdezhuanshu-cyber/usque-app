@@ -12,7 +12,6 @@ import '../services/engine_client.dart';
 import '../services/zero_trust_callback.dart';
 import '../state/app_controller.dart';
 import 'common.dart';
-import 'tv_text_input.dart';
 import 'usque_dialog.dart';
 
 class ZeroTrustEnrollmentDraft {
@@ -23,6 +22,30 @@ class ZeroTrustEnrollmentDraft {
 
   final String teamName;
   final String callbackUri;
+}
+
+/// This choice belongs to one new registration, never to an imported key.
+class DeviceKeyChoice extends StatelessWidget {
+  const DeviceKeyChoice({
+    required this.strings,
+    required this.enabled,
+    required this.value,
+    required this.onChanged,
+    super.key,
+  });
+  final AppStrings strings;
+  final bool enabled;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => SwitchListTile(
+    key: const ValueKey('p384-device-key'),
+    title: Text(strings.get('device_p384')),
+    subtitle: Text(strings.get('device_p384_help')),
+    value: value,
+    onChanged: enabled ? onChanged : null,
+  );
 }
 
 class IdentityProvisioningMethodSelector extends StatelessWidget {
@@ -474,7 +497,7 @@ class ZeroTrustEnrollmentEditorState extends State<ZeroTrustEnrollmentEditor>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              tvTextField(
+              TextField(
                 controller: _teamController,
                 focusNode: _teamFocusNode,
                 enabled: widget.enabled,
@@ -524,7 +547,7 @@ class ZeroTrustEnrollmentEditorState extends State<ZeroTrustEnrollmentEditor>
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 6),
-              tvTextField(
+              TextField(
                 controller: _callbackController,
                 focusNode: _callbackFocusNode,
                 enabled: widget.enabled,

@@ -1,7 +1,12 @@
 part of 'chain_proxy_screen.dart';
 
 class _ProxyDialog extends StatefulWidget {
-  const _ProxyDialog({required this.controller, required this.source});
+  const _ProxyDialog({
+    required this.controller,
+    required this.source,
+    required this.regionHelper,
+  });
+  final bool regionHelper;
   final AppController controller;
   final ChainSource source;
   @override
@@ -98,25 +103,34 @@ class _ProxyDialogState extends State<_ProxyDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 12,
           children: [
-            Text(s.chain('proxy_hint')),
-            tvTextField(
+            Text(
+              widget.regionHelper
+                  ? s.get('region_socks')
+                  : s.chain('proxy_hint'),
+            ),
+            TextField(
               key: const ValueKey('chain-proxy-name'),
               controller: _name,
               enabled: !_busy,
               maxLength: 64,
               decoration: InputDecoration(labelText: s.chain('name')),
             ),
-            tvTextField(
+            TextField(
               key: const ValueKey('chain-proxy-host'),
               controller: _host,
+              textDirection: TextDirection.ltr,
               enabled: !_busy,
               autocorrect: false,
               enableSuggestions: false,
-              decoration: InputDecoration(labelText: s.chain('endpoint')),
+              decoration: InputDecoration(
+                labelText: s.chain('endpoint'),
+                hintText: widget.regionHelper ? 'localhost' : null,
+              ),
             ),
-            tvTextField(
+            TextField(
               key: const ValueKey('chain-proxy-port'),
               controller: _port,
+              textDirection: TextDirection.ltr,
               enabled: !_busy,
               keyboardType: TextInputType.number,
               decoration: InputDecoration(labelText: s.get('port')),
@@ -130,7 +144,7 @@ class _ProxyDialogState extends State<_ProxyDialog> {
                   : (value) => setState(() => _auth = value),
             ),
             if (_auth) ...[
-              tvTextField(
+              TextField(
                 key: const ValueKey('chain-proxy-username'),
                 controller: _username,
                 enabled: !_busy,
@@ -138,7 +152,7 @@ class _ProxyDialogState extends State<_ProxyDialog> {
                 enableSuggestions: false,
                 decoration: InputDecoration(labelText: s.chain('username')),
               ),
-              tvTextField(
+              TextField(
                 key: const ValueKey('chain-proxy-password'),
                 controller: _password,
                 enabled: !_busy,
@@ -195,9 +209,10 @@ class _ProxyDialogState extends State<_ProxyDialog> {
                 ),
                 if (_dnsTransport != 'doh') const SizedBox(height: 12),
                 if (_dnsTransport != 'doh')
-                  tvTextField(
+                  TextField(
                     key: const ValueKey('chain-proxy-dns'),
                     controller: _dns,
+                    textDirection: TextDirection.ltr,
                     enabled: !_busy,
                     maxLines: 3,
                     autocorrect: false,

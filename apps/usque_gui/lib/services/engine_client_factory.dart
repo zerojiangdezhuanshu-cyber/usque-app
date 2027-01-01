@@ -1,11 +1,6 @@
-import 'dart:io';
-
-import 'desktop_engine_client.dart';
 import 'engine_client.dart';
 
-EngineClient createDefaultEngineClient() {
-  if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
-    return DesktopEngineClient();
-  }
-  return MethodChannelEngineClient();
-}
+/// Android-only build: the platform engine is always the MethodChannel
+/// client. Desktop engine clients were removed; this stub keeps the
+/// factory seam so callers do not change.
+EngineClient createDefaultEngineClient() => MethodChannelEngineClient();

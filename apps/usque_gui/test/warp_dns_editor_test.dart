@@ -8,7 +8,7 @@ import 'package:usque/models/app_models.dart';
 import 'package:usque/models/encrypted_dns_endpoint.dart';
 import 'package:usque/models/network_settings.dart';
 import 'package:usque/screens/advanced_settings_screen.dart';
-import 'package:usque/services/control_codec.dart';
+import 'support/control_codec.dart';
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/widgets/save_changes_bar.dart';
 import 'package:usque/widgets/warp_dns_editor.dart';
@@ -62,6 +62,7 @@ Future<AppController> advancedHost(
     automaticEndpoints: true,
     networkSettingsApplication: true,
     encryptedWarpDns: true,
+    warpIpv4Only: true,
   );
   await tester.pumpWidget(
     workflowHost(app, home: AdvancedSettingsScreen(controller: app)),
@@ -414,6 +415,50 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  for (final mode in ['nq_doh', 'nq_dot']) {
+    testWidgets(
+      'IPv4-only WARP blocks an IPv6-only $mode bootstrap and keeps the draft',
+      (tester) async {
+        final engine = ScopedDnsEngine();
+        final app = await advancedHost(tester, engine);
+        await selectMode(tester, app.strings.get(mode));
+        final bootstrap = fieldWithLabel(app.strings.get('nq_dns_bootstrap'));
+        await tester.enterText(bootstrap, '2606:4700:4700::1111');
+        final ipv4 = find.descendant(
+          of: find.byKey(const ValueKey('warp-exit-ip')),
+          matching: find.text(app.strings.get('ipv4_only')),
+        );
+        await tester.ensureVisible(ipv4);
+        await tester.pumpAndSettle();
+        await tester.tap(ipv4);
+        await tester.pumpAndSettle();
+        await applyAdvanced(tester);
+        expect(engine.saves, 0);
+        expect(
+          find.text(app.strings.get('warp_dns_ipv4_required')),
+          findsOneWidget,
+        );
+        expect(
+          fieldText(tester, app.strings.get('nq_dns_bootstrap')),
+          '2606:4700:4700::1111',
+        );
+        await tester.enterText(bootstrap, '2606:4700:4700::1111\n1.1.1.1');
+        await tester.pumpAndSettle();
+        await applyAdvanced(tester);
+        expect(engine.saves, 1);
+        expect(
+          engine.savedFields,
+          unorderedEquals(['warp_dns', 'warp_ipv4_only']),
+        );
+        expect(app.activeProfile.warpIpv4Only, isTrue);
+        expect(app.activeProfile.warpDns.bootstrapIps, [
+          '2606:4700:4700::1111',
+          '1.1.1.1',
+        ]);
+      },
+    );
+  }
 
   testWidgets('encrypted WARP DNS saves without server IP addresses', (
     tester,

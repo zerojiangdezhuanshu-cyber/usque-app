@@ -9,7 +9,6 @@ import '../services/engine_client.dart';
 import '../services/zero_trust_callback.dart';
 import '../state/app_controller.dart';
 import 'common.dart';
-import 'tv_text_input.dart';
 import 'usque_dialog.dart';
 
 /// Which account the imported file will fill.
@@ -274,7 +273,7 @@ class IdentityImportEditorState extends State<IdentityImportEditor> {
             ),
           if (_zeroTrustAccount) ...<Widget>[
             const SizedBox(height: 10),
-            tvTextField(
+            TextField(
               controller: _teamController,
               focusNode: _teamFocusNode,
               enabled: widget.enabled,

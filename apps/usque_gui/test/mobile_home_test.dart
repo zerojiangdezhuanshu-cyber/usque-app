@@ -417,9 +417,9 @@ void main() {
       expect(status.top, greaterThan(traffic.bottom));
       expect(find.byKey(const ValueKey('home-connection-config')), findsOneWidget);
       expect(find.byType(Panel), findsAtLeastNWidgets(3));
-      expect(find.text('Singapore'), findsOneWidget);
+      expect(find.textContaining('Singapore'), findsWidgets);
       expect(
-        tester.getRect(find.text('Singapore')).top,
+        tester.getRect(find.textContaining('Singapore')).top,
         greaterThan(ring.bottom),
       );
       expect(
@@ -485,7 +485,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(_trace(tester, 'download'), isEmpty);
       expect(_trace(tester, 'upload'), isEmpty);
-      expect(find.text('Singapore'), findsNothing);
+      expect(find.textContaining('Singapore'), findsNothing);
       expect(
         find.text('VPN and proxies for the next connection'),
         findsOneWidget,

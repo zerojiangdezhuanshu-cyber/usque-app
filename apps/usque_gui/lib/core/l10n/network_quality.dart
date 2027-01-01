@@ -1,20 +1,5 @@
-import 'features_ar.dart';
-import 'features_de.dart';
-import 'features_es.dart';
-import 'features_fa.dart';
-import 'features_fr.dart';
-import 'features_id.dart';
-import 'features_it.dart';
 import 'features_ja.dart';
 import 'features_ko.dart';
-import 'features_nl.dart';
-import 'features_pl.dart';
-import 'features_pt.dart';
-import 'features_ru.dart';
-import 'features_th.dart';
-import 'features_tr.dart';
-import 'features_uk.dart';
-import 'features_vi.dart';
 import 'features_zh_hk.dart';
 import 'features_zh_tw.dart';
 
@@ -407,19 +392,4 @@ const Map<String, Map<String, String>> kNetworkQualityCatalogs =
       'zh_TW': kNetworkQualityZhTw,
       'ja': kNetworkQualityJa,
       'ko': kNetworkQualityKo,
-      'es': kNetworkQualityEs,
-      'pt': kNetworkQualityPt,
-      'fr': kNetworkQualityFr,
-      'nl': kNetworkQualityNl,
-      'tr': kNetworkQualityTr,
-      'ru': kNetworkQualityRu,
-      'fa': kNetworkQualityFa,
-      'ar': kNetworkQualityAr,
-      'de': kNetworkQualityDe,
-      'id': kNetworkQualityId,
-      'it': kNetworkQualityIt,
-      'pl': kNetworkQualityPl,
-      'th': kNetworkQualityTh,
-      'uk': kNetworkQualityUk,
-      'vi': kNetworkQualityVi,
     };

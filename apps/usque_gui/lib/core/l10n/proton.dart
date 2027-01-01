@@ -1,20 +1,5 @@
-import 'proton/ar.dart';
-import 'proton/de.dart';
-import 'proton/es.dart';
-import 'proton/fa.dart';
-import 'proton/fr.dart';
-import 'proton/id.dart';
-import 'proton/it.dart';
 import 'proton/ja.dart';
 import 'proton/ko.dart';
-import 'proton/nl.dart';
-import 'proton/pl.dart';
-import 'proton/pt.dart';
-import 'proton/ru.dart';
-import 'proton/th.dart';
-import 'proton/tr.dart';
-import 'proton/uk.dart';
-import 'proton/vi.dart';
 import 'proton/zh_hk.dart';
 import 'proton/zh_tw.dart';
 
@@ -57,6 +42,16 @@ const kProtonEn = <String, String>{
 
   'title': 'Proton VPN',
   'guest': 'Continue as guest',
+  'guest_explanation':
+      'ZERO will create a Proton VPN guest account for you. No email address or password is needed.',
+  'independent_client':
+      'Proton AG provides Proton VPN. ZERO is a third-party client with no affiliation to Proton AG.',
+  'terms': 'Proton Terms of Service',
+  'privacy_policy': 'Proton Privacy Policy',
+  'vpn_privacy': 'Proton VPN Privacy Policy',
+  'consent':
+      'I have read and agree to Proton’s Terms of Service and Privacy Policy. I have also read the Proton VPN Privacy Policy.',
+  'agree_continue': 'Agree and continue',
   'login': 'Sign in to Proton',
   'username': 'Username',
   'password': 'Password',
@@ -189,6 +184,14 @@ const kProtonZhCn = <String, String>{
 
   'title': 'Proton VPN',
   'guest': '以游客身份继续',
+  'guest_explanation': 'ZERO 将为你注册 Proton VPN 游客账号，无需邮箱或密码。',
+  'independent_client':
+      'Proton VPN 由 Proton AG 提供。ZERO 是第三方客户端，与 Proton AG 无隶属关系。',
+  'terms': 'Proton 服务条款',
+  'privacy_policy': 'Proton 隐私政策',
+  'vpn_privacy': 'Proton VPN 隐私政策',
+  'consent': '我已阅读并同意 Proton 的服务条款和隐私政策，并已了解 Proton VPN 隐私政策。',
+  'agree_continue': '同意并继续',
   'login': '登录 Proton',
   'username': '用户名',
   'password': '密码',
@@ -286,19 +289,4 @@ const kProtonCatalogs = <String, Map<String, String>>{
   'zh_TW': kProtonZhTw,
   'ja': kProtonJa,
   'ko': kProtonKo,
-  'es': kProtonEs,
-  'pt': kProtonPt,
-  'fr': kProtonFr,
-  'nl': kProtonNl,
-  'tr': kProtonTr,
-  'ru': kProtonRu,
-  'fa': kProtonFa,
-  'ar': kProtonAr,
-  'de': kProtonDe,
-  'id': kProtonId,
-  'it': kProtonIt,
-  'pl': kProtonPl,
-  'th': kProtonTh,
-  'uk': kProtonUk,
-  'vi': kProtonVi,
 };

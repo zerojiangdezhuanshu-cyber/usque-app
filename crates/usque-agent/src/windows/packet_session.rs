@@ -36,6 +36,9 @@ const PACKET_WAKE_BATCH: usize = 64;
 /// continuously refilled download ring could starve Wintun receives
 /// (upload ACKs) indefinitely on this single pump thread, and vice versa.
 const PACKET_DRAIN_BATCH: usize = 256;
+mod application;
+pub use application::ApplicationQueue;
+use application::ApplicationSlot;
 
 pub struct PacketMapping {
     mapping: OwnedHandle,
@@ -63,6 +66,12 @@ impl PacketMapping {
         if target_process.is_null() {
             return Err(PacketSessionError::InvalidTargetProcess);
         }
+        let mapping = Self::allocate(capacity)?;
+        let handles = mapping.duplicate_into(target_process, &mapping)?;
+        Ok((mapping, handles))
+    }
+
+    fn allocate(capacity: u32) -> Result<Arc<Self>, PacketSessionError> {
         let mapped_bytes = SharedPacketRing::mapped_bytes(capacity)?;
         let mapped_bytes_u64 =
             u64::try_from(mapped_bytes).map_err(|_| PacketSessionError::MappingSize)?;
@@ -101,8 +110,7 @@ impl PacketMapping {
             ring,
             capacity,
         });
-        let handles = mapping.duplicate_into(target_process)?;
-        Ok((mapping, handles))
+        Ok(mapping)
     }
 
     pub fn ring(&self) -> SharedPacketRing {
@@ -125,10 +133,13 @@ impl PacketMapping {
     fn duplicate_into(
         &self,
         target_process: HANDLE,
+        wake_owner: &PacketMapping,
     ) -> Result<PacketSessionHandles, PacketSessionError> {
         let mut remote = RemoteHandleGuard::new(target_process);
         let mapping_handle = remote.duplicate(self.mapping.0)?;
-        let engine_to_agent_event_handle = remote.duplicate(self.engine_to_agent_event.0)?;
+        // A single Wintun writer waits for either queue. Only the wake event
+        // is shared. Data, receive notifications and cancellation stay private.
+        let engine_to_agent_event_handle = remote.duplicate(wake_owner.engine_to_agent_event.0)?;
         let agent_to_engine_event_handle = remote.duplicate(self.agent_to_engine_event.0)?;
         let shutdown_event_handle = remote.duplicate(self.shutdown_event.0)?;
         remote.disarm();
@@ -169,6 +180,7 @@ impl Drop for PacketMapping {
 
 pub struct PacketPump {
     mapping: Arc<PacketMapping>,
+    application: Arc<ApplicationSlot>,
     thread: Option<JoinHandle<Result<(), PacketSessionError>>>,
     terminal_error: Arc<Mutex<Option<String>>>,
 }
@@ -179,12 +191,18 @@ impl PacketPump {
         mapping: Arc<PacketMapping>,
     ) -> Result<Self, PacketSessionError> {
         let thread_mapping = Arc::clone(&mapping);
+        let application = Arc::new(ApplicationSlot::default());
+        let thread_slot = Arc::clone(&application);
         let terminal_error = Arc::new(Mutex::new(None));
         let thread_error = Arc::clone(&terminal_error);
         let thread = thread::Builder::new()
             .name("usque-wintun-pump".to_owned())
             .spawn(move || {
-                let result = run_packet_pump(session, &thread_mapping);
+                let result = run_packet_pump(&session, &thread_mapping, &thread_slot);
+                thread_slot.stop();
+                // Revoke both return paths before ending the native session.
+                // The backend keeps the adapter and policy until join.
+                drop(session);
                 if let Err(error) = &result
                     && let Ok(mut slot) = thread_error.lock()
                 {
@@ -195,9 +213,18 @@ impl PacketPump {
             .map_err(PacketSessionError::ThreadSpawn)?;
         Ok(Self {
             mapping,
+            application,
             thread: Some(thread),
             terminal_error,
         })
+    }
+
+    pub(super) fn is_live(&self) -> bool {
+        self.thread.as_ref().is_some_and(|worker| !worker.is_finished())
+            && self.terminal_error().is_none()
+            // SAFETY: the pump owns the mapping and its manual-reset event.
+            && unsafe { WaitForSingleObject(self.mapping.shutdown_event(), 0) }
+                == windows_sys::Win32::Foundation::WAIT_TIMEOUT
     }
 
     pub fn terminal_error(&self) -> Option<String> {
@@ -208,15 +235,41 @@ impl PacketPump {
     }
 
     pub fn stop(mut self) -> Result<(), PacketSessionError> {
-        self.signal_shutdown();
+        self.signal_shutdown()?;
         self.join()
     }
 
-    fn signal_shutdown(&self) {
-        // SAFETY: mapping owns this live event handle.
-        unsafe {
-            SetEvent(self.mapping.shutdown_event());
+    /// Recovery needs proof that forwarding has stopped. A worker's terminal
+    /// result describes the old session, not whether its thread is still live.
+    pub(super) fn stop_for_recovery(&mut self) -> Result<(), PacketSessionError> {
+        self.signal_shutdown()?;
+        // join() only reports the joined worker's result or panic. Neither
+        // payload is safe to log, and neither should strand a recovery lease.
+        // A panic is observable here only in unwinding test builds; release
+        // builds abort and leave the panic location in the panic record.
+        match self.join() {
+            Ok(()) => {}
+            Err(PacketSessionError::PumpPanicked) => {
+                tracing::warn!("joined packet pump after a worker panic");
+            }
+            Err(_) => tracing::warn!("joined packet pump after a worker error"),
         }
+        Ok(())
+    }
+
+    fn signal_shutdown(&self) -> Result<(), PacketSessionError> {
+        // SAFETY: mapping owns this live event handle.
+        if unsafe { SetEvent(self.mapping.shutdown_event()) } == 0 {
+            let error = last_error("SetEvent");
+            if self
+                .thread
+                .as_ref()
+                .is_some_and(|thread| !thread.is_finished())
+            {
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 
     fn join(&mut self) -> Result<(), PacketSessionError> {
@@ -232,14 +285,15 @@ impl PacketPump {
 
 impl Drop for PacketPump {
     fn drop(&mut self) {
-        self.signal_shutdown();
+        let _ = self.signal_shutdown();
         let _ = self.join();
     }
 }
 
 fn run_packet_pump(
-    session: WintunSession,
+    session: &WintunSession,
     mapping: &PacketMapping,
+    application: &ApplicationSlot,
 ) -> Result<(), PacketSessionError> {
     let handles = [
         mapping.shutdown_event(),
@@ -256,10 +310,19 @@ fn run_packet_pump(
     let mut wintun_capped = false;
     loop {
         if wintun_capped {
-            if drain_engine_packets(&session, mapping, &mut engine_packet)?.is_none() {
+            if drain_engine_packets(
+                session,
+                mapping,
+                application,
+                &mut engine_packet,
+                &mut wintun_packet,
+            )?
+            .is_none()
+            {
                 return Ok(());
             }
-            wintun_capped = drain_wintun_packets(&session, mapping, &mut wintun_packet)?;
+            wintun_capped =
+                drain_wintun_packets(session, mapping, application, &mut wintun_packet)?;
             continue;
         }
         // SAFETY: all three handles remain live for this thread and the array is
@@ -269,7 +332,13 @@ fn run_packet_pump(
         match wait {
             value if value == WAIT_OBJECT_0 => return Ok(()),
             value if value == WAIT_OBJECT_0 + 1 => {
-                let Some(drained) = drain_engine_packets(&session, mapping, &mut engine_packet)?
+                let Some(drained) = drain_engine_packets(
+                    session,
+                    mapping,
+                    application,
+                    &mut engine_packet,
+                    &mut wintun_packet,
+                )?
                 else {
                     return Ok(());
                 };
@@ -281,7 +350,8 @@ fn run_packet_pump(
                 // draining fewer than PACKET_DRAIN_BATCH packets. The
                 // receive drain is itself capped, so neither direction can
                 // monopolise the pump thread.
-                wintun_capped = drain_wintun_packets(&session, mapping, &mut wintun_packet)?;
+                wintun_capped =
+                    drain_wintun_packets(session, mapping, application, &mut wintun_packet)?;
                 if drained == PACKET_DRAIN_BATCH && !wintun_capped {
                     // More may remain, but the auto-reset event is already
                     // consumed. Re-signal ourselves to resume downloads
@@ -295,7 +365,8 @@ fn run_packet_pump(
                 }
             }
             value if value == WAIT_OBJECT_0 + 2 => {
-                wintun_capped = drain_wintun_packets(&session, mapping, &mut wintun_packet)?;
+                wintun_capped =
+                    drain_wintun_packets(session, mapping, application, &mut wintun_packet)?;
             }
             WAIT_FAILED => return Err(last_error("WaitForMultipleObjects")),
             value => return Err(PacketSessionError::UnexpectedWait(value)),
@@ -303,31 +374,45 @@ fn run_packet_pump(
     }
 }
 
+fn send_packet(session: &WintunSession, packet: &[u8]) -> Result<(), PacketSessionError> {
+    match session.send(packet) {
+        // Discard malformed data without ending a healthy session.
+        Ok(()) | Err(WintunError::InvalidIpPacket) => Ok(()),
+        // A full Wintun transmit ring drops the current packet only.
+        Err(error) if error.raw_os_error() == Some(111) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// One bounded download turn. Returns the packet count, or `None` when
-/// shutdown was requested mid-drain.
+/// shutdown was requested mid-drain. Application return traffic is
+/// delivered before the turn and interleaved every PACKET_WAKE_BATCH
+/// primary packets (upstream), using `scratch` so a popped primary
+/// packet is never overwritten; the fairness cap keeps a continuously
+/// refilled ring from starving Wintun receives.
 fn drain_engine_packets(
     session: &WintunSession,
     mapping: &PacketMapping,
+    application: &ApplicationSlot,
     packet: &mut Vec<u8>,
+    scratch: &mut Vec<u8>,
 ) -> Result<Option<usize>, PacketSessionError> {
+    application.deliver_returns(mapping, scratch, |packet| send_packet(session, packet))?;
     let mut drained = 0usize;
     while drained < PACKET_DRAIN_BATCH
         && mapping
             .ring()
             .try_pop_into(PacketDirection::EngineToAgent, packet)?
     {
-        if drained > 0 && drained.is_multiple_of(PACKET_WAKE_BATCH) && shutdown_requested(mapping)?
-        {
-            return Ok(None);
+        if drained > 0 && drained.is_multiple_of(PACKET_WAKE_BATCH) {
+            if shutdown_requested(mapping)? {
+                return Ok(None);
+            }
+            application.deliver_returns(mapping, scratch, |packet| send_packet(session, packet))?;
         }
         drained += 1;
-        match session.send(packet) {
-            Ok(()) => {}
-            Err(error) if error.raw_os_error() == Some(111) => {
-                // Wintun transmit ring full: drop this packet. The
-                // Engine-side shared ring remains healthy.
-            }
-            Err(error) => return Err(error.into()),
+        if application.primary_return_allowed(packet) {
+            send_packet(session, packet)?;
         }
     }
     Ok(Some(drained))
@@ -338,6 +423,7 @@ fn drain_engine_packets(
 fn drain_wintun_packets(
     session: &WintunSession,
     mapping: &PacketMapping,
+    application: &ApplicationSlot,
     packet: &mut Vec<u8>,
 ) -> Result<bool, PacketSessionError> {
     let ring = mapping.ring();
@@ -346,12 +432,17 @@ fn drain_wintun_packets(
     let mut published_bytes = 0usize;
     let mut packet_count = 0usize;
     let mut total = 0usize;
+    let mut replies = Vec::new();
     let result: Result<bool, PacketSessionError> = loop {
         if total == PACKET_DRAIN_BATCH {
             break Ok(true);
         }
         match session.receive_into(packet) {
-            Ok(true) => match ring.try_push(PacketDirection::AgentToEngine, packet) {
+            Ok(true) => match if application.take_upload(packet)? {
+                Ok(false)
+            } else {
+                ring.try_push(PacketDirection::AgentToEngine, packet)
+            } {
                 Ok(pushed) => {
                     published |= pushed;
                     if pushed {
@@ -363,6 +454,13 @@ fn drain_wintun_packets(
                         signal_agent_packets(mapping, &mut published)?;
                         if shutdown_requested(mapping)? {
                             break Ok(false);
+                        }
+                        if application.attached() {
+                            // Drain the native queue to completion, including
+                            // when the read event has already been consumed.
+                            application.deliver_returns(mapping, &mut replies, |packet| {
+                                send_packet(session, packet)
+                            })?;
                         }
                         packet_count = 0;
                         published_bytes = 0;
@@ -559,6 +657,8 @@ fn last_error(operation: &'static str) -> PacketSessionError {
 
 #[derive(Debug, Error)]
 pub enum PacketSessionError {
+    #[error("application queue is not available for this packet session")]
+    ApplicationQueue,
     #[error("packet-ring layout failed: {0}")]
     Ring(#[from] PacketRingError),
     #[error("Wintun packet session failed: {0}")]
@@ -581,6 +681,34 @@ pub enum PacketSessionError {
 mod tests {
     use super::*;
     use usque_platform::packet_ring::MIN_RING_CAPACITY;
+
+    #[test]
+    fn recovery_confirms_shutdown_after_joining_a_failed_or_panicked_worker() {
+        for panic_worker in [false, true] {
+            // SAFETY: this test uses only local mapping and event handles.
+            let process = unsafe { GetCurrentProcess() };
+            let (mapping, handles) =
+                PacketMapping::create(MIN_RING_CAPACITY, process).expect("mapping");
+            close_remote_packet_handles(process, &handles);
+            let worker = thread::spawn(move || {
+                assert!(!panic_worker, "simulated packet worker panic");
+                Err(PacketSessionError::Windows(
+                    "WaitForMultipleObjects",
+                    io::Error::from_raw_os_error(6),
+                ))
+            });
+            let mut pump = PacketPump {
+                mapping,
+                application: Arc::new(ApplicationSlot::default()),
+                thread: Some(worker),
+                terminal_error: Arc::new(Mutex::new(None)),
+            };
+            pump.stop_for_recovery().expect("worker joined");
+            assert!(pump.thread.is_none());
+            assert!(shutdown_requested(&pump.mapping).unwrap());
+            pump.stop_for_recovery().expect("already stopped");
+        }
+    }
 
     #[test]
     fn mapping_handles_are_duplicated_and_share_packet_bytes() {

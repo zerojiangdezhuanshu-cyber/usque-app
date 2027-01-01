@@ -1,21 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:ui' show Locale;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app_strings.dart';
+import '../core/operation_uuid.dart';
 import '../core/user_facing_errors.dart';
 import '../models/app_models.dart';
 import '../models/endpoint_subscriptions.dart';
 import '../models/scenarios.dart';
 import '../services/engine_client.dart';
-import '../services/gui_startup_observation.dart';
-import '../services/linux_preferences_store.dart';
-import '../services/update_downloader.dart';
 import 'diagnostics_controller.dart';
 import 'endpoint_subscriptions_controller.dart';
 import 'network_quality_controller.dart';
@@ -43,8 +40,8 @@ class AppController extends ChangeNotifier {
     if (!_disposed) settingsNavigationRequests.value++;
   }
 
-  /// The mounted desktop shell checks its current dialogs and unsaved drafts
-  /// before native menu commands mutate connection settings.
+  /// The mounted shell checks its current dialogs and unsaved drafts
+  /// before native actions mutate connection settings.
   bool Function()? nativeNetworkActionGuard;
   bool get nativeNetworkActionsAllowed =>
       _exitCleanup == null && (nativeNetworkActionGuard?.call() ?? true);
@@ -54,32 +51,13 @@ class AppController extends ChangeNotifier {
   }
 
   String? _lastProtonCompletedJob;
-  bool get protonGuestLoginSupported =>
-      defaultTargetPlatform != TargetPlatform.macOS;
-  bool get protonHumanVerificationSupported =>
-      defaultTargetPlatform != TargetPlatform.macOS;
+  bool get protonGuestLoginSupported => true;
+  bool get protonHumanVerificationSupported => true;
 
   Future<ProtonVpnResult> protonVpn(
     Map<String, Object?> command, {
     Uint8List? sensitiveInput,
   }) async {
-    if (!protonGuestLoginSupported && command['action'] == 'guest') {
-      throw const EngineException(
-        'PROTON_GUEST_UNAVAILABLE',
-        'Proton guest sign-in is unavailable on macOS.',
-      );
-    }
-    if (!protonHumanVerificationSupported &&
-        const {
-          'handoff',
-          'verify',
-          'verification_failed',
-        }.contains(command['action'])) {
-      throw const EngineException(
-        'PROTON_VERIFICATION_UNAVAILABLE',
-        'Proton human verification is unavailable on macOS.',
-      );
-    }
     final engine = _engine;
     if (engine is ProtonVpnClient) {
       final generation = _dataGeneration;
@@ -106,12 +84,6 @@ class AppController extends ChangeNotifier {
   }
 
   Future<Uint8List?> completeProtonHumanVerification(Uint8List handoff) {
-    if (!protonHumanVerificationSupported) {
-      throw const EngineException(
-        'PROTON_VERIFICATION_UNAVAILABLE',
-        'Proton human verification is unavailable on macOS.',
-      );
-    }
     final engine = _engine;
     if (engine is ProtonHumanVerificationClient) {
       return (engine as ProtonHumanVerificationClient)
@@ -124,7 +96,6 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> cancelProtonHumanVerification() async {
-    if (!protonHumanVerificationSupported) return;
     final engine = _engine;
     if (engine is ProtonHumanVerificationClient) {
       await (engine as ProtonHumanVerificationClient)
@@ -183,8 +154,16 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  /// Whether an account's identity can come from an upstream `config.json`.
-  /// Both the client surface and the Engine must offer it.
+  bool get supportsP384 => engineCapabilities?.p384DeviceKeys == true;
+
+  bool _canEnroll(bool useP384) {
+    if (!useP384 || supportsP384) return true;
+    lastError = strings.get('device_p384_unsupported');
+    _notifyListeners();
+    return false;
+  }
+
+  /// Whether both the client and engine accept upstream configuration files.
   bool get supportsConfigImport =>
       _engine is IdentityConfigurationClient &&
       (engineCapabilities?.warpConfigImport ?? false);
@@ -233,13 +212,11 @@ class AppController extends ChangeNotifier {
 
   AppController(
     EngineClient engine, {
-    UpdateDownloader? updateDownloader,
     NetworkQualityController? qualityController,
     @visibleForTesting this.onboardingCompletionWriter,
     DateTime Function()? adsClock,
   }) : _adsClock = adsClock ?? DateTime.now,
        _engine = engine,
-       _updateDownloader = updateDownloader ?? UpdateDownloader(engine),
        diagnostics = DiagnosticsController(engine),
        quality = qualityController ?? NetworkQualityController(engine),
        networkSettings = NetworkSettingsController(engine) {
@@ -438,7 +415,7 @@ class AppController extends ChangeNotifier {
 
   @visibleForTesting
   final Future<bool> Function()? onboardingCompletionWriter;
-  String newVpnGateOperationId() => _newUuidV4();
+  String newVpnGateOperationId() => newOperationUuid();
   int get connectionIntent => _connectionIntent;
   Future<VpnGateDirectory> listVpnGate({
     String? countryCode,
@@ -496,7 +473,6 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  final UpdateDownloader _updateDownloader;
   final DiagnosticsController diagnostics;
   final NetworkQualityController quality;
   final NetworkSettingsController networkSettings;
@@ -512,6 +488,7 @@ class AppController extends ChangeNotifier {
       return strings.get(switch (networkSettings.saveError) {
         'NETWORK_SETTINGS_UNSUPPORTED' => 'settings_unsupported',
         'ENDPOINT_PRESETS_UNSUPPORTED' => 'endpoint_preset_unsupported',
+        'WARP_DNS_IPV4_REQUIRED' => 'warp_dns_ipv4_required',
         _ => 'settings_save_failed',
       });
     }
@@ -532,29 +509,158 @@ class AppController extends ChangeNotifier {
       networkSettings.state?.persisted == true &&
       networkSettings.state?.status == NetworkSettingsApplyStatus.failed;
 
-  /// Shared by the Home control and native menu-bar connection action. An
+  /// Shared by the Home connection control. An
   /// in-flight connection remains cancellable while unrelated writes are busy.
   bool get connectionActionEnabled =>
       _exitCleanup == null &&
       (!busy ||
           snapshot.isTransitional ||
           _pendingConnection?.intent == _connectionIntent) &&
-      snapshot.phase != ConnectionPhase.disconnecting &&
-      snapshot.errorCode != 'WINDOWS_RECOVERY_BLOCKED';
+      snapshot.phase != ConnectionPhase.disconnecting;
 
-  /// True while the Home and tray output shortcuts must not start a save.
+  /// True while the Home output shortcuts must not start a save.
   bool get networkShortcutsLocked =>
       !initialized ||
       _exitCleanup != null ||
       busy ||
       snapshot.isTransitional ||
-      snapshot.errorCode == 'WINDOWS_RECOVERY_BLOCKED' ||
       !networkSettings.supported ||
       networkSettings.unconfirmed ||
       networkSettings.state?.status == NetworkSettingsApplyStatus.applying ||
       networkSettings.state?.operationId != null &&
           networkSettings.state?.status == NetworkSettingsApplyStatus.unknown;
   SharedPreferences? _preferences;
+  bool get regionSetupComplete =>
+      _preferences?.getBool('exit_region_setup_complete') ?? false;
+
+  static const _recentRegionsKey = 'exit_region_recent';
+  // Older builds also set exit_region_notice_seen after a manual selection.
+  // That flag cannot confirm that the Smart disclosure was presented.
+  static const _regionNoticeKey = 'exit_region_smart_notice_seen';
+
+  /// Smart countries whose WARP exit was verified, newest first. Local UI
+  /// history only: cleared with app data and never exported.
+  List<String> get recentRegions =>
+      _preferences?.getStringList(_recentRegionsKey) ?? const <String>[];
+
+  /// The one-time explanation that Smart may contact several helper sources.
+  bool get regionNoticeSeen => _preferences?.getBool(_regionNoticeKey) ?? false;
+
+  Future<void> acknowledgeRegionNotice() async {
+    if (regionNoticeSeen) return;
+    try {
+      await _writePreference(
+        (preferences) => preferences.setBool(_regionNoticeKey, true),
+      );
+    } on Object {
+      // Explaining again next time is harmless.
+    }
+  }
+
+  static const _chainNoticeKey = 'exit_chain_notice_seen';
+
+  /// The one-time explanation of what a chain node's operator can see.
+  bool get chainNoticeSeen => _preferences?.getBool(_chainNoticeKey) ?? false;
+
+  Future<void> acknowledgeChainNotice() async {
+    if (chainNoticeSeen) return;
+    try {
+      await _writePreference(
+        (preferences) => preferences.setBool(_chainNoticeKey, true),
+      );
+    } on Object {
+      // Explaining again next time is harmless.
+    }
+  }
+
+  static const _chainChoicesKey = 'exit_chain_choices';
+
+  /// The endpoint and Proton server a configuration had when another chain
+  /// replaced it. The engine stores one chain, so they would be lost. Kept on
+  /// this device and cleared with app data.
+  ChainExitSettings? rememberedChain(String profileId) =>
+      _chainChoices()[profileId];
+
+  Map<String, ChainExitSettings> _chainChoices() {
+    try {
+      final stored = _preferences?.getString(_chainChoicesKey);
+      if (stored == null) return {};
+      return {
+        for (final MapEntry(:key, :value)
+            in (jsonDecode(stored) as Map<String, Object?>).entries)
+          key: ChainExitSettings.fromMap(value! as Map<String, Object?>),
+      };
+    } on Object {
+      return {};
+    }
+  }
+
+  Future<void> _rememberChain(
+    ChainExitSettings? before,
+    ChainExitSettings? after,
+  ) async {
+    final previous = before?.profileId;
+    final current = after?.profileId;
+    if (previous == current) return;
+    final choices = _chainChoices();
+    // The settings hold the current one again.
+    var changed = choices.remove(current) != null;
+    if (previous != null &&
+        (before!.endpointOverride != null || before.protonServerId != null)) {
+      choices.remove(previous);
+      choices[previous] = before.copyWith(enabled: false);
+      if (choices.length > 16) choices.remove(choices.keys.first);
+      changed = true;
+    }
+    if (!changed) return;
+    final encoded = jsonEncode({
+      for (final MapEntry(:key, :value) in choices.entries) key: value.toMap(),
+    });
+    try {
+      await _writePreference(
+        (preferences) => preferences.setString(_chainChoicesKey, encoded),
+      );
+    } on Object {
+      // The chain itself is saved; only this convenience is lost.
+    }
+  }
+
+  Future<void> _rememberRegion(String code) async {
+    final recent = recentRegions;
+    if (recent.isNotEmpty && recent.first == code) return;
+    final next = [code, ...recent.where((c) => c != code)].take(5).toList();
+    try {
+      await _writePreference(
+        (preferences) => preferences.setStringList(_recentRegionsKey, next),
+      );
+    } on Object {
+      // History is a convenience; the selection itself is already saved.
+    }
+  }
+
+  /// The profile and the observation can arrive from different streams.
+  void _observeRegion(EngineSnapshot value) {
+    if (!value.isConnected || !initialized) return;
+    final applied = networkSettings.state?.appliedProfile ?? activeProfile;
+    final settings = applied.exitRegion;
+    if (settings == null || !settings.automatic) return;
+    final code = value.region?.countryFor(settings);
+    if (code != null) unawaited(_rememberRegion(code));
+  }
+
+  Future<void> rememberRegionSetup() async {
+    if (regionSetupComplete) return;
+    try {
+      await _writePreference(
+        (preferences) =>
+            preferences.setBool('exit_region_setup_complete', true),
+      );
+    } on Object {
+      // The active editor still has the verified local source inventory.
+      // Recheck that inventory next time if the preference store is locked.
+    }
+  }
+
   Timer? _snapshotTimer;
   Future<void>? _snapshotRefresh;
   int _snapshotRevision = 0;
@@ -569,9 +675,22 @@ class AppController extends ChangeNotifier {
   int _snapshotReconnectAttempt = 0;
   int _snapshotSubscriptionGeneration = 0;
   bool _snapshotStreamEstablished = false;
-  bool _startupUpdateCheckStarted = false;
   bool _disposed = false;
   int _connectionIntent = 0;
+  int? _lostObservationIntent;
+  bool _unexpectedDisconnect = false;
+  bool get unexpectedDisconnect => _unexpectedDisconnect;
+
+  void _noteObservationGap() {
+    if (snapshot.isConnected &&
+        !_clearing &&
+        _exitCleanup == null &&
+        _pendingConnection?.stopping != true &&
+        true) {
+      _lostObservationIntent = _connectionIntent;
+    }
+  }
+
   _ConnectionCommand? _pendingConnection;
   bool _verifyConnectionErrorsAfterCancel = false;
   int? _proxyCleanupIntent;
@@ -587,11 +706,9 @@ class AppController extends ChangeNotifier {
   Future<void>? _exitCleanup;
   final Set<Completer<void>> _pendingOperations = {};
 
-  /// Close write admission before Quit drains work, including open dialogs.
+  /// Keep writes closed while Quit or an idle service repair drains work.
   bool get profileWritesAllowed =>
       !_disposed && !_clearing && _exitCleanup == null;
-  int _updateOperationGeneration = 0;
-  UpdateDownloadCancellation? _updateCancellation;
 
   bool initialized = false;
   bool onboardingComplete = false;
@@ -607,7 +724,7 @@ class AppController extends ChangeNotifier {
   Future<bool>? _initialIdentityRefresh;
   bool _onboardingSubmitting = false;
   Object? _onboardingSubmissionToken;
-  Future<void> _onboardingPreferenceWrites = Future<void>.value();
+  Future<void> _preferenceWrites = Future<void>.value();
 
   bool get requiresOnboardingPermissions =>
       defaultTargetPlatform == TargetPlatform.android;
@@ -617,17 +734,11 @@ class AppController extends ChangeNotifier {
       onboardingPhase == OnboardingPhase.reconciling;
   bool _busy = false;
   bool get busy =>
-      _busy ||
-      profileIdentitiesLoading ||
-      _exitCleanup != null ||
-      macosServiceBusy;
+      _busy || profileIdentitiesLoading || _exitCleanup != null;
   set busy(bool value) => _busy = value;
   bool profileIdentitiesLoading = false;
   int _activeOperations = 0;
-  bool updateChecksEnabled = true;
   bool startOnBoot = false;
-  bool closeToTray = true;
-  bool trayAvailable = true;
   bool hideFromRecents = false;
   bool hideFromRecentsKnown = false;
   bool hideFromRecentsBusy = false;
@@ -639,104 +750,8 @@ class AppController extends ChangeNotifier {
       !_disposed &&
       !hideFromRecentsBusy;
   bool get canSetHideFromRecents => canRefreshRecents && hideFromRecentsKnown;
-  bool get supportsMacosServiceMaintenance =>
-      defaultTargetPlatform == TargetPlatform.macOS &&
-      _engine is MacosServiceClient;
-  bool _macosServiceBusy = false;
-  bool get macosServiceBusy => _macosServiceBusy;
-
-  /// Claim the automatic prompt once, including across a cancelled setup and
-  /// a new process. The install button remains available independently.
-  Future<bool> claimMacosOnboardingInstallPrompt() async {
-    if (!supportsMacosServiceMaintenance ||
-        onboardingComplete ||
-        onboardingStep != 1) {
-      return false;
-    }
-    try {
-      return await _writeOnboardingPreference((preferences) async {
-        const key = 'onboarding_macos_service_prompted';
-        if (onboardingStep != 1 ||
-            onboardingComplete ||
-            preferences.getBool(key) == true) {
-          return false;
-        }
-        return preferences.setBool(key, true);
-      });
-    } on Object {
-      return false;
-    }
-  }
-
-  Future<MacosServiceState> getMacosServiceState() async {
-    final state = await (_engine as MacosServiceClient).getMacosServiceState();
-    if (state.cleanupConfirmed &&
-        lastError == strings.get('macos_agent_quit_failed')) {
-      clearError();
-    }
-    return state;
-  }
-
-  Future<void> maintainMacosService(MacosServiceAction action) async {
-    if (_macosServiceBusy ||
-        _exitCleanup != null ||
-        snapshot.isConnected ||
-        snapshot.isTransitional) {
-      throw const EngineException(
-        'MACOS_AGENT_BUSY',
-        'Disconnect before service maintenance.',
-      );
-    }
-    final service = _engine as MacosServiceClient;
-    _macosServiceBusy = true;
-    _notifyListeners();
-    try {
-      await service.maintainMacosService(action);
-      if (action == MacosServiceAction.install) {
-        // Installation has already been verified by the native bridge. A
-        // relaunch error must not ask the user to authorize installation again.
-        try {
-          await disconnectForExit();
-          await service.relaunchMacosAppAfterCleanup();
-        } on Object {
-          throw const EngineException(
-            'MACOS_SERVICE_RELAUNCH_FAILED',
-            'The service is installed. Reopen ZERO.',
-          );
-        }
-      } else {
-        await _refreshCapabilities();
-      }
-    } finally {
-      _macosServiceBusy = false;
-      _notifyListeners();
-    }
-  }
-
-  bool get supportsLinuxServiceMaintenance =>
-      defaultTargetPlatform == TargetPlatform.linux &&
-      _engine is LinuxServiceClient;
-
-  Future<LinuxServiceState> getLinuxServiceState() =>
-      (_engine as LinuxServiceClient).getLinuxServiceState();
-
-  Future<void> maintainLinuxService({required bool install}) async {
-    await (_engine as LinuxServiceClient).maintainLinuxService(
-      install: install,
-    );
-    await _refreshCapabilities();
-  }
-
-  bool get tunnelOutputSupported => switch (defaultTargetPlatform) {
-    TargetPlatform.linux ||
-    TargetPlatform.macOS => engineCapabilities?.vpn == true,
-    _ => true,
-  };
-  bool get systemProxyOutputSupported => switch (defaultTargetPlatform) {
-    TargetPlatform.linux ||
-    TargetPlatform.macOS => engineCapabilities?.systemProxy == true,
-    _ => true,
-  };
+  bool get tunnelOutputSupported => true;
+  bool get systemProxyOutputSupported => true;
   PerAppProxySettings perAppProxy = const PerAppProxySettings();
   int zeroTrustCallbackTicket = 0;
   Object? _zeroTrustCurrentOwner;
@@ -764,10 +779,38 @@ class AppController extends ChangeNotifier {
       endpointSubscriptions.invalidateProbeResults();
     }
     final banner = _connectionBanner(value);
+    final previous = _snapshot;
+    // A broken event stream alone is not a dropped session. Wait for an
+    // authoritative readback, even if a heartbeat arrived before it.
+    if (value.phase != ConnectionPhase.disconnected) {
+      _unexpectedDisconnect = false;
+    } else if (_lostObservationIntent == _connectionIntent &&
+        previous.isConnected &&
+        !_clearing &&
+        _exitCleanup == null &&
+        _pendingConnection == null &&
+        !value.pendingCleanup) {
+      _unexpectedDisconnect = true;
+    }
+    _lostObservationIntent = null;
     _snapshot = value;
+    if (!previous.isConnected || previous.region != value.region) {
+      _observeRegion(value);
+    }
     if (value.isConnected || value.phase == ConnectionPhase.disconnected) {
       _proxyCleanupIntent = null;
       if (_lastErrorFromConnection) lastError = null;
+    } else if (_lastErrorFromConnection &&
+        value.isTransitional &&
+        const {
+          'connecting_warp',
+          'connecting_server',
+          'negotiating',
+          'configuring_network',
+          'reconnecting',
+        }.contains(value.chainExit.stage)) {
+      // Recovery may start in the engine without a local Retry command.
+      lastError = null;
     }
     if (becameConnected && initialized) {
       unawaited(maintainAdsRules());
@@ -816,7 +859,11 @@ class AppController extends ChangeNotifier {
   String? _lastError;
   bool _lastErrorFromConnection = false;
   String? _dismissedConnectionErrorKey;
-  String? get lastError => _lastError;
+  String? get lastError {
+    return _lastError ??
+        (_unexpectedDisconnect ? strings.get('notice_session_ended') : null);
+  }
+
   set lastError(String? value) {
     _lastError = value;
     _lastErrorFromConnection = false;
@@ -835,23 +882,12 @@ class AppController extends ChangeNotifier {
     if (!_lastErrorFromConnection && key == snapshot.connectionErrorKey) {
       return null;
     }
-    return userFacingFailure(
-      strings,
-      code: next.errorCode,
-      details: next.warning,
-      protonContext: next.failure?.sanitizedDetail,
-    );
+    return userFacingConnectionFailure(strings, next);
   }
 
   String? lastNotice;
   bool snapshotStreamDegraded = false;
   bool _userDisconnectedThisSession = false;
-  UpdateCheckResult? updateResult;
-  UpdateOperationPhase updatePhase = UpdateOperationPhase.idle;
-  int updateDownloadedBytes = 0;
-  int updateTotalBytes = 0;
-  String? updateError;
-  String? downloadedUpdatePath;
   GeoRulesList geoRules = const GeoRulesList();
   GeoRulesProgress? geoProgress;
   bool _geoOperationActive = false;
@@ -904,7 +940,7 @@ class AppController extends ChangeNotifier {
   }
 
   /// Keep system language changes in memory. The user's language preference
-  /// stays "system", and desktop integrations receive the same catalog as UI.
+  /// stays "system".
   void noteSystemLocale(Locale locale) {
     if (_disposed || _systemLocale == locale) return;
     final previousCatalog = strings.catalogId;
@@ -912,19 +948,15 @@ class AppController extends ChangeNotifier {
     if (strings.catalogId != previousCatalog) _notifyListeners();
   }
 
-  double? get updateProgress => updateTotalBytes <= 0
-      ? null
-      : (updateDownloadedBytes / updateTotalBytes).clamp(0.0, 1.0).toDouble();
+  UsqueProfile _sharedNetwork = UsqueProfile.defaultProfile();
+  UsqueProfile get sharedNetwork => _sharedNetwork;
+  set sharedNetwork(UsqueProfile value) {
+    // Legacy catalogs can use a full account profile as their shared copy.
+    _sharedNetwork = value.privateNetwork.isEmpty && !value.meshInbound
+        ? value
+        : value.copyWith(privateNetwork: '', meshInbound: false);
+  }
 
-  bool get updateOperationActive => switch (updatePhase) {
-    UpdateOperationPhase.checking ||
-    UpdateOperationPhase.downloading ||
-    UpdateOperationPhase.verifying ||
-    UpdateOperationPhase.installing => true,
-    _ => false,
-  };
-
-  UsqueProfile sharedNetwork = UsqueProfile.defaultProfile();
   NetworkSettingsState? _acceptedSettings;
   bool _profilesLoaded = false;
   Future<void>? _profileLoadWork;
@@ -946,6 +978,39 @@ class AppController extends ChangeNotifier {
       orElse: UsqueProfile.defaultProfile,
     );
     return _hydrateAccount(account);
+  }
+
+  /// Account confirmed by the running session. Its settings can arrive
+  /// before the scene catalogue catches up to a new session.
+  String? get runningAccountId {
+    if (!snapshot.isConnected) return null;
+    final settings = networkSettings.state;
+    if (settings != null &&
+        settings.runtimeObserved &&
+        settings.sessionId != null &&
+        settings.appliedProfile != null) {
+      return settings.appliedProfile!.id;
+    }
+    return scenarios.runtimeConfirmed
+        ? scenarios.catalog?.appliedAccountId
+        : null;
+  }
+
+  String get homeAccountName {
+    if (!snapshot.isConnected) return strings.accountName(activeProfile);
+    final running = runningAccountId;
+    if (running != null) {
+      for (final account in profiles) {
+        if (account.id == running) return strings.accountName(account);
+      }
+      return strings.get('scenario_unknown');
+    }
+    final settings = networkSettings.state;
+    if (settings != null &&
+        (!settings.runtimeObserved || settings.sessionId != null)) {
+      return strings.get('scenario_unknown');
+    }
+    return strings.accountName(activeProfile);
   }
 
   EndpointSubscriptionTier? get activeAccountSubscriptionTier =>
@@ -985,6 +1050,8 @@ class AppController extends ChangeNotifier {
       subId = sharedNetwork.endpointSubscriptionId;
     }
     return sharedNetwork.copyWith(
+      privateNetwork: zeroTrust ? account.privateNetwork : '',
+      meshInbound: zeroTrust && account.meshInbound,
       id: account.id,
       name: account.name,
       // The Engine keeps the underlying Automatic/Preset/Manual fallback in
@@ -1072,7 +1139,20 @@ class AppController extends ChangeNotifier {
       _notifyListeners();
       return;
     }
+    if (_acceptedSettings?.runtimeObserved == true &&
+        state?.runtimeObserved == true &&
+        _acceptedSettings!.sourceEpoch.isNotEmpty &&
+        state!.sourceEpoch.isNotEmpty &&
+        _acceptedSettings!.sourceEpoch != state.sourceEpoch) {
+      _noteObservationGap();
+    }
+    final appliedRegionChanged =
+        _acceptedSettings?.appliedProfile?.exitRegion !=
+        state?.appliedProfile?.exitRegion;
     _acceptedSettings = state;
+    if (appliedRegionChanged && state?.appliedProfile != null) {
+      _observeRegion(snapshot);
+    }
     scenarios.observeRuntime(state);
     scenarios.invalidate();
     final accountProfile = state?.storedProfile;
@@ -1084,6 +1164,8 @@ class AppController extends ChangeNotifier {
         for (final account in profiles)
           if (account.id == accountProfile.id)
             account.copyWith(
+              privateNetwork: accountProfile.privateNetwork,
+              meshInbound: accountProfile.meshInbound,
               endpointIpv4: accountProfile.endpointIpv4,
               endpointIpv6: accountProfile.endpointIpv6,
               endpointSubscriptionId: accountProfile.endpointSubscriptionId,
@@ -1094,9 +1176,7 @@ class AppController extends ChangeNotifier {
             account,
       ];
     }
-    if (endpointSubscriptions.supported) {
-      unawaited(endpointSubscriptions.refresh(force: true));
-    }
+    endpointSubscriptions.observeSettings();
     final stored = state?.sharedNetwork ?? state?.storedProfile;
     if (stored != null) {
       final managed =
@@ -1116,26 +1196,9 @@ class AppController extends ChangeNotifier {
     _notifyListeners();
   }
 
-  Future<void>? _initializationWork;
   String? startupError;
 
-  Future<void> initialize() {
-    // Widget rebuilds or a second caller must join the original startup. In
-    // particular, metadata must not clear a catalog that already validated.
-    if (defaultTargetPlatform == TargetPlatform.linux &&
-        _engine is StartupProfileClient) {
-      return _initializationWork ??= _initializeOnce().catchError((
-        Object error,
-      ) {
-        if (_disposed) return;
-        startupError = userFacingError(strings, error);
-        GuiStartupObservation.instance.mark(3, failed: true);
-        _initializationWork = null;
-        _notifyListeners();
-      });
-    }
-    return _initializeOnce();
-  }
+  Future<void> initialize() => _initializeOnce();
 
   Future<void> _initializeOnce() async {
     final dataGeneration = _dataGeneration;
@@ -1143,7 +1206,6 @@ class AppController extends ChangeNotifier {
     _notifyListeners();
     _bootstrapGeneration++;
     _preferences = await SharedPreferences.getInstance();
-    GuiStartupObservation.instance.mark(3);
     if (_disposed || dataGeneration != _dataGeneration) return;
     adsRulesFailed = _preferences?.getBool('ads_check_failed') ?? false;
     onboardingComplete = _preferences?.getBool('onboarding_complete') ?? false;
@@ -1151,8 +1213,6 @@ class AppController extends ChangeNotifier {
         _preferences?.getBool('onboarding_terms_accepted') ?? false;
     onboardingStep = (_preferences?.getInt('onboarding_step') ?? 0).clamp(0, 3);
     _onboardingProfileId = _preferences?.getString('onboarding_profile_id');
-    updateChecksEnabled =
-        _preferences?.getBool('update_checks_enabled') ?? true;
     themePreference = _enumByName(
       ThemePreference.values,
       _preferences?.getString('theme'),
@@ -1163,34 +1223,11 @@ class AppController extends ChangeNotifier {
       _preferences?.getString('locale'),
       LocalePreference.system,
     );
-    final startupEngine = _engine;
-    final progressiveStartup =
-        defaultTargetPlatform == TargetPlatform.linux &&
-        startupEngine is StartupProfileClient;
-    if (progressiveStartup) {
-      profileIdentitiesLoading = true;
-      try {
-        final catalog = await (startupEngine as StartupProfileClient)
-            .readStartupProfiles();
-        GuiStartupObservation.instance.mark(5);
-        if (_disposed || dataGeneration != _dataGeneration) return;
-        profiles = catalog.profiles;
-        activeProfileId = catalog.activeProfileId;
-        // A metadata response is never evidence that credentials are usable.
-        profileIdentityStates = {};
-        profileIdentityStatuses = {};
-        sharedNetwork = catalog.sharedNetwork ?? sharedNetwork;
-      } on Object {
-        // Keep the existing retry/error path when a sidecar cannot start.
-        GuiStartupObservation.instance.mark(5, failed: true);
-      }
-    } else {
-      await _loadProfiles();
-    }
+    await _loadProfiles();
     if (_disposed || dataGeneration != _dataGeneration) {
       return;
     }
-    if (!onboardingComplete && !progressiveStartup) {
+    if (!onboardingComplete) {
       await refreshOnboardingPermissions();
       await refreshInitialIdentityState();
       if (_disposed || dataGeneration != _dataGeneration) return;
@@ -1208,8 +1245,6 @@ class AppController extends ChangeNotifier {
       final platformPreferences = await _engine.platformPreferences();
       if (_disposed || dataGeneration != _dataGeneration) return;
       startOnBoot = platformPreferences.startOnBoot;
-      closeToTray = platformPreferences.closeToTray;
-      trayAvailable = platformPreferences.trayAvailable;
       hideFromRecents = platformPreferences.hideFromRecents;
       hideFromRecentsKnown = true;
     } on Object {
@@ -1219,29 +1254,23 @@ class AppController extends ChangeNotifier {
         lastError = strings.get('hide_recents_failed');
       }
     }
-    try {
-      final perApp = await _engine.perAppProxy();
-      if (_disposed || dataGeneration != _dataGeneration) return;
-      perAppProxy = perApp;
-    } on Object {
-      perAppProxy = const PerAppProxySettings();
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        final perApp = await _engine.perAppProxy();
+        if (_disposed || dataGeneration != _dataGeneration) return;
+        perAppProxy = perApp;
+      } on Object {
+        perAppProxy = const PerAppProxySettings();
+      }
     }
     if (_engine.supportsSnapshotEvents) {
       unawaited(_subscribeToSnapshotEvents());
     }
     if (_disposed || dataGeneration != _dataGeneration) return;
     initialized = true;
-    GuiStartupObservation.instance.mark(7);
     _notifyListeners();
-    // Queue required startup reads before optional work on the serialized
-    // desktop transport; an update host must not delay keyring validation.
     final bootstrap = _finishBootstrap();
     unawaited(diagnostics.restore(silent: true));
-    unawaited(_updateDownloader.cleanupStale());
-    if (updateChecksEnabled && !_startupUpdateCheckStarted) {
-      _startupUpdateCheckStarted = true;
-      unawaited(_checkForUpdates(manual: false, silent: true));
-    }
     // Rendering can proceed after the deadline; a late bootstrap still checks
     // the user's current intent before it may auto-connect.
     await bootstrap.timeout(const Duration(seconds: 12), onTimeout: () {});
@@ -1271,11 +1300,6 @@ class AppController extends ChangeNotifier {
     final intent = _connectionIntent;
     try {
       if (!_profilesLoaded) await _loadProfiles();
-      if (!onboardingComplete &&
-          defaultTargetPlatform == TargetPlatform.linux &&
-          _engine is StartupProfileClient) {
-        await refreshInitialIdentityState();
-      }
       await Future.wait<void>([
         _refreshCapabilities(),
         refreshSnapshot(silent: true),
@@ -1347,11 +1371,6 @@ class AppController extends ChangeNotifier {
   Future<void> _loadProfiles() {
     final pending = _profileLoadWork;
     if (pending != null) return pending;
-    if (defaultTargetPlatform == TargetPlatform.linux &&
-        _engine is StartupProfileClient) {
-      profileIdentitiesLoading = true;
-      _notifyListeners();
-    }
     final generation = _dataGeneration;
     late final Future<void> work;
     work = _loadProfilesOnce().whenComplete(() {
@@ -1433,9 +1452,7 @@ class AppController extends ChangeNotifier {
       if (preferences?.containsKey(_profilesKey) ?? false) {
         await preferences?.remove(_profilesKey);
       }
-      GuiStartupObservation.instance.mark(6);
     } on Object catch (error) {
-      GuiStartupObservation.instance.mark(6, failed: true);
       if (!_disposed &&
           generation == _bootstrapGeneration &&
           lastError == null) {
@@ -1462,27 +1479,28 @@ class AppController extends ChangeNotifier {
 
   Future<void> _refreshCapabilities() async {
     final generation = _dataGeneration;
+    EngineCapabilities? value;
     try {
-      final value = await _engine.getCapabilities();
-      if (!_disposed &&
-          generation == _dataGeneration &&
-          !_clearing &&
-          value != null) {
-        engineCapabilities = value;
-        _notifyListeners();
-      }
+      value = await _engine.getCapabilities();
     } on Object {
       // Older engines have no optional quality surface.
+    }
+    if (_disposed || generation != _dataGeneration || _clearing) return;
+    if (value != null) {
+      engineCapabilities = value;
+      _notifyListeners();
     }
   }
 
   Future<bool> finishOnboarding({
     IdentityProvisioningMethod method = IdentityProvisioningMethod.register,
+    bool useP384 = false,
     String? licenseKey,
     String? teamName,
     String? callbackUri,
     IdentityConfigurationFile? configuration,
   }) async {
+    if (!_canEnroll(useP384)) return false;
     if (_disposed || _clearing || _onboardingSubmitting) return false;
     if (!onboardingTermsAccepted) {
       lastError = strings.get('terms_accept');
@@ -1546,7 +1564,7 @@ class AppController extends ChangeNotifier {
               final profile = profiles.firstWhere(
                 (profile) => profile.id == profileId,
               );
-              final savedProfile = await _writeOnboardingPreference(
+              final savedProfile = await _writePreference(
                 (preferences) =>
                     preferences.setString('onboarding_profile_id', profileId),
               );
@@ -1560,7 +1578,7 @@ class AppController extends ChangeNotifier {
                 );
               }
               _onboardingProfileId = profileId;
-              _onboardingOperationId = _newUuidV4();
+              _onboardingOperationId = newOperationUuid();
               onboardingPhase = OnboardingPhase.submitting;
               _notifyListeners();
               try {
@@ -1578,6 +1596,7 @@ class AppController extends ChangeNotifier {
                           .initializeIdentity(
                             profile,
                             operationId: operationId,
+                            useP384: useP384,
                             method: method,
                             licenseKey: licenseKey,
                             teamName: teamName,
@@ -1626,7 +1645,7 @@ class AppController extends ChangeNotifier {
             }
             await _refreshProfileCatalog();
             if (_disposed || generation != _dataGeneration || _clearing) return;
-            final saved = await _writeOnboardingPreference(
+            final saved = await _writePreference(
               (preferences) =>
                   onboardingCompletionWriter?.call() ??
                   preferences.setBool('onboarding_complete', true),
@@ -1652,18 +1671,26 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<bool> _writeOnboardingPreference(
+  Future<bool> _writePreference(
     Future<bool> Function(SharedPreferences preferences) write,
   ) {
     final generation = _dataGeneration;
-    final work = _onboardingPreferenceWrites.then((_) async {
+    final work = _preferenceWrites.then((_) async {
       if (_disposed || generation != _dataGeneration || _clearing) return false;
       final preferences = _preferences ??=
           await SharedPreferences.getInstance();
       if (_disposed || generation != _dataGeneration || _clearing) return false;
-      return write(preferences);
+      // SharedPreferences mutates its cache before the platform confirms the
+      // write. Restore it before another queued operation can read a refusal.
+      var saved = false;
+      try {
+        saved = await write(preferences);
+        return saved;
+      } finally {
+        if (!saved) await preferences.reload();
+      }
     });
-    _onboardingPreferenceWrites = work.then<void>(
+    _preferenceWrites = work.then<void>(
       (_) {},
       onError: (Object _, StackTrace _) {},
     );
@@ -1674,7 +1701,7 @@ class AppController extends ChangeNotifier {
     if (_disposed || _clearing) return false;
     final generation = _dataGeneration;
     try {
-      final saved = await _writeOnboardingPreference(
+      final saved = await _writePreference(
         (preferences) =>
             preferences.setBool('onboarding_terms_accepted', accepted),
       );
@@ -1700,7 +1727,7 @@ class AppController extends ChangeNotifier {
     onboardingStep = step.clamp(0, 3);
     final savedStep = onboardingStep;
     try {
-      final saved = await _writeOnboardingPreference(
+      final saved = await _writePreference(
         (preferences) => preferences.setInt('onboarding_step', savedStep),
       );
       if (_disposed || generation != _dataGeneration || _clearing) return;
@@ -1774,14 +1801,8 @@ class AppController extends ChangeNotifier {
     return work;
   }
 
-  Future<bool> _checkInitialIdentityForUserAction() async {
-    if (defaultTargetPlatform == TargetPlatform.macOS &&
-        _engine is MacosKeychainClient) {
-      await _initialIdentityRefresh;
-      return _readInitialIdentityState(allowKeychainInteraction: true);
-    }
-    return refreshInitialIdentityState();
-  }
+  Future<bool> _checkInitialIdentityForUserAction() =>
+      refreshInitialIdentityState();
 
   Future<bool> resumeInitialIdentityState() async {
     if (_disposed || _clearing || busy || _onboardingSubmitting) return false;
@@ -1815,9 +1836,7 @@ class AppController extends ChangeNotifier {
     }, affectsConnection: false);
   }
 
-  Future<bool> _readInitialIdentityState({
-    bool allowKeychainInteraction = false,
-  }) async {
+  Future<bool> _readInitialIdentityState() async {
     final engine = _engine;
     if (_disposed || _clearing || onboardingComplete) return false;
     if (engine is! InitialIdentityClient) {
@@ -1828,14 +1847,8 @@ class AppController extends ChangeNotifier {
     final generation = _dataGeneration;
     final profileId = _onboardingProfileId ?? activeProfileId;
     try {
-      final state = allowKeychainInteraction && engine is MacosKeychainClient
-          ? await (engine as MacosKeychainClient).getInitialIdentityState(
-              profileId,
-              allowKeychainInteraction: true,
-            )
-          : await (engine as InitialIdentityClient).getInitialIdentityState(
-              profileId,
-            );
+      final state = await (engine as InitialIdentityClient)
+          .getInitialIdentityState(profileId);
       if (_disposed || generation != _dataGeneration || _clearing) return false;
       _acceptInitialIdentityState(state, profileId);
       if (state.phase == InitialIdentityPhase.completed) {
@@ -1859,9 +1872,7 @@ class AppController extends ChangeNotifier {
             return false;
           }
           if (!profiles.any((profile) => profile.id == profileId)) {
-            final removed = await _writeOnboardingPreference((
-              preferences,
-            ) async {
+            final removed = await _writePreference((preferences) async {
               return await preferences.remove('onboarding_profile_id') &&
                   await preferences.setInt('onboarding_step', 0);
             });
@@ -1905,10 +1916,7 @@ class AppController extends ChangeNotifier {
       lastError = unsupported
           ? strings.get('onboarding_unavailable')
           : userFacingError(strings, error);
-      if (error is EngineException &&
-          error.code == 'MACOS_KEYCHAIN_ACCESS_REQUIRED') {
-        _onboardingPollTimer?.cancel();
-      } else if (!unsupported) {
+      if (!unsupported) {
         _scheduleOnboardingPoll();
       }
       _notifyListeners();
@@ -2100,6 +2108,7 @@ class AppController extends ChangeNotifier {
     );
     _pendingConnection = start;
     _dismissedConnectionErrorKey = null;
+    final previousFailure = snapshot.phase == ConnectionPhase.error;
     snapshot = EngineSnapshot(
       phase: retry && snapshot.phase == ConnectionPhase.degraded
           ? ConnectionPhase.reconnecting
@@ -2109,8 +2118,8 @@ class AppController extends ChangeNotifier {
           : null,
       dataPlane: retry ? snapshot.dataPlane : null,
       l4: retry ? snapshot.l4 : null,
-      vpnGate: snapshot.vpnGate,
-      chainExit: snapshot.chainExit,
+      vpnGate: previousFailure ? const VpnGateStatus() : snapshot.vpnGate,
+      chainExit: previousFailure ? const ChainExitStatus() : snapshot.chainExit,
       killSwitchState: snapshot.killSwitchState,
       tunnelInterfacePresent: snapshot.tunnelInterfacePresent,
       platformLockdown: snapshot.platformLockdown,
@@ -2138,18 +2147,9 @@ class AppController extends ChangeNotifier {
         start.dispatch();
         final EngineSnapshot reply;
         final engine = _engine;
-        if (retry) {
-          reply = await engine.retry();
-        } else if (background &&
-            defaultTargetPlatform == TargetPlatform.macOS &&
-            engine is MacosKeychainClient) {
-          reply = await (engine as MacosKeychainClient).connect(
-            activeProfile,
-            background: true,
-          );
-        } else {
-          reply = await engine.connect(activeProfile);
-        }
+        reply = retry
+            ? await engine.retry()
+            : await engine.connect(activeProfile);
         await _acceptConnectionReply(start, reply);
       }),
       connectionIntent: start.intent,
@@ -2216,34 +2216,18 @@ class AppController extends ChangeNotifier {
 
   Future<void> _disconnectForExit() async {
     _connectionIntent++;
-    await _onboardingPreferenceWrites;
-    await LinuxPreferencesStore.flushPending();
+    await _preferenceWrites;
     // Some accepted account writes (for example identity changes) run outside
     // the settings queue. New operations are fenced while these settle.
     await Future.wait(_pendingOperations.map((operation) => operation.future));
     // Account and network edits share a queue above the Engine's RPC queue.
     // Drain already queued edits before the final stop can overtake them.
     await flushProfileWrites();
-    final requiresCleanupConfirmation =
-        defaultTargetPlatform == TargetPlatform.macOS;
-    // A disconnected snapshot can still have a startup rollback or proxy
-    // restoration pending. macOS Disconnect acknowledges completed cleanup,
-    // so always ask the Engine rather than trusting the cached phase.
-    if (requiresCleanupConfirmation ||
-        snapshot.phase != ConnectionPhase.disconnected) {
+    if (snapshot.phase != ConnectionPhase.disconnected) {
       try {
         snapshot = await _engine.disconnect();
         _notifyListeners();
-        if (requiresCleanupConfirmation &&
-            (snapshot.phase != ConnectionPhase.disconnected ||
-                snapshot.errorCode != null)) {
-          throw const EngineException(
-            'DISCONNECT_CLEANUP_FAILED',
-            'Disconnection cleanup has not completed. Retry Disconnect before quitting.',
-          );
-        }
       } on Object {
-        if (requiresCleanupConfirmation) rethrow;
         // The native disconnect path is fail-fast; exit must not leave the UI
         // alive indefinitely if the cleanup acknowledgement is unavailable.
       }
@@ -2566,188 +2550,6 @@ class AppController extends ChangeNotifier {
     _notifyListeners();
   }
 
-  Future<void> checkForUpdates() async {
-    if (updateOperationActive) return;
-    await _checkForUpdates(manual: true, silent: false);
-  }
-
-  Future<void> downloadUpdate() async {
-    final result = updateResult;
-    final package = result?.package;
-    final version = result?.version;
-    if (result == null ||
-        !result.available ||
-        package == null ||
-        version == null ||
-        updateOperationActive ||
-        _clearing) {
-      return;
-    }
-    final generation = ++_updateOperationGeneration;
-    final cancellation = UpdateDownloadCancellation();
-    _updateCancellation = cancellation;
-    updatePhase = UpdateOperationPhase.downloading;
-    updateDownloadedBytes = 0;
-    updateTotalBytes = package.size;
-    updateError = null;
-    lastError = null;
-    _notifyListeners();
-    downloadedUpdatePath = null;
-    await _updateDownloader.runExclusive(() async {
-      if (_disposed || generation != _updateOperationGeneration) {
-        if (identical(_updateCancellation, cancellation)) {
-          _updateCancellation = null;
-        }
-        return;
-      }
-      String? path;
-      var notifiedPercent = -1;
-      try {
-        path = await _updateDownloader.download(
-          package,
-          cancellation: cancellation,
-          onProgress: (downloaded, total) {
-            if (_disposed || generation != _updateOperationGeneration) return;
-            updateDownloadedBytes = downloaded;
-            updateTotalBytes = total;
-            // Progress arrives per network chunk; the UI shows whole
-            // percent, so repainting more often is invisible churn.
-            // Fields stay current for any direct reader.
-            final percent = total <= 0 ? 100 : downloaded * 100 ~/ total;
-            if (percent != notifiedPercent) {
-              notifiedPercent = percent;
-              _notifyListeners();
-            }
-          },
-        );
-        if (_disposed || generation != _updateOperationGeneration) {
-          await _updateDownloader.discard(path);
-          return;
-        }
-        updatePhase = UpdateOperationPhase.verifying;
-        _notifyListeners();
-        await _engine.verifyUpdatePackage(
-          path: path,
-          version: version,
-          package: package,
-        );
-        if (_disposed || generation != _updateOperationGeneration) {
-          await _updateDownloader.discard(path);
-          return;
-        }
-        path = await _updateDownloader.publish(path, package);
-        if (_disposed || generation != _updateOperationGeneration) {
-          await _updateDownloader.discard(path);
-          return;
-        }
-        downloadedUpdatePath = path;
-        updatePhase = UpdateOperationPhase.ready;
-        updateDownloadedBytes = package.size;
-        updateTotalBytes = package.size;
-        _notifyListeners();
-      } on UpdateDownloadCancelled {
-        if (!_disposed && generation == _updateOperationGeneration) {
-          updatePhase = UpdateOperationPhase.available;
-          updateDownloadedBytes = 0;
-          updateTotalBytes = package.size;
-          _notifyListeners();
-        }
-      } on Object catch (error) {
-        try {
-          await _updateDownloader.discard(path);
-        } on Object {
-          // Keep the primary failure; cleanup cannot leave the UI busy.
-        }
-        if (!_disposed && generation == _updateOperationGeneration) {
-          updateError = userFacingError(strings, error);
-          updatePhase = UpdateOperationPhase.failed;
-          _notifyListeners();
-        }
-      } finally {
-        if (identical(_updateCancellation, cancellation)) {
-          _updateCancellation = null;
-        }
-      }
-    });
-  }
-
-  void cancelUpdateDownload() {
-    if (updatePhase != UpdateOperationPhase.downloading) return;
-    _updateCancellation?.cancel();
-  }
-
-  Future<void> installDownloadedUpdate() async {
-    final result = updateResult;
-    final package = result?.package;
-    final version = result?.version;
-    final path = downloadedUpdatePath;
-    if (result == null ||
-        !result.available ||
-        package == null ||
-        version == null ||
-        path == null ||
-        updatePhase != UpdateOperationPhase.ready) {
-      return;
-    }
-    final generation = _updateOperationGeneration;
-    updatePhase = UpdateOperationPhase.installing;
-    updateError = null;
-    _notifyListeners();
-    final success = await _run(() async {
-      await flushProfileWrites();
-      if (_disposed || generation != _updateOperationGeneration) return;
-      if (snapshot.phase != ConnectionPhase.disconnected) {
-        final disconnected = await _engine.disconnect();
-        if (_disposed || generation != _updateOperationGeneration) return;
-        if (disconnected.phase != ConnectionPhase.disconnected) {
-          throw const EngineException(
-            'UPDATE_DISCONNECT_FAILED',
-            'ZERO could not disconnect safely before installing the update.',
-          );
-        }
-        snapshot = disconnected;
-        _notifyListeners();
-      }
-      if (_disposed || generation != _updateOperationGeneration) return;
-      await _engine.installUpdatePackage(
-        path: path,
-        version: version,
-        package: package,
-      );
-    }, affectsConnection: false);
-    if (!success && !_disposed && generation == _updateOperationGeneration) {
-      updateError = lastError;
-      if (package.platform == 'linux') {
-        // Linux authorization cancellation, a busy package manager or a
-        // read-only AppImage location can be retried with the verified file.
-        // The maintenance helper independently verifies it again each time.
-        updatePhase = UpdateOperationPhase.ready;
-        _notifyListeners();
-        return;
-      }
-      try {
-        await _updateDownloader.discard(path);
-      } on Object {
-        // The install failure remains visible even if deleting the file fails.
-      }
-      downloadedUpdatePath = null;
-      updateDownloadedBytes = 0;
-      updatePhase = UpdateOperationPhase.available;
-      _notifyListeners();
-    }
-  }
-
-  void noteUpdateInstallFinished({required bool success, String? message}) {
-    if (success) return;
-    downloadedUpdatePath = null;
-    updateDownloadedBytes = 0;
-    updatePhase = updateResult?.available == true
-        ? UpdateOperationPhase.available
-        : UpdateOperationPhase.idle;
-    updateError = strings.get('operation_failed');
-    _notifyListeners();
-  }
-
   /// Automatic maintenance runs only for the confirmed saved preference.
   /// A timer covers long-running sessions; persisted deadlines cover restarts.
   Future<void> maintainAdsRules() async {
@@ -2995,6 +2797,8 @@ class AppController extends ChangeNotifier {
   Future<bool> clearAllData() async {
     if (_clearing || _disposed) return false;
     _clearing = true;
+    _unexpectedDisconnect = false;
+    _lostObservationIntent = null;
     _pendingConnection = null;
     _verifyConnectionErrorsAfterCancel = false;
     _adsTimer?.cancel();
@@ -3029,8 +2833,6 @@ class AppController extends ChangeNotifier {
     endpointSubscriptions.reset();
     _profilesTab = ProfilesTab.scenes;
     _profilesDestination = null;
-    _updateOperationGeneration++;
-    _updateCancellation?.cancel();
     String? cleanupWarning;
     var success = false;
     try {
@@ -3042,7 +2844,7 @@ class AppController extends ChangeNotifier {
       await flushProfileWrites();
       success = await _run(
         () async {
-          await _onboardingPreferenceWrites;
+          await _preferenceWrites;
           await _recentsWork;
           await _engine.clearAllData(confirmed: true);
           final preferences =
@@ -3066,7 +2868,6 @@ class AppController extends ChangeNotifier {
           _onboardingSubmitting = false;
           _onboardingSubmissionToken = null;
           _onboardingPollTimer?.cancel();
-          updateChecksEnabled = true;
           hideFromRecents = false;
           hideFromRecentsKnown = true;
           recentsSettingsError = false;
@@ -3100,19 +2901,6 @@ class AppController extends ChangeNotifier {
           _profileLoadError = null;
           _initialStatusLoaded = false;
           _startupAutoConnectChecked = false;
-          _startupUpdateCheckStarted = false;
-          try {
-            await _updateDownloader.discard(downloadedUpdatePath);
-          } on Object catch (error) {
-            cleanupWarning = userFacingError(strings, error);
-          }
-          updateResult = null;
-          updatePhase = UpdateOperationPhase.idle;
-          updateDownloadedBytes = 0;
-          updateTotalBytes = 0;
-          updateError = null;
-          downloadedUpdatePath = null;
-          _updateCancellation = null;
           perAppProxy = const PerAppProxySettings();
         },
         affectsConnection: false,
@@ -3150,99 +2938,6 @@ class AppController extends ChangeNotifier {
       _notifyListeners();
     }
     return success;
-  }
-
-  Future<void> _checkForUpdates({
-    required bool manual,
-    required bool silent,
-  }) async {
-    if (updateOperationActive || _clearing) return;
-    final generation = ++_updateOperationGeneration;
-    updatePhase = UpdateOperationPhase.checking;
-    updateError = null;
-    _notifyListeners();
-    if (silent) {
-      try {
-        final result = await _engine.checkForUpdates(manual: manual);
-        if (_disposed || generation != _updateOperationGeneration) {
-          return;
-        }
-        await _applyUpdateResult(result, generation);
-        if (_disposed || generation != _updateOperationGeneration) return;
-        if (result.available) {
-          lastNotice =
-              '${strings.get('update_available')} ${result.version ?? ''}'
-                  .trim();
-        }
-        _notifyListeners();
-      } on Object {
-        // Automatic checks are optional and must not affect tunnel state.
-        if (!_disposed &&
-            generation == _updateOperationGeneration &&
-            updatePhase == UpdateOperationPhase.checking) {
-          updatePhase = updateResult?.available == true
-              ? UpdateOperationPhase.available
-              : UpdateOperationPhase.idle;
-          _notifyListeners();
-        }
-      }
-      return;
-    }
-
-    UpdateCheckResult? checked;
-    final success = await _run(() async {
-      checked = await _engine.checkForUpdates(manual: manual);
-    }, affectsConnection: false);
-    if (success &&
-        checked != null &&
-        generation == _updateOperationGeneration) {
-      await _applyUpdateResult(checked!, generation);
-      if (_disposed || generation != _updateOperationGeneration) return;
-      lastNotice = checked!.available
-          ? '${strings.get('update_available')} ${checked!.version ?? ''}'
-                .trim()
-          : strings.get('already_latest');
-      _notifyListeners();
-    } else if (!_disposed &&
-        generation == _updateOperationGeneration &&
-        updatePhase == UpdateOperationPhase.checking) {
-      updatePhase = updateResult?.available == true
-          ? UpdateOperationPhase.available
-          : UpdateOperationPhase.idle;
-      _notifyListeners();
-    }
-  }
-
-  Future<void> _applyUpdateResult(
-    UpdateCheckResult result,
-    int generation,
-  ) async {
-    String? cleanupError;
-    final previousName = updateResult?.package?.name;
-    final nextName = result.package?.name;
-    final packageChanged = previousName != nextName;
-    if (packageChanged && downloadedUpdatePath != null) {
-      _updateCancellation?.cancel();
-      try {
-        await _updateDownloader.discard(downloadedUpdatePath);
-      } on Object catch (error) {
-        cleanupError = userFacingError(strings, error);
-      }
-      if (_disposed || generation != _updateOperationGeneration) return;
-      downloadedUpdatePath = null;
-      updateDownloadedBytes = 0;
-      updateTotalBytes = 0;
-    }
-    updateResult = result;
-    if (!result.available) {
-      updatePhase = UpdateOperationPhase.idle;
-    } else if (downloadedUpdatePath != null && !packageChanged) {
-      updatePhase = UpdateOperationPhase.ready;
-    } else {
-      updatePhase = UpdateOperationPhase.available;
-      updateTotalBytes = result.package?.size ?? 0;
-    }
-    updateError = cleanupError;
   }
 
   Future<bool> _run(
@@ -3320,6 +3015,14 @@ class AppController extends ChangeNotifier {
       if (preservesActiveSession) {
         snapshot = connectionStart.latest;
         unawaited(refreshSnapshot(silent: true));
+        // An observed chain failure is more specific than the Connect RPC's
+        // generic error. Keep that banner until the new read supersedes it.
+        if (connectionStart.sawChange &&
+            snapshot.phase == ConnectionPhase.error &&
+            snapshot.chainExit.stage == 'error' &&
+            _lastErrorFromConnection) {
+          return false;
+        }
         // The observed session can settle a fresh Connect whose reply was lost.
         if (connectionStart.dispatched &&
             (connectionStart.initial.phase == ConnectionPhase.disconnected ||
@@ -3372,6 +3075,7 @@ class AppController extends ChangeNotifier {
   }
 
   void clearError() {
+    _unexpectedDisconnect = false;
     if (_lastErrorFromConnection) {
       _dismissedConnectionErrorKey = snapshot.connectionErrorKey;
     }
@@ -3384,31 +3088,42 @@ class AppController extends ChangeNotifier {
     _notifyListeners();
   }
 
-  Future<void> setTheme(ThemePreference value) async {
-    themePreference = value;
+  Future<bool> _saveAppPreference(
+    Future<bool> Function(SharedPreferences preferences) write,
+    VoidCallback apply,
+  ) async {
+    if (_disposed || _clearing || _exitCleanup != null) return false;
+    final generation = _dataGeneration;
+    try {
+      if (!await _writePreference(write)) return false;
+    } on Object {
+      return false;
+    }
+    if (_disposed || generation != _dataGeneration || _clearing) return false;
+    apply();
     _notifyListeners();
-    await _preferences?.setString('theme', value.name);
+    return true;
   }
 
-  Future<void> setLocale(LocalePreference value) async {
-    localePreference = value;
-    _notifyListeners();
-    await _preferences?.setString('locale', value.name);
-  }
+  Future<bool> setTheme(ThemePreference value) => _saveAppPreference(
+    (preferences) => preferences.setString('theme', value.name),
+    () => themePreference = value,
+  );
 
-  Future<void> setUpdateChecks(bool value) async {
-    updateChecksEnabled = value;
-    _notifyListeners();
-    await _preferences?.setBool('update_checks_enabled', value);
-  }
+  Future<bool> setLocale(LocalePreference value) => _saveAppPreference(
+    (preferences) => preferences.setString('locale', value.name),
+    () => localePreference = value,
+  );
 
   Object? _perAppSaveToken;
-
-  /// The result confirms persisted policy. Runtime application is asynchronous.
+  /// Android only. The result confirms persistence, not runtime application.
   Future<({bool saved, String? error})> setPerAppProxy(
     PerAppProxySettings value,
   ) async {
-    if (_clearing || _disposed || _perAppSaveToken != null) {
+    if (defaultTargetPlatform != TargetPlatform.android ||
+        _clearing ||
+        _disposed ||
+        _perAppSaveToken != null) {
       return (saved: false, error: strings.get('operation_failed'));
     }
     final generation = _dataGeneration;
@@ -3498,39 +3213,10 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  /// Applies a tray host change. A lost host suspends close-to-tray without
-  /// changing the saved preference; [closeToTray] restores the effective value
-  /// reported by the native shell when a host returns.
-  void noteTrayAvailability(bool available, {bool? closeToTray}) {
-    trayAvailable = available;
-    if (!available) {
-      this.closeToTray = false;
-    } else if (closeToTray != null) {
-      this.closeToTray = closeToTray;
-    }
-    _notifyListeners();
-  }
-
-  Future<void> setCloseToTray(bool value) async {
-    final previous = closeToTray;
-    closeToTray = value;
-    _notifyListeners();
-    try {
-      await _engine.setCloseToTray(value);
-    } on Object catch (error) {
-      closeToTray = previous;
-      lastError = userFacingError(strings, error);
-      _notifyListeners();
-    }
-  }
-
   void noteZeroTrustCallbackArrived() {
     zeroTrustCallbackTicket += 1;
     _notifyListeners();
   }
-
-  Future<void> requestAddQuickSettingsTile() =>
-      _run(_engine.requestAddQuickSettingsTile, affectsConnection: false);
 
   Future<void> openAlwaysOnVpnSettings() =>
       _run(_engine.openAlwaysOnVpnSettings, affectsConnection: false);
@@ -3541,7 +3227,7 @@ class AppController extends ChangeNotifier {
     if (normalized.isEmpty || normalized.runes.length > 64) {
       return;
     }
-    final id = _newUuidV4();
+    final id = newOperationUuid();
     final added = sharedNetwork.copyWith(id: id, name: normalized);
     profiles = <UsqueProfile>[...profiles, added];
     profileIdentityStates = <String, ProfileIdentityState>{
@@ -3568,40 +3254,6 @@ class AppController extends ChangeNotifier {
   ProfileIdentityState identityState(String profileId) =>
       profileIdentityStates[profileId] ?? ProfileIdentityState.missing;
 
-  /// macOS asks once per ZERO build before the Engine may open saved
-  /// accounts. One approval opens every account, so the request can come from
-  /// an explained action instead of from the middle of a connection attempt.
-  bool get keychainAccessPending =>
-      defaultTargetPlatform == TargetPlatform.macOS &&
-      _engine is MacosKeychainClient &&
-      !profileIdentitiesLoading &&
-      profiles.any(
-        (profile) => identityState(profile.id) == ProfileIdentityState.locked,
-      );
-
-  /// A read-only identity check that may show the single Keychain dialog.
-  Future<bool> allowKeychainAccess() async {
-    final engine = _engine;
-    if (busy || !keychainAccessPending || engine is! MacosKeychainClient) {
-      return false;
-    }
-    final target = identityState(activeProfileId) == ProfileIdentityState.locked
-        ? activeProfileId
-        : profiles
-              .firstWhere(
-                (profile) =>
-                    identityState(profile.id) == ProfileIdentityState.locked,
-              )
-              .id;
-    return _run(() async {
-      await (engine as MacosKeychainClient).getInitialIdentityState(
-        target,
-        allowKeychainInteraction: true,
-      );
-      await _refreshProfileCatalog();
-    }, affectsConnection: false);
-  }
-
   ProfileIdentityStatus identityStatus(String profileId) =>
       profileIdentityStatuses[profileId] ??
       ProfileIdentityStatus(state: identityState(profileId));
@@ -3609,14 +3261,19 @@ class AppController extends ChangeNotifier {
   Future<bool> createProfileWithIdentity(
     String name, {
     required IdentityProvisioningMethod method,
+    bool useP384 = false,
     String? licenseKey,
     String? teamName,
     String? callbackUri,
     IdentityConfigurationFile? configuration,
   }) async {
+    if (!_canEnroll(useP384)) return false;
     final normalized = name.trim();
     if (normalized.isEmpty || normalized.runes.length > 64) return false;
-    final profile = sharedNetwork.copyWith(id: _newUuidV4(), name: normalized);
+    final profile = sharedNetwork.copyWith(
+      id: newOperationUuid(),
+      name: normalized,
+    );
     final generation = _dataGeneration;
     final imported = method == IdentityProvisioningMethod.importConfig;
     ProfileCatalog? catalog;
@@ -3633,6 +3290,7 @@ class AppController extends ChangeNotifier {
               )
             : await _engine.createProfileWithIdentity(
                 profile,
+                useP384: useP384,
                 method: method,
                 licenseKey: licenseKey,
                 teamName: teamName,
@@ -3671,11 +3329,13 @@ class AppController extends ChangeNotifier {
   Future<bool> provisionProfileIdentity(
     UsqueProfile profile, {
     required IdentityProvisioningMethod method,
+    bool useP384 = false,
     String? licenseKey,
     String? teamName,
     String? callbackUri,
     IdentityConfigurationFile? configuration,
   }) async {
+    if (!_canEnroll(useP384)) return false;
     final imported = method == IdentityProvisioningMethod.importConfig;
     // A repaired account can already have scenes of its own.
     final before = imported ? await _scenesBoundTo(profile.id) : null;
@@ -3693,6 +3353,7 @@ class AppController extends ChangeNotifier {
               )
             : _engine.provisionIdentity(
                 profile,
+                useP384: useP384,
                 method: method,
                 licenseKey: licenseKey,
                 teamName: teamName,
@@ -3885,7 +3546,10 @@ class AppController extends ChangeNotifier {
         return false;
       }
     }
-    if (updated.vpnGate.enabled && !(engineCapabilities?.vpnGateTcp ?? false)) {
+    if (updated.vpnGate.enabled &&
+        (!(engineCapabilities?.vpnGateTcp ?? false) ||
+            updated.vpnGate.country.isNotEmpty &&
+                engineCapabilities?.vpnGateCountry != true)) {
       lastError = strings.vpnGateUnsupported;
       _notifyListeners();
       return Future.value(false);
@@ -3907,6 +3571,14 @@ class AppController extends ChangeNotifier {
     }
     final fields =
         changedFields ?? networkSettingsChangedFields(activeProfile, updated);
+    // Region + chain compose (official WARP front -> chain final exit);
+    // only the engine capability gates a region change.
+    if (fields.contains('exit_region') &&
+        engineCapabilities?.exitRegion != true) {
+      lastError = strings.get('region_changed');
+      _notifyListeners();
+      return false;
+    }
     final generation = _dataGeneration;
     if (fields.contains('routing') &&
         updated.routing.adsEnabled &&
@@ -3922,8 +3594,12 @@ class AppController extends ChangeNotifier {
     // Capability checks and rule preparation may have awaited while Quit
     // closed admission. No prepared save may enter the queue after its drain.
     if (!profileWritesAllowed) return false;
+    final replacedChain = activeProfile.chainExit;
     final saved = await networkSettings.save(updated, fields);
     if (saved && !_disposed && generation == _dataGeneration) {
+      if (fields.contains('chain_exit')) {
+        unawaited(_rememberChain(replacedChain, updated.chainExit));
+      }
       if (activeProfile.routing.adsEnabled) {
         unawaited(maintainAdsRules());
       } else {
@@ -3957,11 +3633,16 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  bool canDeleteProfile(String id) {
+    if (!profileWritesAllowed || profiles.length <= 1) return false;
+    if (snapshot.isTransitional) return false;
+    if (!snapshot.isConnected) return true;
+    final running = scenarios.catalog?.appliedAccountId;
+    return scenarios.runtimeConfirmed && running != null && running != id;
+  }
+
   bool deleteProfile(String id) {
-    if (!profileWritesAllowed) return false;
-    if (profiles.length == 1) {
-      return false;
-    }
+    if (!canDeleteProfile(id)) return false;
     profiles = profiles.where((profile) => profile.id != id).toList();
     profileIdentityStates = Map<String, ProfileIdentityState>.from(
       profileIdentityStates,
@@ -4046,7 +3727,7 @@ class AppController extends ChangeNotifier {
     });
   }
 
-  /// Suspend presentation work while retaining desktop control/tray observation.
+  /// Suspend presentation work while retaining Android observation.
   void setUiVisible(bool visible) {
     if (_disposed || visible == _uiVisible) return;
     _uiVisible = visible;
@@ -4267,6 +3948,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     final established = _snapshotStreamEstablished;
+    _noteObservationGap();
     if (established) {
       snapshotStreamDegraded = true;
       quality.markStreamUnavailable(true);
@@ -4304,9 +3986,6 @@ class AppController extends ChangeNotifier {
     _bootstrapGeneration++;
     _bootstrapRetryTimer?.cancel();
     _connectionIntent++;
-    _updateOperationGeneration += 1;
-    _updateCancellation?.cancel();
-    _updateCancellation = null;
     _stopPolling();
     _snapshotReconnectTimer?.cancel();
     _snapshotReconnectTimer = null;
@@ -4396,17 +4075,4 @@ class _ConnectionCommand {
       a.tunnelInterfacePresent == b.tunnelInterfacePresent &&
       a.platformLockdown == b.platformLockdown &&
       a.alwaysOn == b.alwaysOn;
-}
-
-String _newUuidV4() {
-  final random = Random.secure();
-  final bytes = List<int>.generate(16, (_) => random.nextInt(256));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  final hex = bytes
-      .map((value) => value.toRadixString(16).padLeft(2, '0'))
-      .join();
-  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
-      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
-      '${hex.substring(20)}';
 }

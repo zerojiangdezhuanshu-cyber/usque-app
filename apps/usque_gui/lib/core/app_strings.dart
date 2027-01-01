@@ -10,9 +10,9 @@ import 'l10n/config_transfer.dart';
 import 'l10n/diagnostics.dart';
 import 'l10n/endpoint_presets.dart';
 import 'l10n/endpoint_subscriptions.dart';
+import 'l10n/exit_choice.dart';
+import 'l10n/exit_region.dart';
 import 'l10n/l4.dart';
-import 'l10n/linux_desktop.dart';
-import 'l10n/macos_desktop.dart';
 import 'l10n/network_quality.dart';
 import 'l10n/network_settings.dart';
 import 'l10n/onboarding.dart';
@@ -20,10 +20,8 @@ import 'l10n/proton.dart';
 import 'l10n/scenarios.dart';
 import 'l10n/tls_fingerprint.dart';
 import 'l10n/ui_workflow.dart';
-import 'l10n/update_check.dart';
 import 'l10n/ux_refinements.dart';
 import 'l10n/vpngate.dart';
-import 'l10n/windows_recovery.dart';
 
 class AppStrings {
   AppStrings(LocalePreference preference, {Locale? systemLocale})
@@ -37,7 +35,6 @@ class AppStrings {
   /// Use the same resolved language for Flutter's built-in controls and our
   /// catalogs. In particular, zh-Hant and zh-MO must not fall back to zh-CN.
   Locale get locale {
-    if (catalogId == 'pt') return const Locale('pt', 'BR');
     final parts = catalogId.split('_');
     return Locale(parts.first, parts.length > 1 ? parts[1] : null);
   }
@@ -51,18 +48,6 @@ class AppStrings {
 
   String get vpnGateUnsupported =>
       get('l4_unsupported').replaceAll('L4', 'VPN Gate');
-
-  String? windowsRecoveryError(String? code, {String? details}) {
-    final message =
-        (kWindowsRecoveryCatalogs[catalogId] ?? kWindowsRecoveryEn)[code];
-    if (message == null || !(details?.contains('Wintun') ?? false)) {
-      return message;
-    }
-    // Show only localized step context, never raw Agent diagnostics or paths.
-    final adapter =
-        kWindowsAdapterCleanupCatalogs[catalogId] ?? kWindowsAdapterCleanupEn;
-    return '$message\n$adapter';
-  }
 
   String get languageCode =>
       catalogId.startsWith('zh') ? 'zh' : catalogId.split('_').first;
@@ -78,16 +63,15 @@ class AppStrings {
   }
 
   String _raw(String key) {
-    final mac = kMacDesktopCatalogs[catalogId] ?? kMacDesktopEn;
-    if (mac.containsKey(key)) return mac[key]!;
+    final region = kExitRegionCatalogs[catalogId] ?? kExitRegionCatalogs['en']!;
+    if (region.containsKey(key)) return region[key]!;
+    final exit = kExitChoiceCatalogs[catalogId] ?? kExitChoiceCatalogs['en']!;
+    if (exit.containsKey(key)) return exit[key]!;
     final scenes = kScenarioCatalogs[catalogId] ?? kScenarioEn;
     if (scenes.containsKey(key)) return scenes[key]!;
     final presets =
         kEndpointPresetCatalogs[catalogId] ?? kEndpointPresetCatalogs['en']!;
     if (presets.containsKey(key)) return presets[key]!;
-    final linux =
-        kLinuxDesktopCatalogs[catalogId] ?? kLinuxDesktopCatalogs['en']!;
-    if (linux.containsKey(key)) return linux[key]!;
     final tls =
         kTlsFingerprintCatalogs[catalogId] ?? kTlsFingerprintCatalogs['en']!;
     if (tls.containsKey(key)) return tls[key]!;
@@ -96,9 +80,6 @@ class AppStrings {
     if (refinements.containsKey(key)) return refinements[key]!;
     final ads = kAdsCatalogs[catalogId] ?? kAdsCatalogs['en']!;
     if (ads.containsKey(key)) return ads[key]!;
-    final updates =
-        kUpdateCheckCatalogs[catalogId] ?? kUpdateCheckCatalogs['en']!;
-    if (updates.containsKey(key)) return updates[key]!;
     final onboarding = kOnboardingCatalogs[catalogId] ?? kOnboardingEn;
     if (onboarding.containsKey(key)) return onboarding[key]!;
     final diagnostics =
@@ -125,10 +106,7 @@ class AppStrings {
     return values[key] ?? kEnCatalog[key] ?? key;
   }
 
-  String tunnelOutputLabel(TargetPlatform platform) =>
-      platform == TargetPlatform.android
-      ? _raw('vpn_mode')
-      : _raw('tunnel_output');
+  String tunnelOutputLabel([TargetPlatform? platform]) => _raw('vpn_mode');
 
   String subscriptionTierLabel(EndpointSubscriptionTier tier) => switch (tier) {
     EndpointSubscriptionTier.free => get('sub_tier_free'),
@@ -172,19 +150,33 @@ class AppStrings {
     'error_field',
     'password',
     'endpoint_preset_fi',
+    'endpoint_preset_my',
     'endpoint_preset_de',
     'endpoint_preset_us',
     // French spells it the same.
     'onboarding_notifications_title',
     // French and German also use “Version”.
-    'macos_service_version',
     // The SI millisecond symbol is kept in Latin-script locales.
     'sub_rtt_ms',
+    // Words that Dutch, German, Italian, Spanish, Portuguese or Indonesian
+    // spell the same.
+    'region_recent',
+    'region_badge_manual',
+    'region_mode_off',
+    'region_mode_manual',
   };
 
   @visibleForTesting
   static bool get debugCatalogsAreComplete {
     if (!_featureTablesComplete(kScenarioCatalogs, kScenarioEn) ||
+        !_featureTablesComplete(
+          kExitRegionCatalogs,
+          kExitRegionCatalogs['en']!,
+        ) ||
+        !_featureTablesComplete(
+          kExitChoiceCatalogs,
+          kExitChoiceCatalogs['en']!,
+        ) ||
         !_featureTablesComplete(
           kEndpointPresetCatalogs,
           kEndpointPresetCatalogs['en']!,
@@ -203,18 +195,8 @@ class AppStrings {
           kDiagnosticsCatalogs['en']!,
         ) ||
         !_featureTablesComplete(kUiWorkflowCatalogs, kUiWorkflowEn) ||
-        !_featureTablesComplete(
-          kUpdateCheckCatalogs,
-          kUpdateCheckCatalogs['en']!,
-        ) ||
         !_featureTablesComplete(kOnboardingCatalogs, kOnboardingEn) ||
         !_featureTablesComplete(kProtonCatalogs, kProtonEn) ||
-        !_featureTablesComplete(
-          kLinuxDesktopCatalogs,
-          kLinuxDesktopCatalogs['en']!,
-        ) ||
-        !_featureTablesComplete(kMacDesktopCatalogs, kMacDesktopEn) ||
-        !_featureTablesComplete(kWindowsRecoveryCatalogs, kWindowsRecoveryEn) ||
         !_featureTablesComplete(kNetworkQualityCatalogs, kNetworkQualityEn) ||
         !_featureTablesComplete(kL4Catalogs, kL4En) ||
         !_featureTablesComplete(kVpnGateCatalogs, kVpnGateEn) ||
@@ -227,15 +209,6 @@ class AppStrings {
         !_featureTablesComplete(
           kConfigTransferCatalogs,
           kConfigTransferCatalogs['en']!,
-        )) {
-      return false;
-    }
-    if (!setEquals(
-          kWindowsAdapterCleanupCatalogs.keys.toSet(),
-          kCatalogs.keys.toSet(),
-        ) ||
-        kWindowsAdapterCleanupCatalogs.values.any(
-          (value) => value.trim().isEmpty,
         )) {
       return false;
     }
@@ -281,7 +254,7 @@ class AppStrings {
 
   /// Feature-table entries whose value still matches English.
   ///
-  /// Returns `catalogId.key` labels, plus `catalogId.adapter_cleanup`.
+  /// Returns `catalogId.key` labels.
   @visibleForTesting
   static List<String> debugUntranslatedFeatureKeys() {
     final leftovers = <String>[];
@@ -309,15 +282,13 @@ class AppStrings {
       }
     }
 
+    scan(kExitRegionCatalogs, kExitRegionCatalogs['en']!);
+    scan(kExitChoiceCatalogs, kExitChoiceCatalogs['en']!);
     scan(kDiagnosticsCatalogs, kDiagnosticsCatalogs['en']!);
     scan(kAdsCatalogs, kAdsCatalogs['en']!);
-    scan(kLinuxDesktopCatalogs, kLinuxDesktopCatalogs['en']!);
-    scan(kMacDesktopCatalogs, kMacDesktopEn);
     scan(kUiWorkflowCatalogs, kUiWorkflowEn);
-    scan(kUpdateCheckCatalogs, kUpdateCheckCatalogs['en']!);
     scan(kOnboardingCatalogs, kOnboardingEn);
     scan(kNetworkQualityCatalogs, kNetworkQualityEn);
-    scan(kWindowsRecoveryCatalogs, kWindowsRecoveryEn);
     scan(kL4Catalogs, kL4En);
     scan(kVpnGateCatalogs, kVpnGateEn);
     scan(kNetworkSettingsCatalogs, kNetworkSettingsEn);
@@ -327,14 +298,6 @@ class AppStrings {
     scan(kUxRefinementCatalogs, kUxRefinementCatalogs['en']!);
     scan(kEndpointSubscriptionCatalogs, kEndpointSubscriptionCatalogs['en']!);
     scan(kConfigTransferCatalogs, kConfigTransferCatalogs['en']!);
-    for (final catalogEntry in kWindowsAdapterCleanupCatalogs.entries) {
-      if (catalogEntry.key == 'en') {
-        continue;
-      }
-      if (catalogEntry.value == kWindowsAdapterCleanupEn) {
-        leftovers.add('${catalogEntry.key}.adapter_cleanup');
-      }
-    }
     leftovers.sort();
     return leftovers;
   }
@@ -348,20 +311,11 @@ class AppStrings {
           kDiagnosticsCatalogs.values,
         ) ||
         !_placeholdersPreserved(kUiWorkflowEn, kUiWorkflowCatalogs.values) ||
-        !_placeholdersPreserved(
-          kUpdateCheckCatalogs['en']!,
-          kUpdateCheckCatalogs.values,
-        ) ||
         !_placeholdersPreserved(kOnboardingEn, kOnboardingCatalogs.values) ||
-        !_placeholdersPreserved(kMacDesktopEn, kMacDesktopCatalogs.values) ||
         !_placeholdersPreserved(kProtonEn, kProtonCatalogs.values) ||
         !_placeholdersPreserved(
           kNetworkQualityEn,
           kNetworkQualityCatalogs.values,
-        ) ||
-        !_placeholdersPreserved(
-          kWindowsRecoveryEn,
-          kWindowsRecoveryCatalogs.values,
         ) ||
         !_placeholdersPreserved(kL4En, kL4Catalogs.values) ||
         !_placeholdersPreserved(kVpnGateEn, kVpnGateCatalogs.values) ||
@@ -447,21 +401,6 @@ class AppStrings {
       LocalePreference.traditionalChineseTaiwan => 'zh_TW',
       LocalePreference.japanese => 'ja',
       LocalePreference.korean => 'ko',
-      LocalePreference.spanish => 'es',
-      LocalePreference.portuguese => 'pt',
-      LocalePreference.french => 'fr',
-      LocalePreference.dutch => 'nl',
-      LocalePreference.turkish => 'tr',
-      LocalePreference.russian => 'ru',
-      LocalePreference.persian => 'fa',
-      LocalePreference.arabic => 'ar',
-      LocalePreference.german => 'de',
-      LocalePreference.indonesian => 'id',
-      LocalePreference.italian => 'it',
-      LocalePreference.polish => 'pl',
-      LocalePreference.thai => 'th',
-      LocalePreference.ukrainian => 'uk',
-      LocalePreference.vietnamese => 'vi',
     };
   }
 
@@ -484,22 +423,6 @@ class AppStrings {
     return switch (language) {
       'ja' => 'ja',
       'ko' => 'ko',
-      'es' => 'es',
-      'pt' => 'pt',
-      'fr' => 'fr',
-      'nl' => 'nl',
-      'tr' => 'tr',
-      'ru' => 'ru',
-      'fa' => 'fa',
-      'ar' => 'ar',
-      'de' => 'de',
-      'id' => 'id',
-      'in' => 'id',
-      'it' => 'it',
-      'pl' => 'pl',
-      'th' => 'th',
-      'uk' => 'uk',
-      'vi' => 'vi',
       _ => 'en',
     };
   }

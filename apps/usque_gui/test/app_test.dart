@@ -26,10 +26,9 @@ import 'package:usque/screens/profiles_screen.dart';
 import 'package:usque/screens/proxy_screen.dart';
 import 'package:usque/screens/settings_screen.dart';
 import 'package:usque/screens/shell_screen.dart';
-import 'package:usque/services/control_codec.dart' as wire;
-import 'package:usque/services/desktop_engine_client.dart';
+import 'support/control_codec.dart' as wire;
+import 'support/desktop_engine_client.dart';
 import 'package:usque/services/engine_client.dart';
-import 'package:usque/services/update_downloader.dart';
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/widgets/clear_data_panel.dart';
 import 'package:usque/widgets/common.dart';
@@ -89,6 +88,7 @@ class FakeEngineClient
     UsqueProfile profile, {
     required String operationId,
     required IdentityProvisioningMethod method,
+    bool useP384 = false,
     bool resumeOnly = false,
     String? licenseKey,
     String? teamName,
@@ -109,6 +109,7 @@ class FakeEngineClient
       await provisionIdentity(
         profile,
         method: method,
+        useP384: useP384,
         licenseKey: licenseKey,
         teamName: teamName,
         callbackUri: callbackUri,
@@ -189,6 +190,7 @@ class FakeEngineClient
       );
 
   bool provisioned = false;
+  bool? lastUseP384;
   IdentityProvisioningMethod? lastProvisioningMethod;
   String? lastZeroTrustTeam;
   String? lastZeroTrustCallback;
@@ -210,11 +212,6 @@ class FakeEngineClient
   List<GeoRulesUpdateResult> geoDownloadResults =
       const <GeoRulesUpdateResult>[];
   List<GeoRulesUpdateResult> geoUpdateResults = const <GeoRulesUpdateResult>[];
-  UpdateCheckResult updateCheckResult = const UpdateCheckResult.current();
-  Object? updateCheckError;
-  Object? installUpdateError;
-  Completer<UpdateCheckResult>? pendingUpdateCheck;
-  final List<bool> updateCheckManualValues = <bool>[];
 
   @override
   Future<ProfileCatalog> importLegacyProfiles(
@@ -343,6 +340,7 @@ class FakeEngineClient
   Future<void> provisionIdentity(
     UsqueProfile profile, {
     required IdentityProvisioningMethod method,
+    bool useP384 = false,
     String? licenseKey,
     String? teamName,
     String? callbackUri,
@@ -356,6 +354,7 @@ class FakeEngineClient
     }
     provisioned = true;
     lastProvisioningMethod = method;
+    lastUseP384 = useP384;
     lastZeroTrustTeam = teamName;
     lastZeroTrustCallback = callbackUri;
     storedIdentityStatuses = <String, ProfileIdentityStatus>{
@@ -387,6 +386,7 @@ class FakeEngineClient
   Future<ProfileCatalog> createProfileWithIdentity(
     UsqueProfile profile, {
     required IdentityProvisioningMethod method,
+    bool useP384 = false,
     String? licenseKey,
     String? teamName,
     String? callbackUri,
@@ -406,6 +406,7 @@ class FakeEngineClient
     }
     provisioned = true;
     lastProvisioningMethod = method;
+    lastUseP384 = useP384;
     lastZeroTrustTeam = teamName;
     lastZeroTrustCallback = callbackUri;
     final storedProfile = method == IdentityProvisioningMethod.zeroTrust
@@ -528,14 +529,10 @@ class FakeEngineClient
   @override
   Future<void> setStartOnBoot(bool enabled) async {}
 
-  @override
-  Future<void> setCloseToTray(bool enabled) async {}
 
   @override
   Future<void> setHideFromRecents(bool enabled) async {}
 
-  @override
-  Future<void> requestAddQuickSettingsTile() async {}
 
   PerAppProxySettings storedPerAppProxy = const PerAppProxySettings();
   List<InstalledAppInfo> installedApps = const <InstalledAppInfo>[
@@ -670,40 +667,6 @@ class FakeEngineClient
       'test-diagnostics.zip';
 
   @override
-  Future<UpdateCheckResult> checkForUpdates({bool manual = true}) async {
-    updateCheckManualValues.add(manual);
-    final pending = pendingUpdateCheck;
-    if (pending != null) return pending.future;
-    if (updateCheckError case final error?) throw error;
-    return updateCheckResult;
-  }
-
-  @override
-  Future<String> getUpdateCacheDirectory() async => 'test-update-cache';
-
-  @override
-  Future<void> verifyUpdatePackage({
-    required String path,
-    required String version,
-    required UpdatePackage package,
-  }) async {
-    calls.add('verifyUpdatePackage');
-  }
-
-  @override
-  Future<void> installUpdatePackage({
-    required String path,
-    required String version,
-    required UpdatePackage package,
-  }) async {
-    calls.add('installUpdatePackage');
-    if (installUpdateError case final error?) throw error;
-  }
-
-  @override
-  Future<GeoRulesList> listGeoRules() async => storedGeoRules;
-
-  @override
   Future<List<GeoRulesUpdateResult>> downloadGeoRules(
     String countryCode,
   ) async => geoDownloadResults;
@@ -739,21 +702,6 @@ class FakeEngineClient
 
   @override
   void dispose() {}
-}
-
-class RecordingUpdateDownloader extends UpdateDownloader {
-  RecordingUpdateDownloader(super.engine);
-
-  String? discardedPath;
-  Object? discardError;
-
-  @override
-  Future<void> discard(String? path) async {
-    discardedPath = path;
-    if (discardError != null) {
-      throw discardError!;
-    }
-  }
 }
 
 class ConcurrentGeoEngineClient extends FakeEngineClient {
@@ -844,7 +792,7 @@ Future<void> advanceToOnboardingIdentity(WidgetTester tester) async {
 
 void main() {
   test(
-    'cold process startup checks exactly once after initialization',
+    'cold process startup initializes exactly once',
     () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final engine = FakeEngineClient();
@@ -855,165 +803,17 @@ void main() {
       await controller.initialize();
       await Future<void>.delayed(Duration.zero);
 
-      expect(engine.updateCheckManualValues, <bool>[false]);
       controller.dispose();
     },
   );
 
-  test('startup update check begins while auto-connect is pending', () async {
-    SharedPreferences.setMockInitialValues(<String, Object>{
-      'onboarding_complete': true,
-    });
-    final engine = FakeEngineClient()
-      ..legacyProfilesImported = true
-      ..storedProfiles = <UsqueProfile>[
-        UsqueProfile.defaultProfile().copyWith(autoConnect: true),
-      ]
-      ..pendingConnect = Completer<EngineSnapshot>();
-    final controller = AppController(engine);
 
-    final initialization = controller.initialize();
-    await Future<void>.delayed(Duration.zero);
 
-    expect(engine.calls, contains('connect'));
-    expect(engine.updateCheckManualValues, <bool>[false]);
-    engine.pendingConnect!.complete(
-      EngineSnapshot(
-        phase: ConnectionPhase.connected,
-        connectedAt: DateTime.now(),
-      ),
-    );
-    await initialization;
-    controller.dispose();
-  });
 
-  test('disabled startup checks still allow every manual live check', () async {
-    SharedPreferences.setMockInitialValues(<String, Object>{
-      'update_checks_enabled': false,
-    });
-    final engine = FakeEngineClient();
-    final controller = AppController(engine);
 
-    await controller.initialize();
-    await Future<void>.delayed(Duration.zero);
-    expect(engine.updateCheckManualValues, isEmpty);
-
-    await controller.checkForUpdates();
-    await controller.checkForUpdates();
-    expect(engine.updateCheckManualValues, <bool>[true, true]);
-    controller.dispose();
-  });
-
-  test(
-    'automatic update failure stays silent and manual failure is visible',
-    () async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
-      final engine = FakeEngineClient()
-        ..updateCheckError = const EngineException(
-          'UPDATE_CHECK_FAILED',
-          'release endpoint unavailable',
-        );
-      final controller = AppController(engine);
-
-      await controller.initialize();
-      await Future<void>.delayed(Duration.zero);
-      expect(controller.lastError, isNull);
-      expect(controller.updatePhase, UpdateOperationPhase.idle);
-
-      await controller.checkForUpdates();
-      expect(
-        controller.lastError,
-        controller.strings.get('update_check_failed'),
-      );
-      expect(controller.lastError, isNot(contains('release endpoint')));
-      controller.dispose();
-    },
-  );
-
-  test('concurrent manual update checks share the in-flight guard', () async {
-    SharedPreferences.setMockInitialValues(<String, Object>{
-      'update_checks_enabled': false,
-    });
-    final engine = FakeEngineClient()
-      ..pendingUpdateCheck = Completer<UpdateCheckResult>();
-    final controller = AppController(engine);
-    await controller.initialize();
-
-    final first = controller.checkForUpdates();
-    await Future<void>.delayed(Duration.zero);
-    final second = controller.checkForUpdates();
-    expect(engine.updateCheckManualValues, <bool>[true]);
-    engine.pendingUpdateCheck!.complete(const UpdateCheckResult.current());
-    await Future.wait(<Future<void>>[first, second]);
-    expect(engine.updateCheckManualValues, <bool>[true]);
-    controller.dispose();
-  });
-
-  test('Android install handoff failure discards the terminal APK', () async {
-    SharedPreferences.setMockInitialValues(<String, Object>{
-      'update_checks_enabled': false,
-    });
-    final engine = FakeEngineClient()
-      ..installUpdateError = const EngineException(
-        'UPDATE_INSTALL_PERMISSION_DENIED',
-        'permission denied',
-      );
-    final downloader = RecordingUpdateDownloader(engine);
-    final controller = AppController(engine, updateDownloader: downloader);
-    await controller.initialize();
-    const path = 'test-update-cache/usque-v0.4.1-android-arm64-v8a.apk';
-    controller.updateResult = const UpdateCheckResult(
-      available: true,
-      version: 'v0.4.1',
-      package: UpdatePackage(
-        name: 'usque-v0.4.1-android-arm64-v8a.apk',
-        downloadUrl:
-            'https://github.com/GeorgeXie2333/usque-app/releases/download/v0.4.1/usque-v0.4.1-android-arm64-v8a.apk',
-        size: 1024,
-        sha256:
-            'a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5',
-        platform: 'android',
-        variant: 'arm64-v8a',
-      ),
-    );
-    controller.downloadedUpdatePath = path;
-    controller.updatePhase = UpdateOperationPhase.ready;
-
-    await controller.installDownloadedUpdate();
-
-    expect(downloader.discardedPath, path);
-    expect(controller.downloadedUpdatePath, isNull);
-    expect(controller.updatePhase, UpdateOperationPhase.available);
-    expect(controller.updateError, controller.strings.get('operation_failed'));
-    controller.dispose();
-  });
 
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('Windows profile defaults match the product contract', () {
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-    try {
-      final profile = UsqueProfile.defaultProfile();
-      expect(profile.endpointIpv4, '162.159.198.2');
-      expect(profile.endpointIpv6, '2606:4700:103::2');
-      expect(profile.endpointPort, 443);
-      expect(profile.sni, 'speed.cloudflare.com');
-      expect(profile.mtu, 1400);
-      expect(profile.proxy.socksPort, 1080);
-      expect(profile.proxy.httpPort, 8080);
-      expect(profile.killSwitch, isTrue);
-      expect(profile.proxy.exposesLan, isFalse);
-      expect(profile.proxy.dnsMode, ProxyDnsMode.remote);
-      expect(profile.proxy.dnsIpv4, '1.1.1.1');
-      expect(profile.proxy.dnsIpv6, '2606:4700:4700::1111');
-      expect(profile.frontends.tunnel, isTrue);
-      expect(profile.frontends.socks5, isTrue);
-      expect(profile.frontends.http, isTrue);
-      expect(profile.proxy.systemProxy, isFalse);
-    } finally {
-      debugDefaultTargetPlatformOverride = null;
-    }
-  });
 
   test('Android profile output defaults remain unchanged', () {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -1533,97 +1333,18 @@ void main() {
     },
   );
 
-  test(
-    'desktop adapter names are localized and Android keeps VPN in every catalog',
-    () {
-      for (final catalog in kCatalogs.entries) {
-        expect(
-          catalog.value['tunnel_output'],
-          isNot('VPN'),
-          reason: '${catalog.key} Windows tunnel label',
-        );
-        expect(
-          catalog.value['vpn_mode'],
-          'VPN',
-          reason: '${catalog.key} Android tunnel label',
-        );
-        final locale = catalog.key.split('_');
-        final localized = AppStrings(
-          LocalePreference.system,
-          systemLocale: Locale(
-            locale.first,
-            locale.length > 1 ? locale[1] : null,
-          ),
-        );
-        expect(localized.catalogId, catalog.key);
-        // Routing is shared by TUN and local proxies, so its heading is platform independent.
-        expect(
-          localized.get('geo_direct', platform: TargetPlatform.windows),
-          localized.get('geo_direct', platform: TargetPlatform.android),
-        );
-        expect(localized.tunnelOutputLabel(TargetPlatform.android), 'VPN');
-        for (final platform in [
-          TargetPlatform.windows,
-          TargetPlatform.android,
-        ]) {
-          final name = localized.tunnelOutputLabel(platform);
-          for (final key in ['channel_only', 'channel_only_warning']) {
-            final text = localized.get(key, platform: platform);
-            expect(
-              text,
-              contains(name),
-              reason: '${catalog.key} $platform $key',
-            );
-            expect(text, isNot(contains('{tunnel}')));
-          }
-        }
-      }
-
-      final strings = AppStrings(LocalePreference.english);
-      expect(strings.tunnelOutputLabel(TargetPlatform.windows), 'TUN');
-      expect(strings.tunnelOutputLabel(TargetPlatform.android), 'VPN');
-      expect(
-        AppStrings(
-          LocalePreference.simplifiedChinese,
-        ).tunnelOutputLabel(TargetPlatform.windows),
-        '虚拟网卡',
-      );
-      for (final preference in [
-        LocalePreference.traditionalChineseHongKong,
-        LocalePreference.traditionalChineseTaiwan,
-      ]) {
-        expect(
-          AppStrings(preference).tunnelOutputLabel(TargetPlatform.windows),
-          '虛擬網卡',
-        );
-      }
-    },
-  );
 
   test('compact navigation labels keep reviewed short translations', () {
-    expect(AppStrings(LocalePreference.arabic).get('nav_home'), 'رئيسية');
+    expect(AppStrings(LocalePreference.simplifiedChinese).get('nav_home'), '首页');
     expect(
-      AppStrings(LocalePreference.arabic).get('nav_profiles'),
-      'ملفات التعريف',
+      AppStrings(LocalePreference.simplifiedChinese).get('nav_profiles'),
+      '配置',
     );
-    expect(AppStrings(LocalePreference.arabic).get('nav_proxy'), 'وكيل');
-    expect(AppStrings(LocalePreference.arabic).get('nav_settings'), 'إعدادات');
-    expect(AppStrings(LocalePreference.german).get('nav_settings'), 'Optionen');
-    expect(AppStrings(LocalePreference.french).get('nav_settings'), 'Réglages');
-    expect(
-      AppStrings(LocalePreference.indonesian).get('nav_settings'),
-      'Setelan',
-    );
-    expect(AppStrings(LocalePreference.italian).get('nav_settings'), 'Opzioni');
+    expect(AppStrings(LocalePreference.simplifiedChinese).get('nav_proxy'), '代理');
+    expect(AppStrings(LocalePreference.simplifiedChinese).get('nav_settings'), '设置');
+    expect(AppStrings(LocalePreference.traditionalChineseHongKong).get('nav_settings'), '設定');
     expect(AppStrings(LocalePreference.japanese).get('nav_profiles'), 'プロファイル');
-    expect(AppStrings(LocalePreference.dutch).get('nav_settings'), 'Opties');
-    expect(AppStrings(LocalePreference.polish).get('nav_settings'), 'Opcje');
-    expect(
-      AppStrings(LocalePreference.portuguese).get('nav_settings'),
-      'Ajustes',
-    );
-    expect(AppStrings(LocalePreference.russian).get('nav_settings'), 'Опции');
-    expect(AppStrings(LocalePreference.ukrainian).get('nav_settings'), 'Опції');
+    expect(AppStrings(LocalePreference.korean).get('nav_settings'), '설정');
   });
 
   test(
@@ -1719,42 +1440,27 @@ void main() {
         isNot(equals('HTTP/3 connection')),
       );
       expect(
-        AppStrings(LocalePreference.german).get('diag_start'),
+        AppStrings(LocalePreference.korean).get('diag_start'),
         isNot(equals('Start diagnostics')),
       );
     },
   );
 
   test(
-    'language picker lists System then English-name A–Z with Chinese grouped',
+    'language picker lists only Simplified/Traditional Chinese, Japanese, Korean',
     () {
       expect(LocalePreference.pickerOrder, <LocalePreference>[
         LocalePreference.system,
-        LocalePreference.arabic,
         LocalePreference.simplifiedChinese,
         LocalePreference.traditionalChineseHongKong,
         LocalePreference.traditionalChineseTaiwan,
-        LocalePreference.dutch,
-        LocalePreference.english,
-        LocalePreference.french,
-        LocalePreference.german,
-        LocalePreference.indonesian,
-        LocalePreference.italian,
         LocalePreference.japanese,
         LocalePreference.korean,
-        LocalePreference.persian,
-        LocalePreference.polish,
-        LocalePreference.portuguese,
-        LocalePreference.russian,
-        LocalePreference.spanish,
-        LocalePreference.thai,
-        LocalePreference.turkish,
-        LocalePreference.ukrainian,
-        LocalePreference.vietnamese,
       ]);
+      // English remains an internal fallback, never a picker choice.
       expect(
-        LocalePreference.pickerOrder.toSet(),
-        LocalePreference.values.toSet(),
+        LocalePreference.pickerOrder,
+        isNot(contains(LocalePreference.english)),
       );
     },
   );
@@ -1805,27 +1511,27 @@ void main() {
     );
     expect(
       AppStrings.resolveCatalogId(LocalePreference.system, const Locale('de')),
-      'de',
+      'en',
     );
     expect(
       AppStrings.resolveCatalogId(LocalePreference.system, const Locale('ar')),
-      'ar',
+      'en',
     );
     expect(
       AppStrings.resolveCatalogId(LocalePreference.system, const Locale('id')),
-      'id',
+      'en',
     );
     expect(
       AppStrings.resolveCatalogId(LocalePreference.system, const Locale('vi')),
-      'vi',
+      'en',
     );
     expect(
       AppStrings.resolveCatalogId(LocalePreference.system, const Locale('uk')),
-      'uk',
+      'en',
     );
     expect(
-      AppStrings.resolveCatalogId(LocalePreference.persian, const Locale('en')),
-      'fa',
+      AppStrings.resolveCatalogId(LocalePreference.korean, const Locale('en')),
+      'ko',
     );
   });
 
@@ -2682,31 +2388,6 @@ void main() {
     },
   );
 
-  test('disabling HTTP output disables the Windows system proxy', () async {
-    SharedPreferences.setMockInitialValues(<String, Object>{});
-    final engine = FakeEngineClient();
-    final controller = AppController(engine);
-    await controller.initialize();
-
-    controller.updateProfile(
-      controller.activeProfile.copyWith(
-        frontends: controller.activeProfile.frontends.copyWith(http: true),
-        proxy: controller.activeProfile.proxy.copyWith(systemProxy: true),
-      ),
-    );
-    await controller.flushProfileWrites();
-    controller.updateProfile(
-      controller.activeProfile.copyWith(
-        frontends: controller.activeProfile.frontends.copyWith(http: false),
-      ),
-    );
-    await controller.flushProfileWrites();
-
-    expect(controller.activeProfile.frontends.http, isFalse);
-    expect(controller.activeProfile.proxy.systemProxy, isFalse);
-    expect(engine.storedProfiles.single.proxy.systemProxy, isFalse);
-    controller.dispose();
-  });
 
   testWidgets('new profile accepts a manual Zero Trust callback and clears it', (
     tester,
@@ -3086,24 +2767,6 @@ void main() {
     controller.dispose();
   });
 
-  test('clear all data commits even when update-cache cleanup warns', () async {
-    SharedPreferences.setMockInitialValues(<String, Object>{
-      'onboarding_complete': true,
-    });
-    final engine = FakeEngineClient()..provisioned = true;
-    final downloader = RecordingUpdateDownloader(engine)
-      ..discardError = const FormatException('update cache is locked');
-    final controller = AppController(engine, updateDownloader: downloader);
-    await controller.initialize();
-    controller.downloadedUpdatePath = 'test-update.msi';
-
-    expect(await controller.clearAllData(), isTrue);
-
-    expect(controller.onboardingComplete, isFalse);
-    expect(controller.lastError, controller.strings.get('operation_failed'));
-    expect(downloader.discardedPath, 'test-update.msi');
-    controller.dispose();
-  });
 
   testWidgets('onboarding provisions an identity before opening the shell', (
     tester,
@@ -3562,35 +3225,6 @@ void main() {
     expect(find.text('Retry'), findsOneWidget);
   });
 
-  testWidgets('home renders without layout errors in a wide desktop window', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1600, 900);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
-    SharedPreferences.setMockInitialValues(<String, Object>{
-      'onboarding_complete': true,
-    });
-
-    await tester.pumpWidget(UsqueBootstrap(engine: FakeEngineClient()));
-    await tester.pumpAndSettle();
-
-    expect(tester.takeException(), isNull);
-    expect(find.text('Home'), findsWidgets);
-    expect(find.text('Connection information'), findsNothing);
-    expect(find.text('Connection details'), findsOneWidget);
-    for (final key in [
-      'home-tun-switch',
-      if (defaultTargetPlatform == TargetPlatform.windows)
-        'home-system-proxy-switch',
-      'home-chain-proxy-switch',
-      'home-local-proxies',
-    ]) {
-      expect(find.byKey(ValueKey(key)), findsOneWidget);
-    }
-    expect(find.text('Connect'), findsOneWidget);
-  });
 
   testWidgets('narrow home uses safe areas and the compact Usque brand', (
     tester,
@@ -3756,90 +3390,7 @@ void main() {
     },
   );
 
-  testWidgets(
-    'Simplified Chinese dark theme renders at 200 percent on a TV viewport',
-    (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1280, 720);
-      tester.platformDispatcher.textScaleFactorTestValue = 2;
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      SharedPreferences.setMockInitialValues(<String, Object>{
-        'onboarding_complete': true,
-        'theme': 'dark',
-        'locale': 'simplifiedChinese',
-      });
 
-      await tester.pumpWidget(UsqueBootstrap(engine: FakeEngineClient()));
-      await tester.pumpAndSettle();
-
-      expect(tester.takeException(), isNull);
-      expect(find.byType(NavigationRail), findsOneWidget);
-      expect(find.text('首页'), findsWidgets);
-      final context = tester.element(find.byType(Scaffold).first);
-      expect(Theme.of(context).brightness, Brightness.dark);
-
-      await tester.tap(find.text('配置').first);
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      expect(find.text('添加账号'), findsOneWidget);
-    },
-  );
-
-  testWidgets('Android TV D-pad moves through navigation rail destinations', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1280, 720);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
-    SharedPreferences.setMockInitialValues(<String, Object>{
-      'onboarding_complete': true,
-      'update_checks_enabled': false,
-    });
-    final controller = AppController(FakeEngineClient());
-    await controller.initialize();
-    addTearDown(controller.dispose);
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: UsqueTheme.light(),
-        home: ShellScreen(controller: controller),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    final railFinder = find.byType(NavigationRail);
-    final rail = tester.widget<NavigationRail>(railFinder);
-    expect(rail.destinations, hasLength(4));
-    expect(
-      rail.destinations.map(
-        (destination) => (destination.label as Tooltip).message,
-      ),
-      <String>['Home', 'Profiles', 'Proxy', 'Settings'],
-    );
-    final homeLabel = find.descendant(
-      of: railFinder,
-      matching: find.text('Home'),
-    );
-    expect(homeLabel, findsOneWidget);
-    Focus.of(tester.element(homeLabel)).requestFocus();
-    await tester.pump();
-
-    Future<void> moveDown(AppSection expected) async {
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pumpAndSettle();
-      expect(controller.section, expected);
-      expect(tester.takeException(), isNull);
-    }
-
-    await moveDown(AppSection.profiles);
-    await moveDown(AppSection.proxy);
-    await moveDown(AppSection.settings);
-    await moveDown(AppSection.home);
-  });
 
   testWidgets('extended rail aligns the brand with destinations', (
     tester,
@@ -3923,7 +3474,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Android settings exposes boot, tile, and Always-on controls', (
+  testWidgets('Android settings exposes boot and Always-on controls', (
     tester,
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -3960,10 +3511,10 @@ void main() {
       // Application rows sit directly under the group label.
       expect(find.text('System integration'), findsNothing);
       expect(find.text('Updates'), findsNothing);
+      expect(find.text('Add Quick Settings Tile'), findsNothing);
       expect(find.text('Start Usque when you sign in'), findsOneWidget);
-      expect(find.text('Check for updates'), findsOneWidget);
+      expect(find.text('Check for updates'), findsNothing);
       for (final row in [
-        'Add Quick Settings Tile',
         'Open Always-on VPN settings',
         'Per-app proxy',
       ]) {
@@ -3975,146 +3526,7 @@ void main() {
     }
   });
 
-  testWidgets('Windows settings hide the per-app proxy picker', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-    try {
-      const channel = MethodChannel('io.github.georgexie2333.usque/engine');
-      final messenger = tester.binding.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'getWindowVisibility') return true;
-        throw MissingPluginException();
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      SharedPreferences.setMockInitialValues(<String, Object>{
-        'onboarding_complete': true,
-      });
-      await tester.pumpWidget(UsqueBootstrap(engine: FakeEngineClient()));
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<ShellScreen>(find.byType(ShellScreen))
-            .controller
-            .uiVisible,
-        isTrue,
-        reason: 'a visible desktop remains interactive after startup',
-      );
-      await tester.tap(
-        find.descendant(
-          of: find.byType(NavigationRail),
-          matching: find.text('Settings'),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(SettingsScreen), findsOneWidget);
-      expect(find.text('Per-app proxy'), findsNothing);
-    } finally {
-      debugDefaultTargetPlatformOverride = null;
-    }
-  });
 
-  testWidgets(
-    'verified update UI shows progress, retry, and install confirmation',
-    (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      try {
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = const Size(1280, 1400);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        addTearDown(tester.view.resetPhysicalSize);
-        SharedPreferences.setMockInitialValues(<String, Object>{
-          'update_checks_enabled': false,
-        });
-        final controller = AppController(FakeEngineClient());
-        await controller.initialize();
-        addTearDown(controller.dispose);
-        controller.updateResult = const UpdateCheckResult(
-          available: true,
-          version: 'v0.4.1',
-          releaseUrl:
-              'https://github.com/GeorgeXie2333/usque-app/releases/tag/v0.4.1',
-          package: UpdatePackage(
-            name: 'usque-v0.4.1-windows-x64-v2.msi',
-            downloadUrl:
-                'https://github.com/GeorgeXie2333/usque-app/releases/download/v0.4.1/usque-v0.4.1-windows-x64-v2.msi',
-            size: 20 * 1024 * 1024,
-            sha256:
-                'a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5',
-            platform: 'windows',
-            variant: 'x64-v2',
-          ),
-        );
-        controller.updatePhase = UpdateOperationPhase.downloading;
-        controller.updateDownloadedBytes = 5 * 1024 * 1024;
-        controller.updateTotalBytes = 20 * 1024 * 1024;
-
-        Widget app() => MaterialApp(
-          theme: UsqueTheme.light(),
-          home: SettingsScreen(controller: controller),
-        );
-
-        await tester.pumpWidget(app());
-        expect(find.text('v0.4.1  •  x64-v2  •  20.0 MiB'), findsOneWidget);
-        expect(find.byType(LinearProgressIndicator), findsOneWidget);
-        expect(find.text('5.0 MiB / 20.0 MiB'), findsOneWidget);
-        expect(find.text('Cancel'), findsOneWidget);
-
-        controller.updatePhase = UpdateOperationPhase.failed;
-        controller.updateError = 'network interrupted';
-        await tester.pumpWidget(app());
-        expect(find.text('Retry'), findsOneWidget);
-        expect(find.text('network interrupted'), findsOneWidget);
-
-        controller.updatePhase = UpdateOperationPhase.ready;
-        controller.updateError = null;
-        controller.downloadedUpdatePath = r'C:\update\usque.msi';
-        await tester.pumpWidget(app());
-        final install = find.text('Restart and update');
-        expect(install, findsOneWidget);
-        await tester.ensureVisible(install);
-        await tester.pumpAndSettle();
-        await tester.tap(install);
-        await tester.pumpAndSettle();
-        expect(find.text('Install this update?'), findsOneWidget);
-        expect(
-          find.textContaining('VPN and proxy connections will disconnect'),
-          findsOneWidget,
-        );
-        await tester.tap(find.text('Cancel').last);
-        await tester.pumpAndSettle();
-
-        Future<void> pumpAccessibleViewport(Size size) async {
-          tester.view.physicalSize = size;
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump();
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: UsqueTheme.dark(),
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(context).copyWith(
-                  textScaler: const TextScaler.linear(2),
-                  disableAnimations: true,
-                ),
-                child: child!,
-              ),
-              home: SettingsScreen(controller: controller),
-            ),
-          );
-          await tester.ensureVisible(find.text('Restart and update'));
-          await tester.pump();
-          expect(
-            find.byKey(const ValueKey('settings-app-version')),
-            findsOneWidget,
-          );
-          expect(tester.takeException(), isNull);
-        }
-
-        await pumpAccessibleViewport(const Size(375, 667));
-        await pumpAccessibleViewport(const Size(667, 375));
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-    },
-  );
 
   testWidgets(
     'direct countries opens its own settings page and leaves Advanced',
@@ -4989,7 +4401,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('Waiting to connect'), findsNothing);
       expect(find.byIcon(LucideIcons.mapPinOff), findsNothing);
-      expect(find.text('Singapore'), findsOneWidget);
+      expect(find.textContaining('Singapore'), findsOneWidget);
       expect(find.text('Singapore, Singapore'), findsNothing);
       expect(find.text('1.2.3.4'), findsNothing);
       expect(find.text('2001:db8::1'), findsNothing);
@@ -5064,55 +4476,6 @@ void main() {
     }),
   );
 
-  testWidgets(
-    'blocked Windows recovery has no Home shortcuts or Retry',
-    (tester) async {
-      SharedPreferences.setMockInitialValues(<String, Object>{
-        'onboarding_complete': true,
-      });
-      final engine = EventEngineClient();
-      engine.current = const EngineSnapshot(
-        phase: ConnectionPhase.error,
-        errorCode: 'WINDOWS_RECOVERY_BLOCKED',
-        errorRetryable: false,
-        warning: 'sanitized',
-      );
-      final controller = AppController(engine);
-      await controller.initialize();
-      addTearDown(controller.dispose);
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = defaultTargetPlatform == TargetPlatform.android
-          ? const Size(430, 900)
-          : const Size(1280, 1100);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-      controller.snapshot = const EngineSnapshot(
-        phase: ConnectionPhase.error,
-        errorCode: 'WINDOWS_RECOVERY_BLOCKED',
-        errorRetryable: false,
-        warning: 'sanitized',
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: UsqueTheme.light(),
-          home: HomeScreen(controller: controller),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Retry'), findsNothing);
-      expect(find.text('Diagnostics'), findsNothing);
-      expect(find.text('Network quality'), findsNothing);
-      expect(find.byKey(const ValueKey('home-diagnostics')), findsNothing);
-      expect(find.byKey(const ValueKey('home-network-quality')), findsNothing);
-      final ring = tester.widget<ZeroConnectButton>(find.byType(ZeroConnectButton));
-      expect(ring.onPressed, isNull);
-    },
-    variant: TargetPlatformVariant({
-      TargetPlatform.windows,
-      TargetPlatform.android,
-    }),
-  );
 
   test(
     'initialize with auto_connect connects a ready disconnected profile once',

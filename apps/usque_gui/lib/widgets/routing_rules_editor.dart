@@ -7,7 +7,6 @@ import '../core/app_strings.dart';
 import '../models/app_models.dart';
 import '../models/bypass_targets.dart';
 import 'common.dart';
-import 'tv_text_input.dart';
 
 /// Localized name of a rule action; the wire names stay in the model.
 String routingActionLabel(AppStrings strings, RoutingAction action) =>
@@ -138,7 +137,7 @@ class _RoutingRulesEditorState extends State<RoutingRulesEditor> {
                     onChanged: (value) => update(() => action = value!),
                   ),
                   const SizedBox(height: 16),
-                  tvTextFormField(
+                  TextFormField(
                     key: const ValueKey('routing-target-input'),
                     initialValue: text,
                     onChanged: (value) => text = value,
@@ -263,7 +262,7 @@ class _RoutingRulesEditorState extends State<RoutingRulesEditor> {
         ? null
         : Padding(
             padding: grouped ? RowInsets.row : const EdgeInsets.only(bottom: 8),
-            child: tvTextField(
+            child: TextField(
               key: const ValueKey('routing-search'),
               controller: _search,
               decoration: InputDecoration(

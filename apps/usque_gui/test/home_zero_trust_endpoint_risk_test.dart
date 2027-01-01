@@ -195,7 +195,7 @@ void main() {
   for (final locale in [
     LocalePreference.english,
     LocalePreference.simplifiedChinese,
-    LocalePreference.persian,
+    LocalePreference.japanese,
   ]) {
     testWidgets(
       'warning fits 200 percent text and semantics in ${locale.name}',
@@ -209,17 +209,13 @@ void main() {
         );
         final semantics = tester.ensureSemantics();
         try {
-          // Home's existing host uses English widgets for Persian; preserve the
-          // actual RTL text direction explicitly for this fixture.
           await tester.pumpWidget(
             workflowHost(
               app,
               scale: 2,
               dark: locale != LocalePreference.english,
               home: Directionality(
-                textDirection: locale == LocalePreference.persian
-                    ? TextDirection.rtl
-                    : TextDirection.ltr,
+                textDirection: TextDirection.ltr,
                 child: HomeScreen(controller: app),
               ),
             ),

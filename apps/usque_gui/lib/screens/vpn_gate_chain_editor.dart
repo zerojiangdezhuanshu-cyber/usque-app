@@ -4,17 +4,21 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../core/app_strings.dart';
 import '../core/chain_strings.dart';
+import '../core/country_strings.dart';
 import '../core/user_facing_errors.dart';
 import '../models/app_models.dart';
 import '../models/chain_exit_reputation.dart';
 import '../state/app_controller.dart';
 import '../services/chain_exit_reputation_store.dart';
 import '../services/vpngate_probe.dart';
+import '../state/exit_choice.dart';
+import '../state/exit_region_sources.dart';
 import '../state/scenario_gate_leases.dart';
 import '../widgets/chain_editor_layout.dart';
 import '../widgets/common.dart';
 import '../widgets/controller_selector.dart';
-import '../widgets/desktop_shortcuts.dart';
+import '../widgets/country_flag.dart';
+import '../widgets/exit_region.dart';
 import '../widgets/unsaved_changes_guard.dart';
 import '../widgets/vpn_gate_filters.dart';
 import '../widgets/vpn_gate_server_row.dart';
@@ -27,6 +31,7 @@ typedef _GateView = ({
   ChainExitStatus chain,
   bool tcpSupported,
   bool favoritesSupported,
+  bool countrySupported,
   String? networkMessage,
   bool refreshingNetworkSettings,
 });
@@ -43,6 +48,8 @@ class VpnGateChainEditor extends StatefulWidget {
     this.initialServer,
     this.initialEnabled,
     this.onDraftChanged,
+    this.downloadOnFirstVisit = true,
+    this.allowCountry = true,
     this.otherPending = false,
     this.draftProfile,
     this.onDraftSelected,
@@ -54,6 +61,13 @@ class VpnGateChainEditor extends StatefulWidget {
   });
   final AppController controller;
   final bool active;
+
+  /// The exit-region picker requires an explicit first download. Its parent
+  /// can already have been set up using only a Proton account.
+  final bool downloadOnFirstVisit;
+
+  /// Offers any working node of a country beside one pinned node.
+  final bool allowCountry;
   final GlobalKey<UnsavedChangesGuardState>? leaveGuardKey;
   final DateTime Function() now;
 
@@ -143,6 +157,16 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
   List<VpnGateServer> get _visibleServers => _japanTcpVerifiedOnly
       ? _directory.servers.where(vpnGateIsVerifiedTcp).toList()
       : _directory.servers;
+  final _search = TextEditingController();
+
+  /// The view the user opened. Null follows the draft, and offers countries
+  /// before anything is chosen.
+  bool? _countryView;
+  bool get _countrySupported =>
+      widget.allowCountry &&
+      _controller.engineCapabilities?.vpnGateCountry == true;
+  bool get _byCountry =>
+      _countrySupported && (_countryView ?? !_draft.hasSelection);
   String? _nodeOperation, _nodeError;
   String _nodeEpoch = '';
   int _offset = 0, _query = 0;
@@ -251,7 +275,10 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
     );
     unawaited(_load(refreshIfOld: true));
     _hourly = Timer.periodic(const Duration(hours: 1), (_) {
-      if (_foreground) unawaited(_refresh());
+      if (_foreground &&
+          (widget.downloadOnFirstVisit || _directory.fetchedAt != null)) {
+        unawaited(_refresh());
+      }
     });
     _ageTick = Timer.periodic(const Duration(minutes: 1), (_) {
       if (_foreground) _agePulse.value++;
@@ -326,6 +353,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
     _ageTick?.cancel();
     _watchdog?.cancel();
     _agePulse.dispose();
+    _search.dispose();
     if (_nodeOperation != null) unawaited(_cancelNode(rebuild: false));
     if (_scenePreparedDraft case final prepared?
         when widget.onRetainPreparedGate != null) {
@@ -375,11 +403,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
         _fetchError = null;
         if (!startedDuringRefreshRequest &&
             _refreshRequest == null &&
-            const [
-              'complete',
-              'failed',
-              'cancelled',
-            ].contains(value.refreshStage)) {
+            value.refreshFinished) {
           _ownsRefresh = false;
         }
         if (_draftServer == null &&
@@ -388,9 +412,10 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
         }
       });
       if (refreshIfOld &&
-          (value.fetchedAt == null ||
-              DateTime.now().difference(value.fetchedAt!) >
-                  const Duration(hours: 1))) {
+          (value.fetchedAt == null
+              ? widget.downloadOnFirstVisit
+              : widget.now().difference(value.fetchedAt!) >
+                    const Duration(hours: 1))) {
         await _refresh();
       }
     } on Object {
@@ -399,7 +424,12 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
           () => _fetchError = _controller.strings.get('gate_fetch_error'),
         );
       }
-      if (refreshIfOld && mounted && query == _query) await _refresh();
+      if (refreshIfOld &&
+          widget.downloadOnFirstVisit &&
+          mounted &&
+          query == _query) {
+        await _refresh();
+      }
     } finally {
       if (mounted && query == _query) setState(() => _loading = false);
     }
@@ -535,7 +565,9 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
     final target = _draft;
     final account = _controller.activeProfile.id;
     final intent = _controller.connectionIntent;
-    if ((target.enabled || _sceneDraft && target.hasSelection) &&
+    // A country has no fixed configuration to prepare.
+    if (target.hasSelection &&
+        (target.enabled || _sceneDraft) &&
         !await (_sceneDraft
             ? _prepareSceneSelection(target)
             : _runNode('prepare', target.serverId, target.configSha256))) {
@@ -549,15 +581,11 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
       if (mounted) setState(() => _saving = false);
       return;
     }
-    final stored = _profile.vpnGate;
-    final selected = _profile.copyWith(
-      vpnGate: target.hasSelection
+    final base = _profile;
+    final choice = ChainExit.gate(
+      target.configured
           ? target
-          : stored.copyWith(enabled: target.enabled),
-      chainExit: ChainExitSettings(
-        enabled: target.enabled,
-        source: ChainSource.vpnGate,
-      ),
+          : base.vpnGate.copyWith(enabled: target.enabled),
     );
     if (_sceneDraft) {
       setState(() {
@@ -569,15 +597,28 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
       // The parent scene now owns this prepared reference until it is saved or
       // discarded. Releasing it while popping this subpage could collect the
       // chosen configuration before the scene transaction retains it.
-      final lease = _scenePreparedDraft ?? _borrowedReference(target);
+      final lease = target.hasSelection
+          ? _scenePreparedDraft ?? _borrowedReference(target)
+          : null;
       widget.onDraftGateLease?.call(lease);
       _scenePreparedDraft = null;
-      widget.onDraftSelected!(selected);
+      widget.onDraftSelected!(
+        base.copyWith(vpnGate: choice.gate, chainExit: choice.chain),
+      );
       return;
     }
+    if (!await confirmExitChoice(context, _controller, base, choice) ||
+        !mounted ||
+        intent != _controller.connectionIntent ||
+        !sameExitInputs(_controller.activeProfile, base)) {
+      if (mounted) setState(() => _saving = false);
+      return;
+    }
+    acknowledgeExitChoice(_controller, base, choice);
+    final change = exitChange(base, choice);
     final saved = await _controller.saveNetwork(
-      selected,
-      changedFields: ['vpn_gate', 'chain_exit'],
+      change.profile,
+      changedFields: change.fields,
     );
     if (!mounted) return;
     setState(() {
@@ -1232,6 +1273,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
       tcpSupported: controller.engineCapabilities?.vpnGateTcp ?? false,
       favoritesSupported:
           controller.engineCapabilities?.vpnGatePoolFavorites ?? false,
+      countrySupported: _countrySupported,
       networkMessage: controller.networkSettingsMessage,
       refreshingNetworkSettings: controller.networkSettings.refreshing,
     ),
@@ -1284,13 +1326,14 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
         nodeError: _nodeError,
         saveLabel: _sceneDraft ? strings.get('scenario_choose_exit') : null,
         blockedReason: _modeConflict ? strings.chain('l4') : null,
+        byCountry: _byCountry,
         onCancel: _cancelNode,
         onApply:
             _saving ||
                 _nodeOperation != null ||
                 !_sceneDraft && !_dirty ||
                 !_sceneDraft && snapshot.isTransitional ||
-                _draft.enabled && (!_draft.hasSelection || !supported) ||
+                _draft.enabled && (!_draft.configured || !supported) ||
                 _modeConflict
             ? null
             : _save,
@@ -1321,15 +1364,18 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
         }
       }
       final theme = Theme.of(context);
+      final byCountry = _byCountry;
       final slivers = <Widget>[
+        if (_countrySupported) SliverToBoxAdapter(child: _modeSwitch(strings)),
         SliverToBoxAdapter(
           child: FocusTraversalGroup(
             child: ContentSection(
               key: const ValueKey('chain-gate-directory'),
               title: strings.get('gate_servers'),
               gap: 12,
-              subtitle:
-                  '${strings.get('gate_source_metrics')} ${strings.get('gate_tcp_scope')}',
+              subtitle: byCountry
+                  ? strings.get('exit_gate_country_hint')
+                  : '${strings.get('gate_source_metrics')} ${strings.get('gate_tcp_scope')}',
               // Refresh belongs to the list it updates, beside its heading.
               trailing: TextButton.icon(
                 key: const ValueKey('vpn-gate-refresh'),
@@ -1389,6 +1435,9 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
                       danger: true,
                     ),
                   ),
+                if (byCountry)
+                  ..._countryHeader(strings)
+                else ...[
                 Wrap(
                   key: const ValueKey('vpn-gate-japan-presets'),
                   spacing: 8,
@@ -1526,9 +1575,10 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
                           unawaited(_load());
                         },
                 ),
+                ],
                 if (_loading || refreshing || _japanBusy)
                   const LinearProgressIndicator(minHeight: 2),
-                if (visibleServers.isEmpty && !_loading)
+                if (!byCountry && visibleServers.isEmpty && !_loading)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 24),
                     child: Text(
@@ -1545,6 +1595,9 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
             ),
           ),
         ),
+        if (byCountry)
+          SliverList.list(children: _countryRows(strings))
+        else
         SliverList.builder(
           itemCount: groupedItems.length,
           findChildIndexCallback: (key) =>
@@ -1568,6 +1621,7 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
           child: PanelStack(
             spacing: 28,
             children: [
+              if (!byCountry)
               Wrap(
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -1697,22 +1751,22 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
             : null,
         slivers: slivers,
       );
-      final refreshable = PageShortcut(
-        activator: const SingleActivator(LogicalKeyboardKey.f5),
-        onInvoke: _nodeOperation != null || _cancellingRefresh || refreshing
-            ? null
-            : () => unawaited(_refresh(manual: true)),
-        child: page,
-      );
+      final refreshable = page;
       return UnsavedChangesGuard(
         key: widget.leaveGuardKey,
         strings: strings,
         dirty: !_accepted && (_dirty || widget.otherPending),
         saving: _saving,
         child: RadioGroup<(String, String)>(
-          groupValue: (_draft.serverId, _draft.configSha256),
+          groupValue: _draft.country.isNotEmpty
+              ? (_countryRow, _draft.country)
+              : (_draft.serverId, _draft.configSha256),
           onChanged: (value) {
             if (value == null || _saving || _japanBusy || _nodeOperation != null) {
+              return;
+            }
+            if (value.$1 == _countryRow) {
+              _selectCountry(value.$2);
               return;
             }
             final server = _directory.servers
@@ -1748,6 +1802,128 @@ class _VpnGateChainEditorState extends State<VpnGateChainEditor>
         ],
       ),
     );
+  }
+
+  /// Country rows share the page's radio group with the server rows.
+  static const _countryRow = 'country';
+
+  Widget _modeSwitch(AppStrings strings) => Padding(
+    padding: const EdgeInsets.only(bottom: 20),
+    child: LayoutBuilder(
+      builder: (context, constraints) => SegmentedButton<bool>(
+        key: const ValueKey('vpn-gate-mode'),
+        direction:
+            constraints.maxWidth < 320 ||
+                MediaQuery.textScalerOf(context).scale(1) > 1.3
+            ? Axis.vertical
+            : Axis.horizontal,
+        showSelectedIcon: false,
+        segments: [
+          ButtonSegment(
+            value: true,
+            icon: const Icon(LucideIcons.mapPin, size: 18),
+            label: Text(strings.get('region_mode_smart')),
+          ),
+          ButtonSegment(
+            value: false,
+            icon: const Icon(LucideIcons.server, size: 18),
+            label: Text(strings.get('region_mode_manual')),
+          ),
+        ],
+        selected: {_byCountry},
+        onSelectionChanged: _saving
+            ? null
+            : (selection) => _showCountries(selection.first),
+      ),
+    ),
+  );
+
+  void _showCountries(bool countries) {
+    // Favorites carry no current test results to count.
+    final reload = countries && _favoritesOnly;
+    setState(() {
+      _countryView = countries;
+      if (reload) {
+        _favoritesOnly = false;
+        _offset = 0;
+      }
+    });
+    if (reload) unawaited(_load());
+  }
+
+  Map<String, int> get _countryCounts =>
+      ExitRegionSources.verifiedGateCountries(_directory);
+
+  List<Widget> _countryHeader(AppStrings strings) => [
+    if (_profile.dataPlane == DataPlaneMode.l4Proxy)
+      HintText(strings.get('gate_udp_l4')),
+    if (_countryCounts.length > 8)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: TextField(
+          key: const ValueKey('vpn-gate-country-search'),
+          controller: _search,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            isDense: true,
+            prefixIcon: const Icon(LucideIcons.search, size: 18),
+            hintText: strings.get('geo_search'),
+          ),
+        ),
+      ),
+  ];
+
+  List<Widget> _countryRows(AppStrings strings) {
+    final counts = _countryCounts;
+    final chosen = _draft.country;
+    final listed = ExitRegionSources.rankCountries(
+      strings,
+      counts,
+      query: _search.text,
+    );
+    if (listed.isEmpty && chosen.isEmpty) {
+      return [
+        if (!_loading && !_ownsRefresh && !_directory.refreshing)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Text(strings.get('gate_empty')),
+          ),
+      ];
+    }
+    return [
+      // A saved country stays visible after its nodes drop off the list.
+      if (chosen.isNotEmpty && !counts.containsKey(chosen))
+        _countryTile(strings, chosen, null),
+      for (final code in listed) _countryTile(strings, code, counts[code]),
+    ];
+  }
+
+  Widget _countryTile(AppStrings strings, String code, int? count) =>
+      RadioListTile<(String, String)>(
+        key: ValueKey('vpn-gate-country-$code'),
+        contentPadding: EdgeInsets.zero,
+        value: (_countryRow, code),
+        enabled: !_saving && _nodeOperation == null,
+        title: Row(
+          children: [
+            CountryFlag(countryCode: code),
+            const SizedBox(width: 10),
+            Expanded(child: Text(strings.countryName(code))),
+          ],
+        ),
+        subtitle: Text(
+          count == null
+              ? strings.get('region_none_now')
+              : strings.get('exit_nodes_count').replaceAll('{n}', '$count'),
+        ),
+      );
+
+  void _selectCountry(String code) {
+    if (_draft.country != code) unawaited(_releaseDraft());
+    setState(() {
+      _updateDraft(_draft.copyWith(enabled: true, country: code), null);
+      _saveError = null;
+    });
   }
 
   Widget _serverRow(VpnGateServer server, AppStrings strings) {

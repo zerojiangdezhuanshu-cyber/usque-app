@@ -21,6 +21,7 @@ abstract interface class InitialIdentityClient {
     UsqueProfile profile, {
     required String operationId,
     required IdentityProvisioningMethod method,
+    bool useP384 = false,
     bool resumeOnly = false,
     String? licenseKey,
     String? teamName,
@@ -173,93 +174,9 @@ String _displayName(Object? raw) {
       : '${String.fromCharCodes(name.runes.take(95))}…';
 }
 
-abstract interface class MacosKeychainClient {
-  Future<EngineSnapshot> connect(
-    UsqueProfile profile, {
-    bool background = false,
-  });
-  Future<InitialIdentityState> getInitialIdentityState(
-    String profileId, {
-    bool allowKeychainInteraction = false,
-  });
-}
-
 abstract interface class OnboardingPermissionsClient {
   Future<OnboardingPermissionState> getOnboardingPermissions();
   Future<OnboardingPermissionState> prepareOnboardingPermissions();
-}
-
-class LinuxServiceState {
-  const LinuxServiceState({
-    this.installed = false,
-    this.compatible = false,
-    this.canInstall = false,
-    this.canRepair = false,
-  });
-
-  factory LinuxServiceState.fromMap(Map<Object?, Object?> map) =>
-      LinuxServiceState(
-        installed: map['installed'] == true,
-        compatible: map['compatible'] == true,
-        canInstall: map['can_install'] == true,
-        canRepair: map['can_repair'] == true,
-      );
-
-  final bool installed;
-  final bool compatible;
-  final bool canInstall;
-  final bool canRepair;
-}
-
-abstract interface class LinuxServiceClient {
-  Future<LinuxServiceState> getLinuxServiceState();
-  Future<void> maintainLinuxService({required bool install});
-}
-
-enum MacosServiceAction { install, repair, recover, uninstall }
-
-class MacosServiceState {
-  const MacosServiceState({
-    this.installed = false,
-    this.compatible = false,
-    this.canMaintain = false,
-    this.recoveryPending = false,
-    this.protectionRetained = false,
-    this.cleanupConfirmed = false,
-    this.tunAvailable = false,
-    this.releaseApproved = false,
-    this.testTunBuild = false,
-    this.preflightPassed = false,
-    this.version = '',
-  });
-  factory MacosServiceState.fromMap(Map<Object?, Object?> map) =>
-      MacosServiceState(
-        installed: map['installed'] == true,
-        compatible: map['compatible'] == true,
-        canMaintain: map['canMaintain'] == true,
-        recoveryPending: map['recoveryPending'] == true,
-        protectionRetained: map['protectionRetained'] == true,
-        cleanupConfirmed: map['cleanupConfirmed'] == true,
-        tunAvailable: map['tunAvailable'] == true,
-        releaseApproved: map['releaseApproved'] == true,
-        testTunBuild: map['testTunBuild'] == true,
-        preflightPassed: map['preflightPassed'] == true,
-        version: map['version'] is String ? map['version']! as String : '',
-      );
-  final bool installed,
-      compatible,
-      canMaintain,
-      recoveryPending,
-      protectionRetained,
-      cleanupConfirmed;
-  final bool tunAvailable, releaseApproved, testTunBuild, preflightPassed;
-  final String version;
-}
-
-abstract interface class MacosServiceClient {
-  Future<MacosServiceState> getMacosServiceState();
-  Future<void> maintainMacosService(MacosServiceAction action);
-  Future<void> relaunchMacosAppAfterCleanup();
 }
 
 class EngineException implements Exception {
@@ -295,11 +212,6 @@ class EngineSnapshotEvent {
   final bool diagnosticsChanged;
   final NetworkSettingsState? networkSettings;
   final Map<String, Object?>? endpointSubscriptionProbeProgress;
-}
-
-/// Non-secret desktop startup data; identities still need full validation.
-abstract interface class StartupProfileClient {
-  Future<ProfileCatalog> readStartupProfiles();
 }
 
 /// Keeps an Android control owner alive for an explicit multi-step operation.
@@ -340,6 +252,7 @@ abstract interface class EngineClient {
   Future<void> provisionIdentity(
     UsqueProfile profile, {
     required IdentityProvisioningMethod method,
+    bool useP384 = false,
     String? licenseKey,
     String? teamName,
     String? callbackUri,
@@ -348,6 +261,7 @@ abstract interface class EngineClient {
   Future<ProfileCatalog> createProfileWithIdentity(
     UsqueProfile profile, {
     required IdentityProvisioningMethod method,
+    bool useP384 = false,
     String? licenseKey,
     String? teamName,
     String? callbackUri,
@@ -382,11 +296,7 @@ abstract interface class EngineClient {
 
   Future<void> setStartOnBoot(bool enabled);
 
-  Future<void> setCloseToTray(bool enabled);
-
   Future<void> setHideFromRecents(bool enabled);
-
-  Future<void> requestAddQuickSettingsTile();
 
   Future<PerAppProxySettings> perAppProxy();
 
@@ -420,22 +330,6 @@ abstract interface class EngineClient {
   Future<ConnectionTimeline> getConnectionTimeline();
 
   Future<String?> exportDiagnostics({String? diagnosticSessionId});
-
-  Future<UpdateCheckResult> checkForUpdates({bool manual = true});
-
-  Future<String> getUpdateCacheDirectory();
-
-  Future<void> verifyUpdatePackage({
-    required String path,
-    required String version,
-    required UpdatePackage package,
-  });
-
-  Future<void> installUpdatePackage({
-    required String path,
-    required String version,
-    required UpdatePackage package,
-  });
 
   Future<GeoRulesList> listGeoRules();
 
@@ -611,6 +505,7 @@ class MethodChannelEngineClient
     UsqueProfile profile, {
     required String operationId,
     required IdentityProvisioningMethod method,
+    bool useP384 = false,
     bool resumeOnly = false,
     String? licenseKey,
     String? teamName,
@@ -620,6 +515,7 @@ class MethodChannelEngineClient
       'operation_id': operationId,
       'profile_id': profile.id,
       'method': method.name,
+      if (useP384) 'use_p384': true,
       'resume_only': resumeOnly,
       'license_key': licenseKey,
       'team_name': teamName,
@@ -1070,15 +966,8 @@ class MethodChannelEngineClient
       _invoke<void>('setStartOnBoot', <String, Object>{'enabled': enabled});
 
   @override
-  Future<void> setCloseToTray(bool enabled) async {}
-
-  @override
   Future<void> setHideFromRecents(bool enabled) =>
       _invoke<void>('setHideFromRecents', <String, Object>{'enabled': enabled});
-
-  @override
-  Future<void> requestAddQuickSettingsTile() =>
-      _invoke<void>('requestAddQuickSettingsTile');
 
   @override
   Future<PerAppProxySettings> perAppProxy() async {
@@ -1139,6 +1028,7 @@ class MethodChannelEngineClient
   Future<void> provisionIdentity(
     UsqueProfile profile, {
     required IdentityProvisioningMethod method,
+    bool useP384 = false,
     String? licenseKey,
     String? teamName,
     String? callbackUri,
@@ -1146,6 +1036,7 @@ class MethodChannelEngineClient
     await _invoke<void>('provisionIdentity', <String, Object?>{
       'profile_id': profile.id,
       'method': method.name,
+      if (useP384) 'use_p384': true,
       'license_key': licenseKey,
       'team_name': teamName,
       'callback_uri': callbackUri,
@@ -1158,6 +1049,7 @@ class MethodChannelEngineClient
   Future<ProfileCatalog> createProfileWithIdentity(
     UsqueProfile profile, {
     required IdentityProvisioningMethod method,
+    bool useP384 = false,
     String? licenseKey,
     String? teamName,
     String? callbackUri,
@@ -1168,6 +1060,7 @@ class MethodChannelEngineClient
         <String, Object?>{
           'profile': profile.toMap(),
           'method': method.name,
+          if (useP384) 'use_p384': true,
           'license_key': licenseKey,
           'team_name': teamName,
           'callback_uri': callbackUri,
@@ -1333,49 +1226,6 @@ class MethodChannelEngineClient
       });
 
   @override
-  Future<UpdateCheckResult> checkForUpdates({bool manual = true}) async {
-    final result = await _invoke<Map<Object?, Object?>>(
-      'checkForUpdates',
-      <String, Object>{'manual': manual},
-    );
-    return UpdateCheckResult.fromMap(result ?? const <Object?, Object?>{});
-  }
-
-  @override
-  Future<String> getUpdateCacheDirectory() async {
-    final result = await _invoke<String>('getUpdateCacheDirectory');
-    if (result == null || result.isEmpty) {
-      throw const EngineException(
-        'UPDATE_STORAGE_UNAVAILABLE',
-        'The platform did not provide an update cache directory.',
-      );
-    }
-    return result;
-  }
-
-  @override
-  Future<void> verifyUpdatePackage({
-    required String path,
-    required String version,
-    required UpdatePackage package,
-  }) => _invoke<void>('verifyUpdatePackage', <String, Object>{
-    'path': path,
-    'version': version,
-    'package': package.toMap(),
-  });
-
-  @override
-  Future<void> installUpdatePackage({
-    required String path,
-    required String version,
-    required UpdatePackage package,
-  }) => _invoke<void>('installUpdatePackage', <String, Object>{
-    'path': path,
-    'version': version,
-    'package': package.toMap(),
-  });
-
-  @override
   Future<GeoRulesList> listGeoRules() async {
     final result = await _invoke<Map<Object?, Object?>>('listGeoRules');
     return _geoRulesListFromMap(result ?? const <Object?, Object?>{});
@@ -1527,6 +1377,8 @@ Map<String, ProfileIdentityStatus> _identityStatusesFromMap(
         orElse: () => IdentityProvider.consumer,
       ),
       organization: value['organization'] as String? ?? '',
+      assignedIpv4: value['assigned_ipv4'] as String? ?? '',
+      assignedIpv6: value['assigned_ipv6'] as String? ?? '',
       registeredEndpointIpv4:
           value['registered_endpoint_ipv4'] as String? ?? '',
       registeredEndpointIpv6:

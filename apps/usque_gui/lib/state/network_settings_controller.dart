@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/app_models.dart';
 import '../services/engine_client.dart';
+import 'exit_choice.dart';
 
 /// Owns the submission order and confirmed settings, never a page's draft.
 class NetworkSettingsController extends ChangeNotifier {
@@ -451,8 +452,12 @@ class NetworkSettingsController extends ChangeNotifier {
   UsqueProfile? confirmed,
 ) {
   final changesExit = fields.any(
-    (field) =>
-        field == 'chain_exit' || field == 'vpn_gate' || field == 'data_plane',
+    (field) => const [
+      'chain_exit',
+      'vpn_gate',
+      'exit_region',
+      'data_plane',
+    ].contains(field),
   );
   final changesDns = fields.contains('proxy.dns_mode');
   final current = confirmed ?? values;
@@ -486,8 +491,7 @@ class NetworkSettingsController extends ChangeNotifier {
   if (!changesExit ||
       changesDns ||
       target.proxy.dnsMode != ProxyDnsMode.edgeResolved ||
-      target.dataPlane == DataPlaneMode.l4Proxy ||
-      target.chainExit?.enabled == true && target.chainSource.isProxy) {
+      supportsEdgeDns(target)) {
     return (values: target, fields: fields);
   }
   target = target.copyWith(

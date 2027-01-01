@@ -309,12 +309,7 @@ void main() {
               scale: 2,
               home: Directionality(
                 textDirection:
-                    [
-                      LocalePreference.arabic,
-                      LocalePreference.persian,
-                    ].contains(locale)
-                    ? TextDirection.rtl
-                    : TextDirection.ltr,
+                    TextDirection.ltr,
                 child: Scaffold(
                   body: const SizedBox.expand(),
                   bottomNavigationBar: VpnGateSelectionBar(

@@ -3,7 +3,7 @@ package io.github.georgexie2333.usque
 /**
  * A missing control-service process proves that [UsqueVpnService] is not
  * running, so a passive read need not wait for a binding that cannot connect.
- * A running process proves nothing because the tile service shares it. Any
+ * A running process proves nothing because the cached :vpn process can outlive the service. Any
  * doubt reports the process as present, which keeps the ordinary bind deadline.
  */
 internal object ControlServiceProcess {

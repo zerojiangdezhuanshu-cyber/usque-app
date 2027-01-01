@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:usque/dev/preview_engine.dart';
-import 'package:usque/dev/preview_update_downloader.dart';
 import 'package:usque/models/app_models.dart';
 import 'package:usque/models/endpoint_subscriptions.dart';
 import 'package:usque/models/scenarios.dart';
@@ -14,8 +13,8 @@ import 'package:usque/screens/advanced_settings_screen.dart';
 import 'package:usque/screens/profiles_screen.dart' show AccountsScreen;
 import 'package:usque/screens/scenario_editor_screen.dart';
 import 'package:usque/screens/shell_screen.dart';
-import 'package:usque/services/control_codec.dart';
-import 'package:usque/services/desktop_engine_client.dart';
+import 'support/control_codec.dart';
+import 'support/desktop_engine_client.dart';
 import 'package:usque/services/engine_client.dart';
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/state/endpoint_subscriptions_controller.dart';
@@ -763,12 +762,12 @@ void main() {
         (
           size: const Size(390, 844),
           scale: 1.0,
-          locale: LocalePreference.persian,
+          locale: LocalePreference.japanese,
         ),
         (
           size: const Size(390, 844),
           scale: 2.0,
-          locale: LocalePreference.arabic,
+          locale: LocalePreference.korean,
         ),
       ]) {
         final engine = SubscriptionTestEngine();
@@ -1141,10 +1140,7 @@ void main() {
     'PreviewEngine subscription and probe lifecycle disposes cleanly without pending timers',
     (tester) async {
       final preview = PreviewEngine();
-      final app = AppController(
-        preview,
-        updateDownloader: PreviewUpdateDownloader(preview),
-      );
+      final app = AppController(preview);
       await app.initialize();
       app.selectSection(AppSection.profiles);
       app.setProfilesTab(ProfilesTab.subscriptions);

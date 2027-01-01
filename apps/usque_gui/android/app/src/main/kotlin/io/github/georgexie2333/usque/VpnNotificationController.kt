@@ -132,7 +132,7 @@ internal class VpnNotificationController(
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
         return builder
-            // The app's name everywhere else (launcher, tile) is ゼロ.
+            // The app's name everywhere else (launcher) is ゼロ.
             .setContentTitle("ゼロ")
             .setContentText(status)
             .setContentIntent(contentIntent)

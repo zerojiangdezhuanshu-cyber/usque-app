@@ -9,7 +9,6 @@ import 'package:usque/screens/profiles_screen.dart';
 import 'package:usque/screens/scenario_editor_screen.dart';
 import 'package:usque/services/engine_client.dart';
 import 'package:usque/state/app_controller.dart';
-import 'package:usque/widgets/tv_input_scope.dart';
 import 'package:usque/widgets/usque_dialog.dart';
 
 import 'scenarios_test.dart' show SceneEngine;
@@ -537,39 +536,6 @@ void main() {
     },
   );
 
-  testWidgets(
-    'TV can focus open and leave account management with the remote',
-    (tester) async {
-      final app = await _profiles(tester, SceneEngine());
-      final input = TvInputController(isTv: true);
-      addTearDown(input.dispose);
-      await tester.pumpWidget(
-        TvInputHost(controller: input, child: workflowHost(app)),
-      );
-      await tester.pumpAndSettle();
-      final link = find.text(app.strings.get('profiles_manage_accounts'));
-      final focus = Focus.of(tester.element(link));
-      focus.requestFocus();
-      await tester.pumpAndSettle();
-      expect(focus.hasFocus, isTrue);
-      await _key(tester, LogicalKeyboardKey.select);
-      expect(find.byType(AccountsPage), findsOneWidget);
-      final add = find.text(app.strings.get('new_profile'));
-      Focus.of(tester.element(add)).requestFocus();
-      await tester.pumpAndSettle();
-      await _key(tester, LogicalKeyboardKey.select);
-      expect(find.byType(UsqueDialog), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.byType(AccountsPage), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.text('Daily'), findsOneWidget);
-      expect(_manage, findsOneWidget);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
-  );
 
   testWidgets(
     'account rows mark only the confirmed live account and name Zero Trust teams',

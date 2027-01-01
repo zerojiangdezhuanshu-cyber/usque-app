@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:usque/core/app_strings.dart';
 import 'package:usque/core/chain_strings.dart';
 import 'package:usque/models/app_models.dart';
@@ -14,7 +15,6 @@ import 'package:usque/screens/profiles_hub_screen.dart';
 import 'package:usque/screens/profiles_screen.dart' show AccountsPage;
 import 'package:usque/screens/scenario_editor_screen.dart';
 import 'package:usque/services/engine_client.dart';
-import 'package:usque/services/platform_shell_bridge.dart';
 import 'package:usque/state/app_controller.dart';
 import 'package:usque/state/scenarios_controller.dart';
 import 'package:usque/widgets/common.dart';
@@ -22,51 +22,6 @@ import 'package:usque/widgets/usque_dialog.dart';
 
 import 'ui_workflow_test.dart'
     show WorkflowEngine, fieldWithLabel, pumpWorkflow, workflowHost;
-
-const _shellChannel = MethodChannel('io.github.georgexie2333.usque/engine');
-
-Future<Object?> nativeTrayCommand(WidgetTester tester, String command) {
-  final reply = Completer<Object?>();
-  const codec = StandardMethodCodec();
-  tester.binding.channelBuffers.push(
-    _shellChannel.name,
-    codec.encodeMethodCall(MethodCall('trayCommand', command)),
-    (value) {
-      try {
-        reply.complete(codec.decodeEnvelope(value!));
-      } on Object catch (error, stack) {
-        reply.completeError(error, stack);
-      }
-    },
-  );
-  return reply.future;
-}
-
-void attachNativeShell(
-  WidgetTester tester,
-  AppController app,
-  List<Map<Object?, Object?>> published,
-) {
-  app.initialized = true;
-  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-    _shellChannel,
-    (call) async {
-      if (call.method == 'getWindowVisibility') return true;
-      if (call.method == 'updateTrayState') {
-        published.add(Map<Object?, Object?>.from(call.arguments as Map));
-      }
-      return null;
-    },
-  );
-  final bridge = PlatformShellBridge(app);
-  addTearDown(() {
-    bridge.dispose();
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      _shellChannel,
-      null,
-    );
-  });
-}
 
 Map<String, Object?> fixture({
   String account = 'account-a',
@@ -523,332 +478,6 @@ void main() {
     expect(app.section, AppSection.home);
     expect(engine.sceneCalls.where((r) => r['action'] == 'activate'), isEmpty);
   });
-
-  Future<void> primaryKey(WidgetTester tester, LogicalKeyboardKey key) async {
-    final modifier = defaultTargetPlatform == TargetPlatform.macOS
-        ? LogicalKeyboardKey.metaLeft
-        : LogicalKeyboardKey.controlLeft;
-    await tester.sendKeyDownEvent(modifier);
-    await tester.sendKeyEvent(key);
-    await tester.sendKeyUpEvent(modifier);
-    await tester.pumpAndSettle();
-  }
-
-  testWidgets(
-    'macOS native Settings and Cmd navigation preserve unsaved scene edits',
-    (tester) async {
-      final engine = SceneEngine();
-      final app = await pumpWorkflow(
-        tester,
-        engine,
-        section: AppSection.profiles,
-      );
-      final published = <Map<Object?, Object?>>[];
-      attachNativeShell(tester, app, published);
-      app.engineCapabilities = await engine.getCapabilities();
-      await app.scenarios.refresh();
-      await tester.pumpAndSettle();
-      expect(app.nativeNetworkActionsAllowed, true);
-      await tester.tap(find.byKey(const ValueKey('scenario-create')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('scenario-name')),
-        'Keep my Mac scene',
-      );
-      await tester.pumpAndSettle();
-      expect(app.nativeNetworkActionsAllowed, false);
-      expect(published.last['connection_enabled'], false);
-      expect(published.last['outputs_enabled'], false);
-      final calls = List.of(engine.calls);
-      for (final command in ['toggle', 'toggleTunnel', 'toggleSystemProxy']) {
-        await nativeTrayCommand(tester, command);
-      }
-      expect(engine.calls, calls);
-      expect(engine.writes, 0);
-      app.setUiVisible(false);
-      expect(app.nativeNetworkActionsAllowed, false);
-      app.setUiVisible(true);
-      app.requestSettingsNavigation();
-      await tester.pumpAndSettle();
-      expect(
-        find.text(app.strings.get('scenario_discard_title')),
-        findsOneWidget,
-      );
-      expect(
-        find.text(app.strings.get('scenario_discard_body')),
-        findsOneWidget,
-      );
-      await primaryKey(tester, LogicalKeyboardKey.digit1);
-      await primaryKey(tester, LogicalKeyboardKey.keyS);
-      expect(app.section, AppSection.profiles);
-      expect(engine.sceneCalls.where((r) => r['action'] == 'save'), isEmpty);
-      await tester.tap(find.text(app.strings.get('keep_editing')));
-      await tester.pumpAndSettle();
-      expect(find.text('Keep my Mac scene'), findsOneWidget);
-      await primaryKey(tester, LogicalKeyboardKey.comma);
-      await tester.tap(find.text(app.strings.get('discard_changes')));
-      await tester.pumpAndSettle();
-      expect(app.section, AppSection.settings);
-      expect(app.nativeNetworkActionsAllowed, true);
-      expect(published.last['connection_enabled'], true);
-      expect(
-        find.byType(ScenarioEditorScreen, skipOffstage: false),
-        findsNothing,
-      );
-      expect(engine.sceneCalls.where((r) => r['action'] == 'save'), isEmpty);
-      expect(engine.writes, 0);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
-  );
-
-  testWidgets(
-    'macOS scene preview requires confirmation and blocks shell menu and keys',
-    (tester) async {
-      final engine = SceneEngine();
-      final app = await pumpWorkflow(
-        tester,
-        engine,
-        section: AppSection.profiles,
-      );
-      final published = <Map<Object?, Object?>>[];
-      attachNativeShell(tester, app, published);
-      app.engineCapabilities = await engine.getCapabilities();
-      await app.scenarios.refresh();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('scenario-use-scene-a')));
-      await tester.pumpAndSettle();
-      expect(app.nativeNetworkActionsAllowed, false);
-      expect(published.last['connection_enabled'], false);
-      final calls = List.of(engine.calls);
-      for (final command in ['toggle', 'toggleTunnel', 'toggleSystemProxy']) {
-        await nativeTrayCommand(tester, command);
-      }
-      expect(engine.calls, calls);
-      expect(
-        find.byKey(const ValueKey('scenario-confirm-use')),
-        findsOneWidget,
-      );
-      expect(
-        engine.sceneCalls.where((r) => r['action'] == 'activate'),
-        isEmpty,
-      );
-      await primaryKey(tester, LogicalKeyboardKey.digit1);
-      await primaryKey(tester, LogicalKeyboardKey.comma);
-      app.requestSettingsNavigation();
-      await tester.pumpAndSettle();
-      expect(app.section, AppSection.profiles);
-      expect(
-        find.byKey(const ValueKey('scenario-confirm-use')),
-        findsOneWidget,
-      );
-      await tester.tap(find.byKey(const ValueKey('scenario-confirm-use')));
-      await tester.pumpAndSettle();
-      expect(app.nativeNetworkActionsAllowed, true);
-      expect(published.last['connection_enabled'], true);
-      expect(
-        engine.sceneCalls.where((r) => r['action'] == 'activate'),
-        hasLength(1),
-      );
-      expect(engine.writes, 0);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
-  );
-
-  testWidgets(
-    'primary+2 opens scenes while home account and scene entries select their pages',
-    (tester) async {
-      final engine = SceneEngine();
-      final app = await pumpWorkflow(tester, engine, section: AppSection.home);
-      app.engineCapabilities = await engine.getCapabilities();
-      await app.scenarios.refresh();
-      await tester.pumpAndSettle();
-      await primaryKey(tester, LogicalKeyboardKey.digit2);
-      expect(app.section, AppSection.profiles);
-      expect(find.byType(AccountsPage), findsNothing);
-      expect(find.text('Daily'), findsOneWidget);
-      await primaryKey(tester, LogicalKeyboardKey.digit1);
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(const ValueKey('home-active-account')),
-          matching: find.byType(Text),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(AccountsPage), findsOneWidget);
-      expect(find.text(app.strings.get('new_profile')), findsOneWidget);
-      await primaryKey(tester, LogicalKeyboardKey.digit1);
-      final sceneLink = find.byKey(const ValueKey('home-scene-link'));
-      await tester.ensureVisible(sceneLink);
-      await tester.tap(sceneLink);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('home-scene-manage')));
-      await tester.pumpAndSettle();
-      expect(app.section, AppSection.profiles);
-      expect(find.byType(AccountsPage), findsNothing);
-      expect(find.text('Daily'), findsOneWidget);
-    },
-    variant: TargetPlatformVariant({
-      TargetPlatform.windows,
-      TargetPlatform.macOS,
-    }),
-  );
-
-  testWidgets(
-    'primary+S saves the visible scene draft once without applying live settings',
-    (tester) async {
-      final engine = SceneEngine();
-      final app = await pumpWorkflow(
-        tester,
-        engine,
-        section: AppSection.profiles,
-      );
-      app.engineCapabilities = await engine.getCapabilities();
-      await app.scenarios.refresh();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('scenario-create')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('scenario-name')),
-        'Work',
-      );
-      await tester.pumpAndSettle();
-      await primaryKey(tester, LogicalKeyboardKey.keyS);
-      final saves = engine.sceneCalls.where(
-        (request) => request['action'] == 'save',
-      );
-      expect(saves, hasLength(1));
-      expect(saves.single['name'], 'Work');
-      expect(engine.writes, 0);
-      expect(
-        engine.sceneCalls.where((request) => request['action'] == 'activate'),
-        isEmpty,
-      );
-      await primaryKey(tester, LogicalKeyboardKey.keyS);
-      expect(saves, hasLength(1));
-    },
-    variant: TargetPlatformVariant({
-      TargetPlatform.windows,
-      TargetPlatform.macOS,
-    }),
-  );
-
-  testWidgets(
-    'desktop rail departure keeps a scene draft until the discard choice',
-    (tester) async {
-      final engine = SceneEngine();
-      final app = await pumpWorkflow(
-        tester,
-        engine,
-        section: AppSection.profiles,
-      );
-      app.engineCapabilities = await engine.getCapabilities();
-      await app.scenarios.refresh();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('scenario-create')));
-      await tester.pumpAndSettle();
-      final name = find.byKey(const ValueKey('scenario-name'));
-      await tester.enterText(name, 'Keep this draft');
-      await tester.pumpAndSettle();
-      final home = find.descendant(
-        of: find.byType(NavigationRail),
-        matching: find.text(app.strings.get('nav_home')),
-      );
-      await tester.tap(home);
-      await tester.pumpAndSettle();
-      expect(app.section, AppSection.profiles);
-      expect(
-        find.text(app.strings.get('scenario_discard_title')),
-        findsOneWidget,
-      );
-      await tester.tap(find.text(app.strings.get('keep_editing')));
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<TextFormField>(name).controller!.text,
-        'Keep this draft',
-      );
-      await tester.tap(home);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(app.strings.get('discard_changes')));
-      await tester.pumpAndSettle();
-      expect(app.section, AppSection.home);
-      expect(
-        find.byType(ScenarioEditorScreen, skipOffstage: false),
-        findsNothing,
-      );
-      expect(engine.writes, 0);
-      expect(
-        engine.sceneCalls.where((request) => request['action'] == 'save'),
-        isEmpty,
-      );
-    },
-    variant: TargetPlatformVariant({
-      TargetPlatform.windows,
-      TargetPlatform.macOS,
-    }),
-  );
-
-  testWidgets(
-    'TV D-pad reaches scene use and confirms its preview before activation',
-    (tester) async {
-      final engine = SceneEngine();
-      final app = await pumpWorkflow(
-        tester,
-        engine,
-        section: AppSection.profiles,
-        size: const Size(1280, 720),
-      );
-      app.engineCapabilities = await engine.getCapabilities();
-      await app.scenarios.refresh();
-      await tester.pumpAndSettle();
-      // The row is the use action; the D-pad moves on to its menu.
-      final useLabel = find.descendant(
-        of: find.byKey(const ValueKey('scenario-use-scene-a')),
-        matching: find.text('Daily'),
-      );
-      Focus.of(tester.element(useLabel)).requestFocus();
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.pumpAndSettle();
-      expect(
-        Focus.of(
-          tester.element(
-            find.descendant(
-              of: find.byKey(const ValueKey('scenario-menu-scene-a')),
-              matching: find.byType(Icon),
-            ),
-          ),
-        ).hasPrimaryFocus,
-        true,
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-      await tester.pumpAndSettle();
-      expect(Focus.of(tester.element(useLabel)).hasPrimaryFocus, true);
-      await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('scenario-confirm-use')),
-        findsOneWidget,
-      );
-      expect(
-        engine.sceneCalls.where((request) => request['action'] == 'activate'),
-        isEmpty,
-      );
-      final confirmLabel = find.descendant(
-        of: find.byKey(const ValueKey('scenario-confirm-use')),
-        matching: find.byType(Text),
-      );
-      Focus.of(tester.element(confirmLabel)).requestFocus();
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);
-      await tester.pumpAndSettle();
-      expect(
-        engine.sceneCalls.where((request) => request['action'] == 'activate'),
-        hasLength(1),
-      );
-      expect(tester.takeException(), isNull);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
-  );
 
   test(
     'native account deletion refreshes the scene account after metadata readback',
@@ -1322,6 +951,55 @@ void main() {
     expect(await pending, isNull);
     expect(c.catalog, isNull);
   });
+
+  testWidgets(
+    'only confirming the first Smart scene acknowledges its sources',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final engine = SceneEngine()..previewFields = ['exit_region'];
+      engine.entries.single['settings'] = ScenarioSettings.fromProfile(
+        UsqueProfile.defaultProfile().copyWith(
+          exitRegion: const ExitRegionSettings(country: 'JP'),
+        ),
+      ).toMap();
+      final app = await pumpWorkflow(
+        tester,
+        engine,
+        section: AppSection.profiles,
+      );
+      app.engineCapabilities = const EngineCapabilities(
+        connectionScenarios: true,
+        networkSettingsApplication: true,
+        exitRegion: true,
+      );
+      await app.scenarios.refresh();
+      await tester.pumpAndSettle();
+      final use = find.byKey(const ValueKey('scenario-use-scene-a'));
+      await tester.tap(use);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(app.strings.get('region_privacy')),
+        findsOneWidget,
+      );
+      // The same unfolded explanation as the first quick choice.
+      expect(
+        find.byKey(const ValueKey('region-explainer-details')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(app.strings.get('cancel')).last);
+      await tester.pumpAndSettle();
+      expect(app.regionNoticeSeen, isFalse);
+      await tester.tap(use);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('scenario-confirm-use')));
+      await tester.pumpAndSettle();
+      expect(app.regionNoticeSeen, isTrue);
+      expect(
+        engine.sceneCalls.where((r) => r['action'] == 'activate'),
+        hasLength(1),
+      );
+    },
+  );
 
   testWidgets(
     'Profiles keeps account management available after one native scene activation',
@@ -1836,6 +1514,36 @@ void main() {
     },
   );
 
+  testWidgets(
+    'scene notification is dismissible without undo and never covers another page',
+    (tester) async {
+      final engine = SceneEngine()
+        ..previewExtra = {'apply_kind': 'select'}
+        ..extraState = {'can_restore': true};
+      final app = await pumpWorkflow(
+        tester,
+        engine,
+        section: AppSection.profiles,
+      );
+      app.engineCapabilities = await engine.getCapabilities();
+      await app.scenarios.refresh();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Daily'));
+      await tester.pumpAndSettle();
+      final notice = tester.widget<SnackBar>(find.byType(SnackBar));
+      expect(notice.showCloseIcon, isTrue);
+      expect(notice.persist, isFalse);
+      app.selectSection(AppSection.proxy);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      expect(
+        engine.sceneCalls.where((r) => r['action'] == 'preview_restore'),
+        isEmpty,
+      );
+      expect(app.scenarios.catalog!.selectedId, 'scene-a');
+    },
+  );
+
   for (final review in <Map<String, Object?>>[
     {'account_changed': true},
     {'kill_switch_output_removed': true},
@@ -2042,13 +1750,9 @@ void main() {
     ]) {
       expect(fact(locale), 'A：B', reason: locale.name);
     }
-    expect(fact(LocalePreference.french), 'A : B');
     for (final locale in [
       LocalePreference.english,
-      LocalePreference.german,
       LocalePreference.korean,
-      LocalePreference.persian,
-      LocalePreference.arabic,
     ]) {
       expect(fact(locale), 'A: B', reason: locale.name);
     }

@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import '../models/diagnostics_models.dart';
 import '../state/app_controller.dart';
 import '../widgets/common.dart';
-import '../widgets/desktop_shortcuts.dart';
 import '../widgets/diagnostics/diagnostic_export_panel.dart';
 import '../widgets/diagnostics/diagnostic_results.dart';
 import '../widgets/diagnostics/diagnostic_run_panel.dart';
@@ -77,16 +76,9 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
     super.dispose();
   }
 
-  void _refreshTimeline() {
-    final diagnostics = controller.diagnostics;
-    if (!diagnostics.timelineLoading) unawaited(diagnostics.loadTimeline());
-  }
 
   @override
-  Widget build(BuildContext context) => PageShortcut(
-    activator: const SingleActivator(LogicalKeyboardKey.f5),
-    onInvoke: _refreshTimeline,
-    child: ListenableSelector(
+  Widget build(BuildContext context) => ListenableSelector(
       listenables: <Listenable>[controller, controller.diagnostics],
       selector: () => (
         catalog: controller.strings.catalogId,
@@ -147,7 +139,6 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
           ),
         );
       },
-    ),
   );
 }
 

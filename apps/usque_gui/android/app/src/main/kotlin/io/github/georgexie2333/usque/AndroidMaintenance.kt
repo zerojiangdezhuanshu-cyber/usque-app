@@ -14,58 +14,10 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 internal object AndroidMaintenance {
+    // Retained only so clear-all can erase state left by older builds that
+    // still had in-app update checks.
     private const val UPDATE_PREFERENCES = "usque_update_state_v1"
-    private const val MAX_UPDATE_RESULT_BYTES = 16 * 1024
     private const val MAX_DIAGNOSTIC_BUNDLE_BYTES = 8 * 1024 * 1024
-    private const val RELEASE_URL_PREFIX =
-        "https://github.com/zerojiangdezhuanshu-cyber/usque-app/releases/"
-    private const val RELEASE_DOWNLOAD_PREFIX =
-        "https://github.com/zerojiangdezhuanshu-cyber/usque-app/releases/download/"
-    private const val MAX_UPDATE_PACKAGE_BYTES = 512L * 1024L * 1024L
-    private val UPDATE_SHA256 = Regex("^[0-9a-f]{64}$")
-    private val UPDATE_VARIANTS = setOf("arm64-v8a", "x86_64", "armeabi-v7a")
-
-    // JNI throws only fixed codes. Never forward arbitrary exception text to UI.
-    fun updateCheckErrorCode(error: Exception): String =
-        when (val code = error.message) {
-            "UPDATE_CHECK_NETWORK",
-            "UPDATE_CHECK_RATE_LIMITED",
-            "UPDATE_CHECK_UNAVAILABLE",
-            "UPDATE_CHECK_RESPONSE_TOO_LARGE",
-            "UPDATE_CHECK_INVALID_RESPONSE",
-            -> code
-
-            else -> "UPDATE_CHECK_FAILED"
-        }
-
-    @Suppress("UNUSED_PARAMETER")
-    fun checkForUpdates(
-        context: Context,
-        manual: Boolean,
-    ): Map<String, Any?> {
-        // `manual` remains part of the MethodChannel contract, but every call
-        // is live now. Clear the obsolete 24-hour cache left by older builds.
-        cleanupLegacyUpdateState(context)
-        val response =
-            NativeEngine.checkForUpdates()
-                ?: throw IOException("The Rust update checker is unavailable.")
-        if (response.toByteArray(Charsets.UTF_8).size > MAX_UPDATE_RESULT_BYTES) {
-            throw IOException("The update result exceeded the Android safety limit.")
-        }
-        return parseUpdateResult(response)
-    }
-
-    fun cleanupLegacyUpdateState(context: Context) {
-        // Runs on the main thread in MainActivity.onCreate. The legacy
-        // file is empty on every launch after the first, so skip the
-        // write entirely then; when there is something to clear,
-        // apply() updates the in-memory map synchronously (same-process
-        // readers see it gone) without blocking launch on a disk commit.
-        val preferences =
-            context.getSharedPreferences(UPDATE_PREFERENCES, Context.MODE_PRIVATE)
-        if (preferences.all.isEmpty()) return
-        preferences.edit { clear() }
-    }
 
     fun writeDiagnostics(
         context: Context,
@@ -310,7 +262,7 @@ internal object AndroidMaintenance {
                 .clear()
                 .commit(),
         ) {
-            "Android update state could not be cleared"
+            "Legacy local state could not be cleared"
         }
         check(AndroidLocaleController.clear(context)) {
             "Android locale state could not be cleared"
@@ -318,55 +270,6 @@ internal object AndroidMaintenance {
         AndroidLogStore.clearPersisted(context)
         FlagSvgCache(context).clear()
         AndroidPolicyStore.clear(context)
-    }
-
-    internal fun parseUpdateResult(json: String): Map<String, Any?> {
-        val value = JSONObject(json)
-        val available = value.optBoolean("available", false)
-        val version = value.optString("version").takeIf { it.length in 1..64 }
-        val releaseUrl =
-            value
-                .optString("release_url")
-                .takeIf { it.length <= 512 && it.startsWith(RELEASE_URL_PREFIX) }
-        if (available && (version == null || releaseUrl == null)) {
-            throw IOException("The Rust update checker returned an invalid release.")
-        }
-        val updatePackage =
-            value.optJSONObject("package")?.let { packageValue ->
-                val name = packageValue.optString("name")
-                val downloadUrl = packageValue.optString("download_url")
-                val size = packageValue.optLong("size", 0L)
-                val sha256 = packageValue.optString("sha256").lowercase()
-                val platform = packageValue.optString("platform")
-                val variant = packageValue.optString("variant")
-                val expectedUrl = "$RELEASE_DOWNLOAD_PREFIX$version/$name"
-                if (
-                    name.isEmpty() ||
-                    name.length > 160 ||
-                    downloadUrl != expectedUrl ||
-                    size !in 1..MAX_UPDATE_PACKAGE_BYTES ||
-                    !UPDATE_SHA256.matches(sha256) ||
-                    platform != "android" ||
-                    variant !in UPDATE_VARIANTS ||
-                    name != "mono-$version-android-$variant.apk"
-                ) {
-                    throw IOException("The Rust update checker returned an invalid Android package.")
-                }
-                mapOf(
-                    "name" to name,
-                    "download_url" to downloadUrl,
-                    "size" to size,
-                    "sha256" to sha256,
-                    "platform" to platform,
-                    "variant" to variant,
-                )
-            }
-        return mapOf(
-            "available" to available,
-            "version" to version,
-            "release_url" to releaseUrl,
-            "package" to updatePackage,
-        )
     }
 
     internal fun sanitizeDiagnosticSession(
@@ -541,6 +444,10 @@ internal object AndroidMaintenance {
         val metrics = JSONObject()
         if (includeLiveTimestamps) {
             metrics.put("current_smoothed_rtt_known", metricsSource["current_smoothed_rtt_known"] == true)
+            val group = metricsSource["last_key_exchange"] as? String
+            if (group in setOf("X25519MLKEM768", "X25519", "P-256", "P-384", "P-521")) {
+                metrics.put("last_key_exchange", group)
+            }
         }
         for (key in DURATION_METRICS) {
             (metricsSource[key] as? Number)?.let { value ->
