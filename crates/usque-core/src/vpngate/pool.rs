@@ -442,14 +442,16 @@ impl CatalogueStore {
             .unwrap_or_default())
     }
 
-    /// No local pool means the user has not downloaded the public list yet.
-    /// Only an existing pool can trigger a subsequent automatic refresh.
+    /// No local pool seeds the bundled snapshot first, so a fresh install
+    /// still triggers the automatic directory refresh through the carrier
+    /// instead of failing instantly with no sources. Bundled nodes are
+    /// stale by the verified-freshness rule and never used directly.
     pub fn cached_region_candidates(
         &self,
         country: &str,
         excluded: &HashSet<String>,
     ) -> Result<Option<Vec<ServerSummary>>, DirectoryError> {
-        let Some((pool, ..)) = self.load_pool()? else {
+        let Some((pool, ..)) = self.pool_or_bundled() else {
             return Ok(None);
         };
         select_region_nodes(

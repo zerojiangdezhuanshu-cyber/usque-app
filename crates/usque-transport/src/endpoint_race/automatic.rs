@@ -20,6 +20,9 @@ struct RaceScope {
     slots: Arc<tokio::sync::Semaphore>,
     cancellation: CancellationToken,
     strict: bool,
+    /// Dialing the regional carrier through a helper: nested-path
+    /// handshakes get the relay budget, matching the H3 layer.
+    relay: bool,
 }
 
 pub(crate) async fn race_automatic<T, F, Fut>(
@@ -36,6 +39,7 @@ where
     Fut: Future<Output = Result<T, TransportError>> + Send + 'static,
 {
     let strict = region.is_some();
+    let relay = profile.active_region().is_some();
     let cancellation = region
         .as_ref()
         .map_or_else(CancellationToken::new, CancellationToken::child_token);
@@ -48,6 +52,7 @@ where
                 slots,
                 cancellation: cancellation.clone(),
                 strict,
+                relay,
             },
             connect,
         ))),
@@ -152,6 +157,7 @@ async fn run<T, F, Fut>(
         slots,
         cancellation,
         strict,
+        relay,
     }: RaceScope,
     connect: F,
 ) -> Result<T, TransportError>
@@ -271,7 +277,11 @@ where
                 let mut operation =
                     tokio::spawn(connect(transport, target.endpoint, token.clone()));
                 let limit = if lane == 0 {
-                    Duration::from_secs(8)
+                    if relay {
+                        Duration::from_secs(20)
+                    } else {
+                        Duration::from_secs(8)
+                    }
                 } else {
                     usque_core::endpoints::AUTOMATIC_H2_BATCH_TIMEOUT
                 };

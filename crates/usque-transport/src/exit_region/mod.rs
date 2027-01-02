@@ -244,7 +244,7 @@ impl Round {
             } else {
                 2
             },
-            slice: Duration::from_secs(if automatic { 40 } else { 60 }),
+            slice: Duration::from_secs(if automatic { 60 } else { 90 }),
         }
     }
 

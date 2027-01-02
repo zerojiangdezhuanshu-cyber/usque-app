@@ -280,33 +280,33 @@ async fn manual_helper_denies_self_reference_and_private_route_conflicts() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn one_deadline_covers_the_fifth_attempt_and_only_a_new_round_resets_it() {
+async fn one_deadline_covers_the_last_attempt_and_only_a_new_round_resets_it() {
     let mut automatic = Round::new(true, 0);
     let start = Instant::now();
-    for _ in 0..4 {
+    for _ in 0..7 {
         assert!(automatic.next_deadline().unwrap().is_some());
         tokio::time::advance(Duration::from_secs(29)).await;
     }
     assert_eq!(
         automatic.next_deadline(),
-        Ok(Some(start + Duration::from_secs(120)))
+        Ok(Some(start + Duration::from_secs(240)))
     );
     assert_eq!(automatic.next_deadline(), Ok(None));
     let mut manual = Round::new(false, 0);
-    tokio::time::advance(Duration::from_secs(4)).await;
+    tokio::time::advance(Duration::from_secs(40)).await;
     assert_eq!(automatic.next_deadline(), Err(RegionError::Timeout));
     assert!(manual.next_deadline().unwrap().is_some());
     assert!(manual.next_deadline().unwrap().is_some());
     assert_eq!(manual.next_deadline(), Ok(None));
     let mut interrupted = Round::new(true, 0);
     assert!(interrupted.next_deadline().unwrap().is_some());
-    tokio::time::advance(Duration::from_secs(120)).await;
+    tokio::time::advance(Duration::from_secs(240)).await;
     assert_eq!(interrupted.next_deadline(), Err(RegionError::Timeout));
 }
 
 #[tokio::test]
 async fn helpers_that_led_elsewhere_use_up_the_round_and_end_it() {
-    let mut round = Round::new(true, 3);
+    let mut round = Round::new(true, MAX_NODES - 2);
     assert!(round.next_deadline().unwrap().is_some());
     assert!(round.next_deadline().unwrap().is_some());
     assert_eq!(round.next_deadline(), Ok(None));

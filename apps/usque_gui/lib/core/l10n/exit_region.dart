@@ -11,7 +11,7 @@ const kExitRegionCatalogs = <String, Map<String, String>>{
     'region_helper': "Temporary server",
     'region_manual': "Choose server",
     'region_automatic':
-        "Tries available built-in IPv6, Proton VPN and VPN Gate servers in parallel and uses the first connection that is ready. Up to 5 servers in 120 seconds.",
+        "Tries available built-in IPv6, Proton VPN and VPN Gate servers in parallel and uses the first connection that is ready. Up to 8 servers in 240 seconds.",
     'region_direct': "Connect directly to this server",
     'region_direct_warning':
         "The server can see your network address. Leave this off to connect through MASQUE.",
@@ -89,7 +89,7 @@ const kExitRegionCatalogs = <String, Map<String, String>>{
     'region_helper': "辅助节点",
     'region_manual': "手动指定",
     'region_automatic':
-        "同时尝试可用的内置 IPv6、Proton VPN 和 VPN Gate 辅助节点，使用最先就绪的连接。每轮最多 5 个节点，最长 120 秒。",
+        "同时尝试可用的内置 IPv6、Proton VPN 和 VPN Gate 辅助节点，使用最先就绪的连接。每轮最多 8 个节点，最长 240 秒。",
     'region_direct': "直连此节点",
     'region_direct_warning': "直连时节点能看到本机网络地址。关闭此项可通过 MASQUE 连接。",
     'region_socks': "SOCKS5 需要支持 UDP。本机代理可填写 localhost。SOCKS5 密码以明文发送。",
@@ -154,7 +154,7 @@ const kExitRegionCatalogs = <String, Map<String, String>>{
     'region_helper': "輔助節點",
     'region_manual': "手動指定",
     'region_automatic':
-        "同時嘗試可用的內建 IPv6、Proton VPN 和 VPN Gate 輔助節點，使用最先就緒的連線。每輪最多 5 個節點，最長 120 秒。",
+        "同時嘗試可用的內建 IPv6、Proton VPN 和 VPN Gate 輔助節點，使用最先就緒的連線。每輪最多 8 個節點，最長 240 秒。",
     'region_direct': "直接連線至此節點",
     'region_direct_warning': '直接連線時，節點能看到你的網路位址。關閉此選項可透過 MASQUE 連線。',
     'region_socks': "SOCKS5 需支援 UDP。本機代理可填寫 localhost。SOCKS5 密碼以明文傳送。",
@@ -219,7 +219,7 @@ const kExitRegionCatalogs = <String, Map<String, String>>{
     'region_helper': "輔助節點",
     'region_manual': "手動指定",
     'region_automatic':
-        "同時嘗試可用的內置 IPv6、Proton VPN 和 VPN Gate 輔助節點，使用最先就緒的連線。每輪最多 5 個節點，最長 120 秒。",
+        "同時嘗試可用的內置 IPv6、Proton VPN 和 VPN Gate 輔助節點，使用最先就緒的連線。每輪最多 8 個節點，最長 240 秒。",
     'region_direct': "直接連接此節點",
     'region_direct_warning': '直接連線時節點可看到你的網絡地址。關閉此選項可經 MASQUE 連線。',
     'region_socks': "SOCKS5 須支援 UDP。本機代理可填寫 localhost。SOCKS5 密碼以明文傳送。",
@@ -284,7 +284,7 @@ const kExitRegionCatalogs = <String, Map<String, String>>{
     'region_helper': "一時サーバー",
     'region_manual': "手動で選択",
     'region_automatic':
-        "利用可能な内蔵 IPv6、Proton VPN、VPN Gate の一時サーバーを同時に試し、最初に準備できた接続を使います。120 秒以内に最大 5 台を試します。",
+        "利用可能な内蔵 IPv6、Proton VPN、VPN Gate の一時サーバーを同時に試し、最初に準備できた接続を使います。240 秒以内に最大 8 台を試します。",
     'region_direct': "このサーバーに直接接続",
     'region_direct_warning':
         "直接接続するとサーバーにネットワークアドレスが伝わります。オフにすると MASQUE を経由します。",
@@ -355,7 +355,7 @@ const kExitRegionCatalogs = <String, Map<String, String>>{
     'region_helper': "임시 서버",
     'region_manual': "수동 선택",
     'region_automatic':
-        "사용 가능한 내장 IPv6, Proton VPN, VPN Gate 임시 서버를 동시에 시도하고 가장 먼저 준비된 연결을 사용합니다. 120초 이내에 최대 5개 서버를 시도합니다.",
+        "사용 가능한 내장 IPv6, Proton VPN, VPN Gate 임시 서버를 동시에 시도하고 가장 먼저 준비된 연결을 사용합니다. 240초 이내에 최대 8개 서버를 시도합니다.",
     'region_direct': "이 서버에 직접 연결",
     'region_direct_warning': "직접 연결하면 서버에 네트워크 주소가 노출됩니다. 끄면 MASQUE를 사용합니다.",
     'region_socks':

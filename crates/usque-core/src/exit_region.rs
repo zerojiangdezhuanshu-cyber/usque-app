@@ -8,8 +8,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const MAX_NODES: usize = 5;
-pub const ROUND_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+pub const MAX_NODES: usize = 8;
+pub const ROUND_LIMIT: std::time::Duration = std::time::Duration::from_secs(240);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

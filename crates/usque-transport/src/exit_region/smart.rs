@@ -29,6 +29,16 @@ impl Source {
     }
 }
 
+/// Interleave candidates into at most `lanes` parallel helper lanes.
+fn split_lanes<T>(nodes: Vec<T>, lanes: usize) -> Vec<Vec<T>> {
+    let lanes = lanes.min(nodes.len()).max(1);
+    let mut out: Vec<Vec<T>> = (0..lanes).map(|_| Vec::new()).collect();
+    for (index, node) in nodes.into_iter().enumerate() {
+        out[index % lanes].push(node);
+    }
+    out
+}
+
 pub(super) async fn connect(
     profile: &Profile,
     identity: &MasqueTlsIdentity,
@@ -64,15 +74,31 @@ pub(super) async fn connect(
         if let Some(accounts) = accounts {
             match accounts.candidates(&country, &excluded) {
                 Ok(nodes) if !nodes.is_empty() => {
-                    sources.push(Source::Proton(accounts, nodes.into_iter()))
+                    // Two helper lanes in parallel: one slow/dead helper
+                    // must not serialize the whole round behind it.
+                    for lane in split_lanes(nodes, 2) {
+                        sources.push(Source::Proton(accounts.clone(), lane.into_iter()));
+                    }
                 }
                 Err(_) => unavailable = true,
                 _ => {}
             }
         }
         match pool.cached_region_candidates(&country, &excluded) {
+            Ok(Some(nodes)) if nodes.is_empty() => {
+                // One lane only: it refreshes the directory through A
+                // and then dials; parallel refreshes would duplicate it.
+                sources.push(Source::Gate(None));
+            }
             Ok(Some(nodes)) => {
-                sources.push(Source::Gate((!nodes.is_empty()).then(|| nodes.into_iter())))
+                // Up to three helpers race in parallel, interleaved so
+                // each lane holds a spread of the ranking; a lane that
+                // fails advances to its next node while siblings keep
+                // dialing. First admitted carrier wins, the rest are
+                // cancelled and cleaned up by the race owner.
+                for lane in split_lanes(nodes, 3) {
+                    sources.push(Source::Gate(Some(lane.into_iter())));
+                }
             }
             Err(_) => unavailable = true,
             Ok(None) => {}
@@ -87,7 +113,15 @@ pub(super) async fn connect(
     {
         sources.insert(0, Source::Preset(region));
     }
-    telemetry.region_sources(sources.iter().map(Source::kind).collect());
+    {
+        let mut kinds: Vec<&'static str> = Vec::new();
+        for source in &sources {
+            if !kinds.contains(&source.kind()) {
+                kinds.push(source.kind());
+            }
+        }
+        telemetry.region_sources(kinds);
+    }
     if sources.is_empty() {
         return Err(if !wrong.is_empty() {
             RegionError::WrongCountry

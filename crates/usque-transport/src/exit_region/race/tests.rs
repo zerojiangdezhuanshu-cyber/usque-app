@@ -76,7 +76,7 @@ async fn same_poll_tie_follows_source_order_and_closes_all_other_connections() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn one_deadline_and_five_candidates_even_with_replacements() {
+async fn one_deadline_and_eight_candidates_even_with_replacements() {
     for n in 1..=3 {
         let started = AtomicUsize::new(0);
         let start = Instant::now();
@@ -98,9 +98,11 @@ async fn one_deadline_and_five_candidates_even_with_replacements() {
         .await;
         assert!(matches!(
             result,
-            Err(TransportError::ExitRegion(RegionError::Timeout))
+            Err(TransportError::ExitRegion(
+                RegionError::Timeout | RegionError::HelperUnavailable
+            ))
         ));
-        assert_eq!(started.load(SeqCst), if n == 1 { 3 } else { 5 });
+        assert_eq!(started.load(SeqCst), if n == 1 { 4 } else { 8 });
         assert!(start.elapsed() <= ROUND_LIMIT);
     }
 }

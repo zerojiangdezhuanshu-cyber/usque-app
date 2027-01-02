@@ -96,6 +96,11 @@ const CAPSULE_PROTOCOL_HEADER: &[u8] = b"capsule-protocol";
 const CAPSULE_PROTOCOL_VALUE: &[u8] = b"?1";
 const CONNECTION_ID_LENGTH: usize = 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// A carrier dialed through a region helper nests two tunnels; its
+/// handshake RTT and loss are far above the direct path, so the direct
+/// 8 s budget starves retransmissions. The region round slice (60 s
+/// automatic / 90 s manual) bounds the whole attempt regardless.
+const RELAY_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Grace for the actor to observe startup cancellation/timeout and
 /// release its sockets before the abort-on-drop handle is dropped.
 const ACTOR_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -642,8 +647,15 @@ async fn connect_h3_application(
     // exact endpoint on this network generation (an earlier probe, lane,
     // or connection), instead of quiche's fixed 333 ms. No measurement,
     // no seed: the default stands.
-    if let Some(seed) =
-        crate::endpoint_rtt::seeded_initial_rtt(endpoint, protector.network_generation())
+    // Never seed a region-relay dial: the cache holds direct-path
+    // samples (the private underlay A measured the same endpoint
+    // moments earlier), and seeding B with that low RTT makes its
+    // probe timeout fire long before the nested A->helper->B path can
+    // answer, flooding the helper queue with spurious retransmissions
+    // until the connect budget expires.
+    if identity.region.is_none()
+        && let Some(seed) =
+            crate::endpoint_rtt::seeded_initial_rtt(endpoint, protector.network_generation())
     {
         quic_config.set_initial_rtt(seed);
     }
@@ -753,7 +765,14 @@ async fn connect_h3_application(
             let _ = timeout(ACTOR_SHUTDOWN_GRACE, task).await;
             return Err(TransportError::TunnelClosed);
         }
-        result = timeout(CONNECT_TIMEOUT, startup_rx) => result,
+        result = timeout(
+            if relay.is_some() {
+                RELAY_CONNECT_TIMEOUT
+            } else {
+                CONNECT_TIMEOUT
+            },
+            startup_rx,
+        ) => result,
     };
     match startup {
         Ok(Ok(())) => Ok(H3Tunnel {
@@ -1059,6 +1078,10 @@ async fn drive_h3_actor(
     if is_l4 {
         pmtu.set_reliable_stream_mode();
     }
+    // Captured before the relay is taken on switch-back: a connection
+    // that started through a helper must not write its nested-path RTT
+    // into the direct-path seed cache.
+    let relay_origin = region_relay.is_some();
     let migration_platform_supported = protector.network_generation().is_some();
     // Kept for reading the current network generation when recording
     // measured RTT samples; the migration actor owns the original.
@@ -1529,6 +1552,7 @@ async fn drive_h3_actor(
                     profile_inner_mtu,
                     inbound_queue_drop_count,
                     generation_protector.network_generation(),
+                    relay_origin,
                 )?;
             }
         }
@@ -2138,6 +2162,7 @@ fn observe_h3_metrics(
     profile_inner_mtu: usize,
     datagram_receive_drops: u64,
     network_generation: Option<u64>,
+    relay_origin: bool,
 ) -> Result<(), TransportError> {
     check_pmtu_blackhole(connection, pmtu, attempt, quality, StdInstant::now());
     let Some(path) = connection.path_stats().find(|path| path.active) else {
@@ -2147,7 +2172,7 @@ fn observe_h3_metrics(
     // this endpoint. `min_rtt` is present only after a real RTT sample,
     // so the configured initial RTT can never echo back as a
     // "measurement".
-    if path.min_rtt.is_some() {
+    if !relay_origin && path.min_rtt.is_some() {
         crate::endpoint_rtt::record_measured_rtt(path.peer_addr, path.rtt, network_generation);
     }
     let effective_payload = request_stream_id
