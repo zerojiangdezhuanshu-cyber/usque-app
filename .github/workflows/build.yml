@@ -119,7 +119,6 @@ jobs:
 
   windows:
     name: Windows ${{ matrix.label }} compile
-    if: ${{ !inputs.windows_only || matrix.variant == 'x64-v2' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     permissions:
@@ -129,23 +128,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: x64-v2
-            variant: x64-v2
-            runner: windows-2025
-            rust_target: x86_64-pc-windows-msvc
-            flutter_arch: x64
-            wintun_arch: amd64
-            pe_arch: x64
-            run_clippy: true
-          - label: ARM64
-            variant: arm64
-            runner: windows-11-arm
-            rust_target: aarch64-pc-windows-msvc
-            flutter_arch: arm64
-            wintun_arch: arm64
-            pe_arch: arm64
-            run_clippy: false
+        include: ${{ inputs.windows_only && fromJSON('[{"label":"x64-v2","variant":"x64-v2","runner":"windows-2025","rust_target":"x86_64-pc-windows-msvc","flutter_arch":"x64","wintun_arch":"amd64","pe_arch":"x64","run_clippy":true}]') || fromJSON('[{"label":"x64-v2","variant":"x64-v2","runner":"windows-2025","rust_target":"x86_64-pc-windows-msvc","flutter_arch":"x64","wintun_arch":"amd64","pe_arch":"x64","run_clippy":true},{"label":"ARM64","variant":"arm64","runner":"windows-11-arm","rust_target":"aarch64-pc-windows-msvc","flutter_arch":"arm64","wintun_arch":"arm64","pe_arch":"arm64"}]') }}
     steps:
       - name: Checkout untrusted source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -437,7 +420,6 @@ jobs:
 
   android:
     name: Android ARMv8 split and universal compile
-    if: ${{ !inputs.windows_only && !inputs.macos_utun && !inputs.macos_tun_e2e && !inputs.macos_live_warp && !inputs.android_per_app_e2e && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
