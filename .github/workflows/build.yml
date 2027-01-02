@@ -115,7 +115,6 @@ jobs:
 
   windows:
     name: Windows ${{ matrix.label }} compile
-    if: false
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     permissions:
