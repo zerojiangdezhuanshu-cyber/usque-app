@@ -26,6 +26,10 @@ on:
         description: Run Android per-app and routing acceptance on hosted phone and TV emulators (registers one free WARP test device per emulator)
         type: boolean
         default: false
+      windows_only:
+        description: Windows only and skip Android
+        type: boolean
+        default: false
 
 concurrency:
   group: build-${{ github.event.pull_request.number || github.ref }}${{ inputs.macos_live_warp && format('-live-warp-{0}', github.sha) || inputs.macos_tun_e2e && format('-tun-e2e-{0}', github.sha) || inputs.android_per_app_e2e && format('-android-e2e-{0}', github.sha) || inputs.macos_utun && '-utun' || '' }}
@@ -653,7 +657,7 @@ jobs:
 
   gate:
     name: Build / gate
-    if: ${{ always() && !inputs.macos_utun && !inputs.macos_tun_e2e && !inputs.macos_live_warp && !inputs.android_per_app_e2e && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ always() && !inputs.windows_only && !inputs.macos_utun && !inputs.macos_tun_e2e && !inputs.macos_live_warp && !inputs.android_per_app_e2e && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     needs: [android]  # Mono: Linux tests decoupled from Android/Windows delivery
     runs-on: ubuntu-24.04
     timeout-minutes: 5
