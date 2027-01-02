@@ -119,6 +119,7 @@ jobs:
 
   windows:
     name: Windows ${{ matrix.label }} compile
+    if: ${{ !inputs.windows_only || matrix.variant == 'x64-v2' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     permissions:
